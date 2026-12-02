@@ -12,7 +12,7 @@ Cómo llevar un issue `ready-for-agent` a un PR con los skills de Matt Pocock de
       │               ├─ factory-implementer (worktree propio, tdd) × ticket listo
       │               └─ factory-merger ─► rama de integración ─► push, PR draft ─► nueva frontera
       │
-      ├─ code-review    Standards (AGENTS.md, glosario, ADRs, smells) ‖ Spec (issue)
+      ├─ mattpocock-skills:code-review  Standards (AGENTS.md, glosario, ADRs, smells) ‖ Spec (issue)
       ├─ factory-implementer + factory-merger: corrige e integra todo lo del review
       └─ pr             cuerpo del PR ─► push ─► PR listo para review
                                                   └─ HumanEngineer revisa y mergea
@@ -43,7 +43,7 @@ En Antigravity, `invoke_subagent` solo expone tiers (`pro`/`flash`/`inherit`) si
 
 ## Quién dispara qué
 
-`to-tickets` e `implement-spec` tienen `disable-model-invocation: true`: solo corren si una persona escribe su comando. Por eso la corrida tiene tres comandos del HumanEngineer (`/factory`, `/to-tickets`, `/implement-spec`; si los sub-issues ya están creados, `/to-tickets` se saltea). Los skills que se invocan dentro de la corrida (`tdd`, `code-review`, `pr`, `domain-modeling`, `codebase-design`, `diagnosing-bugs`, `research`) los activan los agentes por nombre.
+`to-tickets` e `implement-spec` tienen `disable-model-invocation: true`: solo corren si una persona escribe su comando. Por eso la corrida tiene tres comandos del HumanEngineer (`/factory`, `/to-tickets`, `/implement-spec`; si los sub-issues ya están creados, `/to-tickets` se saltea). Los skills que se invocan dentro de la corrida (`tdd`, `code-review`, `pr`, `domain-modeling`, `codebase-design`, `diagnosing-bugs`, `research`) los activan los agentes por nombre. `code-review` va siempre como `mattpocock-skills:code-review`: Claude Code trae un skill integrado con el mismo nombre y el nombre corto puede resolver a ese.
 
 ## Cómo llegan las reglas a la corrida
 
@@ -69,7 +69,7 @@ Para probar ambos hooks:
 | Exploración | `research` (opcional) | Notas de APIs externas (adaptadores de `Store`, brokers, testcontainers) en `.factory/issue-<n>/research/`. | — |
 | Ticket | `tdd` en `factory-implementer` | Red → green en los seams del issue; antes de reportar corre `make fmt` y `make check`. Si falta un dato, devuelve una Open question y el ticket pasa a `needs-info`. | `make check` en verde |
 | Merge | `factory-merger` | Mergea el ticket en la rama de integración y corre `make check` y `make test-integration`. Si algo falla, usa `diagnosing-bugs`. | `make check` y `make test-integration` en verde |
-| Review | `code-review` | Standards contra `AGENTS.md`, `GLOSSARY.md` y `docs/adr/`, y Spec contra el issue. | Hallazgos corregidos |
+| Review | `mattpocock-skills:code-review` | Standards contra `AGENTS.md`, `GLOSSARY.md` y `docs/adr/`, y Spec contra el issue, con punto fijo `origin/main`. | Hallazgos corregidos |
 | PR | `pr` | Título en formato Conventional Commits (`feat: …`, `fix: …`, `ci: …`; lo valida CI y lo usa release-please) y cuerpo con Summary, Evidence y Merge Danger. | CI en verde; HumanEngineer revisa y mergea |
 
 ## Modelos
