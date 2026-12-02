@@ -102,3 +102,5 @@ Estos ajustes no viven en el código: se cambian en GitHub, y la factory depende
 | Protección de rama | No disponible | El repo es privado en plan gratuito. «CI es el gate» es una convención: se mergea solo con CI en verde. Pasar a un plan de pago o hacer público el repo habilitaría exigir los checks. |
 
 Se aplicaron el 2026-12-02. Si el repo se recrea o se mueve, hay que repetirlos.
+
+**Límite conocido: el release PR no tiene checks.** release-please abre y actualiza el release PR con `GITHUB_TOKEN`, y GitHub no dispara workflows por eventos generados con ese token. Por eso `ci` y `pr-title` no corren sobre el release PR. Hoy no bloquea nada porque no hay protección de rama ni checks requeridos. Si se habilitan checks requeridos, el release PR quedaría esperando checks que nunca llegan y no se podría mergear. En ese caso hay que darle a release-please un token que sí dispare workflows (un PAT o una GitHub App) con el input `token` de la action.
