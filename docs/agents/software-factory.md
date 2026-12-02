@@ -1,62 +1,80 @@
 # Software factory
 
-Cómo llevar un issue `ready-for-agent` a un PR con los skills de Matt Pocock. Los skills manejan la corrida y este repo aporta las reglas que ellos no conocen: los seams acordados, las convenciones de `AGENTS.md` y el vocabulario de `GLOSSARY.md`.
+Cómo llevar un issue `ready-for-agent` a un PR con los skills de Matt Pocock desde cualquier plataforma compatible (**Antigravity**, **Claude Code**, **Codex**, etc.). Las reglas de negocio y el flujo viven una sola vez en `AGENTS.md` y este documento; `.agents/` y `.claude/` son solo adaptadores finos de cada runtime.
 
 ```
 /factory <n>        preflight: etiqueta, config del worktree, tests en verde
       │
-/to-tickets <n>     desglose en tracer bullets ─► Lucas aprueba ─► sub-issues del #n
+/to-tickets <n>     desglose en tracer bullets ─► HumanEngineer aprueba ─► sub-issues del #n
       │
-/implement-spec <n> último paso de Lucas ─► el hook inyecta las reglas de AGENTS.md
-      │             frontera de tickets
+/implement-spec <n> último paso del HumanEngineer ─► el hook inyecta las reglas de AGENTS.md
+      │             frontera de tickets (blockedBy cerrados o con Refs #<blocker> en la rama)
       │               ├─ factory-implementer (worktree propio, tdd) × ticket listo
       │               └─ factory-merger ─► rama de integración ─► push, PR draft ─► nueva frontera
       │
       ├─ code-review    Standards (AGENTS.md, glosario, ADRs, smells) ‖ Spec (issue)
-      ├─ factory-implementer: corrige todo lo del review
+      ├─ factory-implementer + factory-merger: corrige e integra todo lo del review
       └─ pr             cuerpo del PR ─► push ─► PR listo para review
-                                                  └─ Lucas revisa y mergea
+                                                  └─ HumanEngineer revisa y mergea
 ```
+
+## Mapeo por plataforma
+
+| Pieza | Antigravity (`.agents/`) | Claude Code (`.claude/`) | Codex / otros |
+| --- | --- | --- | --- |
+| Reglas base (`factory-run`) | `AGENTS.md` (regla `always_on` nativa) | `CLAUDE.md` (`@AGENTS.md`) | `AGENTS.md` |
+| Skill `/factory` | `.agents/skills/factory/SKILL.md` (canónico) | `.claude/skills/factory/SKILL.md` (symlink al canónico) | `.agents/skills/factory/SKILL.md` |
+| Subagentes (`factory-implementer`, `factory-merger`) | `.agents/agents/*.md` vía `invoke_subagent` | `.claude/agents/*.md` vía Agent/Task tool | `.agents/agents/*.md` o sesiones aisladas |
+| Worktree del implementer | `invoke_subagent` con `Workspace: "share"` (rama `factory/ticket-<n>`) | `isolation: "worktree"` en background | Worktree Git sobre `factory/ticket-<n>` |
+| Worktree del merger | `invoke_subagent` con `Workspace: "inherit"` (de a uno) | Worktree de integración (de a uno) | Worktree de integración (de a uno) |
+| Subagentes de `code-review` / exploración con `git` o `gh` | `invoke_subagent` con `TypeName: "self"` y `Workspace: "inherit"` (el built-in `research` no tiene shell ni red) | Subagentes estándar del skill | Subagente con acceso a shell |
+| Hook de inyección | `.agents/hooks.json` (`PreInvocation` → `.agents/hooks/inject-factory-rules.sh`) | `.claude/settings.json` (`UserPromptExpansion` + `PreToolUse` → `.claude/hooks/inject-factory-rules.sh`) | Carga directa de `AGENTS.md` |
+| Aprobación inline de `/to-tickets` | Incluir `/implement-spec <n>` en el mensaje; el orquestador lee el `SKILL.md` de `implement-spec` | Incluir `/mattpocock-skills:implement-spec <n>` con prefijo para habilitar el Skill tool (si rechaza la forma corta, pedir el comando y no reproducir la corrida a mano) | Invocar `/implement-spec <n>` |
 
 ## Quién dispara qué
 
-`to-tickets` e `implement-spec` tienen `disable-model-invocation: true`: solo corren si una persona escribe su comando. Por eso la corrida tiene tres comandos de Lucas (`/factory`, `/to-tickets`, `/implement-spec`). El tercero puede viajar dentro del mensaje que aprueba el desglose, como `/mattpocock-skills:implement-spec <n>`: ahí el modelo sí puede llamarlo con el Skill tool, y la aprobación pasa a ser el último paso. Con Claude Code 2.1.319 la forma corta dentro de un mensaje se rechaza. Los skills que se invocan dentro de la corrida (`tdd`, `code-review`, `pr`, `domain-modeling`, `codebase-design`, `diagnosing-bugs`, `research`) los llaman los agentes.
+`to-tickets` e `implement-spec` tienen `disable-model-invocation: true`: solo corren si una persona escribe su comando. Por eso la corrida tiene tres comandos del HumanEngineer (`/factory`, `/to-tickets`, `/implement-spec`; si los sub-issues ya están creados, `/to-tickets` se saltea). Los skills que se invocan dentro de la corrida (`tdd`, `code-review`, `pr`, `domain-modeling`, `codebase-design`, `diagnosing-bugs`, `research`) los activan los agentes por nombre.
 
 ## Cómo llegan las reglas a la corrida
 
 `implement-spec` es de Matt Pocock y se usa sin copiarlo ni editarlo. Las reglas de la corrida viven en `AGENTS.md`, entre los marcadores `factory-run:start` y `factory-run:end`, que es el único lugar donde se editan. Llegan por dos caminos:
 
-1. **Carga del proyecto.** `CLAUDE.md` importa `AGENTS.md`, así la carga no depende de que no exista un `CLAUDE.md` en una carpeta superior.
-2. **Hook al invocar el skill.** `.claude/hooks/inject-factory-rules.sh`, registrado en `.claude/settings.json`, las inyecta cuando Lucas escribe el comando (`UserPromptExpansion`) y cuando el modelo llama al Skill tool (`PreToolUse`). Si no puede leerlas o superan los 10.000 caracteres, bloquea la invocación.
+1. **Carga del proyecto.** `AGENTS.md` se carga de forma nativa en Antigravity/Codex y a través de `CLAUDE.md` (`@AGENTS.md`) en Claude Code.
+2. **Hook al invocar el skill.** Ambos hooks delegan la extracción y validación en un único script compartido: `docs/agents/extract-factory-rules.sh` (verifica marcadores, contenido no vacío y límite de 10.000 caracteres).
+   - **Antigravity**: `.agents/hooks/inject-factory-rules.sh` (`PreInvocation`) inyecta la sección una vez por turno (deduplicando dentro del loop de herramientas) y frena con `terminationBehavior: "terminate"` si la validación falla.
+   - **Claude Code**: `.claude/hooks/inject-factory-rules.sh` (`UserPromptExpansion` y `PreToolUse`) inyecta `additionalContext` o frena con `exit 2`.
 
-El hook muestra `Factory run rules injected from AGENTS.md`. El aviso `Reglas de la factory cargadas` indica que el modelo vio las reglas, por cualquiera de los dos caminos. Con los hooks deshabilitados queda solo el primero.
+El hook muestra `Factory run rules injected from AGENTS.md`. El aviso `Reglas de la factory cargadas` indica que el modelo vio las reglas, por cualquiera de los dos caminos.
 
-Para probar el hook: `bash .claude/hooks/inject-factory-rules_test.sh`.
+Para probar ambos hooks:
+- `bash .agents/hooks/inject-factory-rules_test.sh`
+- `bash .claude/hooks/inject-factory-rules_test.sh`
 
-**Checkout principal al día.** La app de escritorio (Claude Code 2.1.330) lanza las sesiones de un worktree con `--project-config-root` apuntando al checkout principal. Por eso lee `.claude/settings.json`, los hooks y los subagentes de ese checkout y no los del worktree. El paso 2 de `/factory` compara las dos copias y para si difieren. La solución es `git pull --ff-only` en el checkout principal.
+**Checkout principal al día.** En sesiones lanzadas sobre un worktree secundario, el paso 2 de `/factory` compara `.agents/` o `.claude/` contra el checkout principal y para si difieren (`git pull --ff-only` en el checkout principal).
 
 | Paso | Skill | Qué hace en este repo | Gate |
 | --- | --- | --- | --- |
-| Preflight | `/factory` | Controla que el issue tenga `ready-for-agent`, verifica `.claude/` en worktrees y corre `go test -race ./...` (si ya existe `go.mod`). | Tests en verde |
-| Desglose | `/to-tickets` | Tracer bullets con el vocabulario de `GLOSSARY.md`, publicados como sub-issues con dependencias nativas. | Lucas aprueba el desglose |
+| Preflight | `/factory` | Controla que el issue tenga `ready-for-agent`, verifica `.agents/` o `.claude/` en worktrees y corre `go test -race ./...` (si ya existe `go.mod`). | Tests en verde |
+| Desglose | `/to-tickets` | Tracer bullets con el vocabulario de `GLOSSARY.md`, publicados como sub-issues con dependencias nativas. | HumanEngineer aprueba el desglose |
 | Exploración | `research` (opcional) | Notas de APIs externas (adaptadores de `Store`, brokers, testcontainers) en `.factory/issue-<n>/research/`. | — |
 | Ticket | `tdd` en `factory-implementer` | Red → green en los seams del issue (`gofmt -l .`, `go vet ./...`, `go test -race ./...` y, si toca `e2e/`, `go test -race -tags e2e ./e2e/...`). Si falta un dato, devuelve una Open question y el ticket pasa a `needs-info`. | Tests y lint del ticket |
 | Merge | `factory-merger` | Mergea el ticket en la rama de integración y corre `gofmt -l .`, `go vet ./...`, `go test -race ./...` (y `e2e/` si existe). Si algo falla, usa `diagnosing-bugs`. | Suite en verde |
 | Review | `code-review` | Standards contra `AGENTS.md`, `GLOSSARY.md` y `docs/adr/`, y Spec contra el issue. | Hallazgos corregidos |
-| PR | `pr` | Cuerpo con Summary, Evidence y Merge Danger. | Lucas revisa y mergea |
+| PR | `pr` | Cuerpo con Summary, Evidence y Merge Danger. | HumanEngineer revisa y mergea |
 
 ## Modelos
 
-| Rol | Modelo | Effort |
+| Rol | Antigravity (`.agents/agents/`) | Claude Code (`.claude/agents/`) |
 | --- | --- | --- |
-| `factory-implementer` | `claude-opus-5-5` | `medium` |
-| `factory-merger` | `claude-sonnet-5-5` | `medium` |
+| `factory-implementer` | `inherit` (hereda el modelo y effort elegidos en la sesión) | `claude-opus-5-5` (`medium`) |
+| `factory-merger` | `inherit` (hereda el modelo y effort elegidos en la sesión) | `claude-sonnet-5-5` (`medium`) |
 | Orquestador, explorador y reviewers | El de la sesión | El de la sesión |
 
-El implementer decide cómo escribir el código y qué dato no puede completar. El merger integra y corre tests, y un bug del ticket vuelve al implementer. Se cambian en el frontmatter de `.claude/agents/`; los IDs completos evitan que un alias pase solo a otra versión.
+El implementer decide cómo escribir el código y qué dato no puede completar. El merger integra y corre tests, y un bug del ticket vuelve al implementer. En Antigravity `model: inherit` respeta el modelo elegido en la UI/CLI sin pisarlo con un alias fijo; en Claude Code los IDs completos en `.claude/agents/` fijan modelo y effort.
 
 ## Reglas que la factory agrega a los skills
 
 - **Seams ya acordados.** `tdd` pide confirmar los seams antes de escribir tests. En un issue de este repo vienen en *Testing Decisions*, así que esa confirmación ya está dada. Un seam nuevo sí hay que preguntarlo, por el mismo camino que un dato faltante.
-- **Datos faltantes sin inferencia.** Si falta una decisión de contrato o dos tickets se contradicen, el implementer devuelve la pregunta, queda comentada en el ticket con etiqueta `needs-info` y la corrida sigue con lo que no depende de él. Lucas responde, vuelve a poner `ready-for-agent` y retoma con `/implement-spec <n>`.
-- **Rama de integración.** Es la rama del worktree donde se corre `/implement-spec`. Cada ticket se trabaja en su propio worktree, en una rama que sale de la de integración.
+- **Frontera con tickets abiertos.** Los sub-issues quedan abiertos en GitHub hasta que entra el PR (Regla 4). Para saber qué tickets quedan desbloqueados tras cada merge, mirá los números de `blockedBy` de cada sub-issue y considerá resuelto cualquier blocker que ya figure en un commit `Refs #<blocker>` de la rama de integración.
+- **Datos faltantes sin inferencia.** Si falta una decisión de contrato o dos tickets se contradicen, el implementer devuelve la pregunta, queda comentada en el ticket con etiqueta `needs-info` y la corrida sigue con lo que no depende de él. El HumanEngineer responde, vuelve a poner `ready-for-agent` y retoma con `/implement-spec <n>`.
+- **Rama de integración.** Es la rama del worktree donde se corre `/implement-spec`. Cada ticket se trabaja en su propio worktree, en una rama dedicada (`factory/ticket-<n>`) que sale de la de integración.
