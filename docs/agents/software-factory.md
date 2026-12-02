@@ -23,13 +23,23 @@ Cómo llevar un issue `ready-for-agent` a un PR con los skills de Matt Pocock de
 | Pieza | Antigravity (`.agents/`) | Claude Code (`.claude/`) | Codex / otros |
 | --- | --- | --- | --- |
 | Reglas base (`factory-run`) | `AGENTS.md` (regla `always_on` nativa) | `CLAUDE.md` (`@AGENTS.md`) | `AGENTS.md` |
-| Skill `/factory` | `.agents/skills/factory/SKILL.md` (canónico) | `.claude/skills/factory/SKILL.md` (symlink al canónico) | `.agents/skills/factory/SKILL.md` |
-| Subagentes (`factory-implementer`, `factory-merger`) | `.agents/agents/*.md` vía `invoke_subagent` | `.claude/agents/*.md` vía Agent/Task tool | `.agents/agents/*.md` o sesiones aisladas |
-| Worktree del implementer | `invoke_subagent` con `Workspace: "share"` (rama `factory/ticket-<n>`) | `isolation: "worktree"` en background | Worktree Git sobre `factory/ticket-<n>` |
-| Worktree del merger | `invoke_subagent` con `Workspace: "inherit"` (de a uno) | Worktree de integración (de a uno) | Worktree de integración (de a uno) |
+| Skill `/factory` | `.agents/skills/factory/SKILL.md` (canónico; habilita `swarm`) | `.claude/skills/factory/SKILL.md` (symlink al canónico) | `.agents/skills/factory/SKILL.md` |
+| Implementer y merger | Workers de `swarm` (`impl-<ticket>` y `merger`) siguiendo `.agents/agents/*.md` | `.claude/agents/*.md` vía Agent/Task tool | `.agents/agents/*.md` o sesiones aisladas |
+| Worktree del implementer | `swarm{action: "add", workspace: "share"}` (rama `factory/ticket-<n>`) | `isolation: "worktree"` en background | Worktree Git sobre `factory/ticket-<n>` |
+| Worktree del merger | `swarm{action: "add", workspace: "inherit"}` (worker `merger` único, de a un ticket) | Worktree de integración (de a uno) | Worktree de integración (de a uno) |
 | Subagentes de `code-review` / exploración con `git` o `gh` | `invoke_subagent` con `TypeName: "self"` y `Workspace: "inherit"` (el built-in `research` no tiene shell ni red) | Subagentes estándar del skill | Subagente con acceso a shell |
 | Hook de inyección | `.agents/hooks.json` (`PreInvocation` → `.agents/hooks/inject-factory-rules.sh`) | `.claude/settings.json` (`UserPromptExpansion` + `PreToolUse` → `.claude/hooks/inject-factory-rules.sh`) | Carga directa de `AGENTS.md` |
 | Aprobación inline de `/to-tickets` | Incluir `/implement-spec <n>` en el mensaje; el orquestador lee el `SKILL.md` de `implement-spec` | Incluir `/mattpocock-skills:implement-spec <n>` con prefijo para habilitar el Skill tool (si rechaza la forma corta, pedir el comando y no reproducir la corrida a mano) | Invocar `/implement-spec <n>` |
+
+### Protocolo de `swarm` en Antigravity
+
+En Antigravity, `invoke_subagent` solo expone tiers (`pro`/`flash`/`inherit`) sin nivel de thinking, por eso `.agents/skills/factory/SKILL.md` instruye explícitamente al orquestador a usar `swarm` para fijar modelo y effort exactos por worker:
+
+1. **Resolver IDs de modelo.** En el preflight corré `swarm{action: "models", all: true}` y tomá los identificadores exactos de **Gemini 4 Carbon (Medium)** y **Gemini 4 Hydrogen (Extra)** (`xhigh`). Nombrá el swarm con `swarm{action: "title", title: "Factory issue #<n>"}`.
+2. **Lanzar la primera frontera y cerrar el primer turno.** Por cada ticket desbloqueado lanzá `swarm{action: "add", name: "impl-<ticket>", model: "<Carbon Medium>", workspace: "share", brief: "..."}` apuntándolo a leer `.agents/agents/factory-implementer.md`, crear `factory/ticket-<ticket>` desde `factory/issue-<n>` y responder con `@coordinator [done] ...`. En el turno en que se crea el swarm todavía no están cargadas `read_board`/`post_message`/`swarm_wait`: terminá el turno ahí (mostrando `open_board` si vino) y esperá el wakeup automático.
+3. **Integrar de a uno con `merger`.** Cuando un `impl-<ticket>` postea `[done]`, creá (la primera vez) o despertá con `post_message` a un único worker `merger` (`model: "<Hydrogen Extra>"`, `workspace: "inherit"`, siguiendo `.agents/agents/factory-merger.md`) pasándole de a una rama `factory/ticket-<ticket>` y pidiéndole responder `@coordinator [done] ...`.
+4. **Limpieza segura de worktrees.** `swarm{action: "kill"}` borra el worktree `share` del worker: matá `impl-<ticket>` **únicamente después** de que `merger` haya integrado `factory/ticket-<ticket>` en `factory/issue-<n>`.
+5. **Loop continuo.** Tras cada merge, pusheá `factory/issue-<n>`, abrí/actualizá el PR en draft, sumá nuevos `impl-<ticket>` para la nueva frontera y dormí con `swarm_wait{since: <último seq visto>}` hasta completar todos los tickets, el `code-review`, las correcciones (`impl-review` + `merger`) y el cierre de workers.
 
 ## Quién dispara qué
 
@@ -64,13 +74,13 @@ Para probar ambos hooks:
 
 ## Modelos
 
-| Rol | Antigravity (`.agents/agents/`) | Claude Code (`.claude/agents/`) |
+| Rol | Antigravity (`swarm`) | Claude Code (`.claude/agents/`) |
 | --- | --- | --- |
-| `factory-implementer` | `inherit` (hereda el modelo y effort elegidos en la sesión) | `claude-opus-5-5` (`medium`) |
-| `factory-merger` | `inherit` (hereda el modelo y effort elegidos en la sesión) | `claude-sonnet-5-5` (`medium`) |
-| Orquestador, explorador y reviewers | El de la sesión | El de la sesión |
+| `factory-implementer` | **Gemini 4 Carbon (Medium)** | `claude-opus-5-5` (`medium`) |
+| `factory-merger` | **Gemini 4 Hydrogen (Extra / `xhigh`)** | `claude-sonnet-5-5` (`medium`) |
+| Orquestador, explorador y reviewers | El elegido en la sesión | El de la sesión |
 
-El implementer decide cómo escribir el código y qué dato no puede completar. El merger integra y corre tests, y un bug del ticket vuelve al implementer. En Antigravity `model: inherit` respeta el modelo elegido en la UI/CLI sin pisarlo con un alias fijo; en Claude Code los IDs completos en `.claude/agents/` fijan modelo y effort.
+El implementer decide cómo escribir el código y qué dato no puede completar. El merger integra, resuelve fricción de integración con máximo presupuesto de razonamiento (`Extra` / `xhigh` sobre Hydrogen en Antigravity) y corre toda la suite con `-race`; un bug propio del ticket vuelve a su implementer.
 
 ## Reglas que la factory agrega a los skills
 
