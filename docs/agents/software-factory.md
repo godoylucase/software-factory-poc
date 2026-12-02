@@ -88,3 +88,17 @@ El implementer decide cómo escribir el código y qué dato no puede completar. 
 - **Frontera con tickets abiertos.** Los sub-issues quedan abiertos en GitHub hasta que entra el PR (Regla 4). Para saber qué tickets quedan desbloqueados tras cada merge, mirá los números de `blockedBy` de cada sub-issue y considerá resuelto cualquier blocker que ya figure en un commit `Refs #<blocker>` de la rama de integración.
 - **Datos faltantes sin inferencia.** Si falta una decisión de contrato o dos tickets se contradicen, el implementer devuelve la pregunta, queda comentada en el ticket con etiqueta `needs-info` y la corrida sigue con lo que no depende de él. El HumanEngineer responde, vuelve a poner `ready-for-agent` y retoma con `/implement-spec <n>`.
 - **Rama de integración.** Es la rama del worktree donde se corre `/implement-spec`. Cada ticket se trabaja en su propio worktree, en una rama dedicada (`factory/ticket-<n>`) que sale de la de integración.
+
+## Configuración del repositorio en GitHub
+
+Estos ajustes no viven en el código: se cambian en GitHub, y la factory depende de ellos.
+
+| Ajuste | Valor | Por qué |
+| --- | --- | --- |
+| Estrategia de merge | Solo squash; merge commit y rebase desactivados | release-please lee el título del PR y los commits intermedios de la factory (`Refs #<ticket>`) no tienen que cumplir Conventional Commits. |
+| Mensaje del squash | Título = título del PR; cuerpo = cuerpo del PR | El título del PR ya está validado por CI; el cuerpo trae los `Closes #<n>` que cierran los issues. |
+| Borrar rama al mergear | Activado | Las ramas de integración y de ticket no quedan colgadas en el remoto. |
+| Actions: crear y aprobar PRs | Activado (`Allow GitHub Actions to create and approve pull requests`) | Sin él, release-please no puede abrir el release PR y su workflow falla. |
+| Protección de rama | No disponible | El repo es privado en plan gratuito. «CI es el gate» es una convención: se mergea solo con CI en verde. Pasar a un plan de pago o hacer público el repo habilitaría exigir los checks. |
+
+Se aplicaron el 2026-12-02. Si el repo se recrea o se mueve, hay que repetirlos.
