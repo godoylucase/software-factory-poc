@@ -64,13 +64,13 @@ Para probar ambos hooks:
 
 | Paso | Skill | Qué hace en este repo | Gate |
 | --- | --- | --- | --- |
-| Preflight | `/factory` | Controla que el issue tenga `ready-for-agent`, verifica `.agents/` o `.claude/` en worktrees y corre `go test -race ./...` (si ya existe `go.mod`). | Tests en verde |
+| Preflight | `/factory` | Controla que el issue tenga `ready-for-agent`, verifica `.agents/` o `.claude/` en worktrees y corre `make check` (o `go test -race ./...` si todavía no hay `Makefile` pero sí `go.mod`). | `make check` en verde |
 | Desglose | `/to-tickets` | Tracer bullets con el vocabulario de `GLOSSARY.md`, publicados como sub-issues con dependencias nativas. | HumanEngineer aprueba el desglose |
 | Exploración | `research` (opcional) | Notas de APIs externas (adaptadores de `Store`, brokers, testcontainers) en `.factory/issue-<n>/research/`. | — |
-| Ticket | `tdd` en `factory-implementer` | Red → green en los seams del issue (`gofmt -l .`, `go vet ./...`, `go test -race ./...` y, si toca `e2e/`, `go test -race -tags e2e ./e2e/...`). Si falta un dato, devuelve una Open question y el ticket pasa a `needs-info`. | Tests y lint del ticket |
-| Merge | `factory-merger` | Mergea el ticket en la rama de integración y corre `gofmt -l .`, `go vet ./...`, `go test -race ./...` (y `e2e/` si existe). Si algo falla, usa `diagnosing-bugs`. | Suite en verde |
+| Ticket | `tdd` en `factory-implementer` | Red → green en los seams del issue; antes de reportar corre `make fmt` y `make check`. Si falta un dato, devuelve una Open question y el ticket pasa a `needs-info`. | `make check` en verde |
+| Merge | `factory-merger` | Mergea el ticket en la rama de integración y corre `make check` y `make test-integration`. Si algo falla, usa `diagnosing-bugs`. | `make check` y `make test-integration` en verde |
 | Review | `code-review` | Standards contra `AGENTS.md`, `GLOSSARY.md` y `docs/adr/`, y Spec contra el issue. | Hallazgos corregidos |
-| PR | `pr` | Cuerpo con Summary, Evidence y Merge Danger. | HumanEngineer revisa y mergea |
+| PR | `pr` | Título en formato Conventional Commits (`feat: …`, `fix: …`, `ci: …`; lo valida CI y lo usa release-please) y cuerpo con Summary, Evidence y Merge Danger. | CI en verde; HumanEngineer revisa y mergea |
 
 ## Modelos
 
