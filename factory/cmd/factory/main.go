@@ -17,9 +17,10 @@ import (
 
 const usage = "uso: make factory ISSUE=<número de issue>"
 
-// makeVars are the variables make passes to the commands of a recipe. The
-// Driver removes them from its environment before it launches anything.
-var makeVars = []string{"MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES"}
+// makeVars are the variables make passes to the commands of a recipe, ISSUE
+// among them: make exports every variable set on its command line. The Driver
+// removes them from its environment before it launches anything.
+var makeVars = []string{"MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES", "ISSUE"}
 
 func main() {
 	os.Exit(run())
@@ -49,11 +50,11 @@ func run() int {
 		return 2
 	}
 
-	// make factory ISSUE=<n> leaves the ISSUE of the Run in MAKEFLAGS. Every
-	// process the Driver launches would inherit it, so a make inside the Gate
-	// or an Atomic Agent would run with that ISSUE: `make factory` without
-	// ISSUE, which a test of the Gate runs, would start a Driver on the issue
-	// of the Run, recursively.
+	// make factory ISSUE=<n> leaves the ISSUE of the Run in MAKEFLAGS and in
+	// ISSUE itself. Every process the Driver launches would inherit it, so a
+	// make inside the Gate or an Atomic Agent would run with that ISSUE:
+	// `make factory` without ISSUE, which a test of the Gate runs, would start
+	// a Driver on the issue of the Run, recursively.
 	for _, name := range makeVars {
 		if err := os.Unsetenv(name); err != nil {
 			fmt.Fprintf(os.Stderr, "factory: no se pudo borrar %s del entorno: %v\n", name, err)

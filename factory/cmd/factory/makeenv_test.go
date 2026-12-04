@@ -11,9 +11,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// makeVars are the variables make passes to the commands of a recipe, among
-// them the ISSUE of `make factory ISSUE=<n>` inside MAKEFLAGS.
-var makeVars = []string{"MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES"}
+// makeVars are the variables make passes to the commands of a recipe. The
+// ISSUE of `make factory ISSUE=<n>` reaches them twice: inside MAKEFLAGS and,
+// as every variable set on the command line, as ISSUE itself.
+var makeVars = []string{"MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES", "ISSUE"}
 
 // TestFactory_DoesNotPassTheMakeVariablesToItsChildren runs the factory command
 // as `make factory ISSUE=<n>` does, with the variables of make in its
@@ -36,7 +37,7 @@ func TestFactory_DoesNotPassTheMakeVariablesToItsChildren(t *testing.T) {
 	// The environment of the child only: the test does not touch the one of
 	// its own process.
 	cmd.Env = append(withoutMakeVars(os.Environ()),
-		"MAKEFLAGS=ISSUE=42", "MFLAGS=-s", "MAKELEVEL=1", "MAKEOVERRIDES=${-*-command-variables-*-}")
+		"MAKEFLAGS=ISSUE=42", "MFLAGS=-s", "MAKELEVEL=1", "MAKEOVERRIDES=${-*-command-variables-*-}", "ISSUE=42")
 
 	out, err := cmd.CombinedOutput()
 
