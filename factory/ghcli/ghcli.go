@@ -38,8 +38,7 @@ func (c *Client) CheckAuth(ctx context.Context) error {
 	return err
 }
 
-// Issue implements driver.GitHub with `gh issue view` and the sub-issues
-// endpoint of the API.
+// Issue implements driver.GitHub with `gh issue view`.
 func (c *Client) Issue(ctx context.Context, number int) (driver.Issue, error) {
 	n := strconv.Itoa(number)
 	out, err := c.run(ctx, "", "issue", "view", n, "--repo", c.repo, "--json", "number,title,body,labels")
@@ -61,23 +60,186 @@ func (c *Client) Issue(ctx context.Context, number int) (driver.Issue, error) {
 	for _, l := range raw.Labels {
 		issue.Labels = append(issue.Labels, l.Name)
 	}
+	return issue, nil
+}
 
-	out, err = c.run(ctx, "", "api", "--paginate", c.issuePath(number, "sub_issues"), "--jq", ".[].number")
+// subIssuesQuery reads one page of the sub-issues of an issue with their
+// labels, state and the issues that block them.
+const subIssuesQuery = `query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      subIssues(first: 50, after: $endCursor) {
+        nodes {
+          number
+          body
+          state
+          labels(first: 100) { nodes { name } }
+          blockedBy(first: 100) { nodes { number } }
+        }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  }
+}`
+
+// subIssuesJQ turns every page of subIssuesQuery into one JSON line per
+// sub-issue.
+const subIssuesJQ = `.data.repository.issue.subIssues.nodes[] | ` +
+	`{number, body, state, labels: [.labels.nodes[].name], blocked_by: [.blockedBy.nodes[].number]}`
+
+// SubIssues implements driver.GitHub with the GraphQL API, which reads the
+// dependencies of every sub-issue in the same query.
+func (c *Client) SubIssues(ctx context.Context, issue int) ([]driver.SubIssue, error) {
+	owner, name := c.ownerAndName()
+	out, err := c.run(ctx, "", "api", "graphql", "--paginate",
+		"-F", "owner="+owner, "-F", "name="+name, "-F", "number="+strconv.Itoa(issue),
+		"-f", "query="+subIssuesQuery, "--jq", subIssuesJQ)
 	if err != nil {
-		return driver.Issue{}, err
+		return nil, err
 	}
-	for line := range strings.Lines(string(out)) {
-		line = strings.TrimSpace(line)
-		if line == "" {
+	var subs []driver.SubIssue
+	scanner := bufio.NewScanner(bytes.NewReader(out))
+	scanner.Buffer(nil, 16<<20)
+	for scanner.Scan() {
+		if len(bytes.TrimSpace(scanner.Bytes())) == 0 {
 			continue
 		}
-		sub, err := strconv.Atoi(line)
-		if err != nil {
-			return driver.Issue{}, fmt.Errorf("gh api sub_issues de #%d: número ilegible %q", number, line)
+		var raw struct {
+			Number    int      `json:"number"`
+			Body      string   `json:"body"`
+			State     string   `json:"state"`
+			Labels    []string `json:"labels"`
+			BlockedBy []int    `json:"blocked_by"`
 		}
-		issue.SubIssues = append(issue.SubIssues, sub)
+		if err := json.Unmarshal(scanner.Bytes(), &raw); err != nil {
+			return nil, fmt.Errorf("gh api graphql sub-issues de #%d: salida ilegible: %w", issue, err)
+		}
+		subs = append(subs, driver.SubIssue{
+			Number:    raw.Number,
+			Body:      raw.Body,
+			Labels:    raw.Labels,
+			State:     strings.ToLower(raw.State),
+			BlockedBy: raw.BlockedBy,
+		})
 	}
-	return issue, nil
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("gh api graphql sub-issues de #%d: %w", issue, err)
+	}
+	return subs, nil
+}
+
+// createSubIssueIDsQuery reads the node ids of the repository and the parent
+// issue that createIssue needs.
+const createSubIssueIDsQuery = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    id
+    issue(number: $number) { id }
+  }
+}`
+
+// labelIDQuery reads the node id of a label by its name, so it finds the
+// label whatever the number of labels of the repository.
+const labelIDQuery = `query($owner: String!, $name: String!, $label: String!) {
+  repository(owner: $owner, name: $name) {
+    label(name: $label) { id }
+  }
+}`
+
+// createSubIssueMutation creates an issue already linked to its parent, so a
+// cut never leaves an issue that is not a sub-issue.
+const createSubIssueMutation = `mutation($repo: ID!, $parent: ID!, $title: String!, $body: String!, $labels: [ID!]) {
+  createIssue(input: {repositoryId: $repo, parentIssueId: $parent, title: $title, body: $body, labelIds: $labels}) {
+    issue { number }
+  }
+}`
+
+// CreateSubIssue implements driver.GitHub with the GraphQL API: it reads the
+// node ids of the repository, the parent and every label by its name, then
+// creates the issue with its parent and its labels in a single mutation.
+func (c *Client) CreateSubIssue(ctx context.Context, parent int, issue driver.NewIssue) (int, error) {
+	owner, name := c.ownerAndName()
+	out, err := c.run(ctx, "", "api", "graphql",
+		"-F", "owner="+owner, "-F", "name="+name, "-F", "number="+strconv.Itoa(parent),
+		"-f", "query="+createSubIssueIDsQuery, "--jq", ".data.repository")
+	if err != nil {
+		return 0, err
+	}
+	var ids struct {
+		ID    string `json:"id"`
+		Issue struct {
+			ID string `json:"id"`
+		} `json:"issue"`
+	}
+	if err := json.Unmarshal(out, &ids); err != nil {
+		return 0, fmt.Errorf("gh api graphql ids de #%d: salida ilegible: %w", parent, err)
+	}
+	labelIDs := make([]string, 0, len(issue.Labels))
+	for _, l := range issue.Labels {
+		id, err := c.labelID(ctx, l)
+		if err != nil {
+			return 0, err
+		}
+		labelIDs = append(labelIDs, id)
+	}
+
+	payload, err := json.Marshal(map[string]any{
+		"query": createSubIssueMutation,
+		"variables": map[string]any{
+			"repo": ids.ID, "parent": ids.Issue.ID, "title": issue.Title, "body": issue.Body, "labels": labelIDs,
+		},
+	})
+	if err != nil {
+		return 0, fmt.Errorf("sub-issue de #%d: %w", parent, err)
+	}
+	out, err = c.run(ctx, string(payload), "api", "graphql", "--input", "-", "--jq", ".data.createIssue.issue.number")
+	if err != nil {
+		return 0, err
+	}
+	number, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil {
+		return 0, fmt.Errorf("gh api graphql createIssue: número ilegible %q", strings.TrimSpace(string(out)))
+	}
+	return number, nil
+}
+
+// labelID returns the node id of the label of the repository named label.
+func (c *Client) labelID(ctx context.Context, label string) (string, error) {
+	owner, name := c.ownerAndName()
+	out, err := c.run(ctx, "", "api", "graphql",
+		"-F", "owner="+owner, "-F", "name="+name, "-f", "label="+label,
+		"-f", "query="+labelIDQuery, "--jq", ".data.repository.label.id")
+	if err != nil {
+		return "", err
+	}
+	id := strings.TrimSpace(string(out))
+	if id == "" || id == "null" {
+		return "", fmt.Errorf("el repo %s no tiene la etiqueta %q", c.repo, label)
+	}
+	return id, nil
+}
+
+// AddDependency implements driver.GitHub with the dependencies endpoint of
+// the API, which takes the id of the blocker, not its number.
+func (c *Client) AddDependency(ctx context.Context, issue, blocker int) error {
+	out, err := c.run(ctx, "", "api", fmt.Sprintf("repos/%s/issues/%d", c.repo, blocker), "--jq", ".id")
+	if err != nil {
+		return err
+	}
+	id, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
+	if err != nil {
+		return fmt.Errorf("gh api del issue #%d: id ilegible %q", blocker, strings.TrimSpace(string(out)))
+	}
+	payload, err := json.Marshal(map[string]int64{"issue_id": id})
+	if err != nil {
+		return fmt.Errorf("dependencia de #%d: %w", issue, err)
+	}
+	_, err = c.run(ctx, string(payload), "api", "--method", "POST", c.issuePath(issue, "dependencies/blocked_by"), "--input", "-")
+	return err
+}
+
+func (c *Client) ownerAndName() (string, string) {
+	owner, name, _ := strings.Cut(c.repo, "/")
+	return owner, name
 }
 
 // Comment implements driver.GitHub with `gh issue comment`.

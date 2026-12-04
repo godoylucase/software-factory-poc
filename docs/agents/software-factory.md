@@ -5,7 +5,9 @@ Cómo llevar un issue `ready-for-agent` a un PR con los skills de Matt Pocock de
 ```
 /factory <n>        preflight: etiqueta, config del worktree, tests en verde
       │
-/to-tickets <n>     desglose en tracer bullets ─► HumanEngineer aprueba ─► sub-issues del #n
+/to-tickets <n>     desglose en tracer bullets ─► HumanEngineer aprueba ─► .factory/issue-<n>/tickets.json
+      │
+make factory ISSUE=<n>  valida tickets.json y lo publica ─► sub-issues del #n (el Driver frena ahí)
       │
 /implement-spec <n> último paso del HumanEngineer ─► el hook inyecta las reglas de AGENTS.md
       │             frontera de tickets (blockedBy cerrados o con Refs #<blocker> en la rama)
@@ -43,7 +45,9 @@ En Antigravity, `invoke_subagent` solo expone tiers (`pro`/`flash`/`inherit`) si
 
 ## Quién dispara qué
 
-`to-tickets` e `implement-spec` tienen `disable-model-invocation: true`: solo corren si una persona escribe su comando. Por eso la corrida tiene tres comandos del HumanEngineer (`/factory`, `/to-tickets`, `/implement-spec`; si los sub-issues ya están creados, `/to-tickets` se saltea). Los skills que se invocan dentro de la corrida (`tdd`, `code-review`, `pr`, `domain-modeling`, `codebase-design`, `diagnosing-bugs`, `research`) los activan los agentes por nombre. `code-review` va siempre como `mattpocock-skills:code-review`: Claude Code trae un skill integrado con el mismo nombre y el nombre corto puede resolver a ese.
+`to-tickets` e `implement-spec` tienen `disable-model-invocation: true`: solo corren si una persona escribe su comando. Por eso la corrida tiene tres comandos del HumanEngineer (`/factory`, `/to-tickets`, `/implement-spec`; si los sub-issues ya están creados, `/to-tickets` se saltea).
+
+**`/to-tickets` ya no publica.** Por la regla de `AGENTS.md`, escribe el **Breakdown** en `.factory/issue-<n>/tickets.json` y lo publica `make factory ISSUE=<n>`, que crea los sub-issues con el marcador `<!-- factory:ticket <n>/<id> -->`, `ready-for-agent` y sus dependencias, y frena porque todavía no corre los tickets. Por eso la v1 (`/implement-spec <n>`) solo corre issues cuyos sub-issues ya estaban publicados: después de `/to-tickets`, corré `make factory ISSUE=<n>` para publicarlos y recién entonces `/implement-spec <n>`. Los skills que se invocan dentro de la corrida (`tdd`, `code-review`, `pr`, `domain-modeling`, `codebase-design`, `diagnosing-bugs`, `research`) los activan los agentes por nombre. `code-review` va siempre como `mattpocock-skills:code-review`: Claude Code trae un skill integrado con el mismo nombre y el nombre corto puede resolver a ese.
 
 ## Cómo llegan las reglas a la corrida
 
@@ -65,7 +69,7 @@ Para probar ambos hooks:
 | Paso | Skill | Qué hace en este repo | Gate |
 | --- | --- | --- | --- |
 | Preflight | `/factory` | Controla que el issue tenga `ready-for-agent`, verifica `.agents/` o `.claude/` en worktrees y corre `make check` (o `go test -race ./...` si todavía no hay `Makefile` pero sí `go.mod`). | `make check` en verde |
-| Desglose | `/to-tickets` | Tracer bullets con el vocabulario de `GLOSSARY.md`, publicados como sub-issues con dependencias nativas. | HumanEngineer aprueba el desglose |
+| Desglose | `/to-tickets` | Tracer bullets con el vocabulario de `GLOSSARY.md`, escritos en `.factory/issue-<n>/tickets.json`. `make factory ISSUE=<n>` los publica como sub-issues con dependencias nativas. | HumanEngineer aprueba el desglose |
 | Exploración | `research` (opcional) | Notas de APIs externas (adaptadores de `Store`, brokers, testcontainers) en `.factory/issue-<n>/research/`. | — |
 | Ticket | `tdd` en `factory-implementer` | Red → green en los seams del issue; antes de reportar corre `make fmt` y `make check`. Si falta un dato, devuelve una Open question y el ticket pasa a `needs-info`. | `make check` en verde |
 | Merge | `factory-merger` | Mergea el ticket en la rama de integración y corre `make check` y `make test-integration`. Si algo falla, usa `diagnosing-bugs`. | `make check` y `make test-integration` en verde |

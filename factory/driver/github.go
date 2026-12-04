@@ -10,9 +10,17 @@ import (
 type GitHub interface {
 	// CheckAuth fails if the client is not authenticated.
 	CheckAuth(ctx context.Context) error
-	// Issue reads an issue: body, labels and sub-issues. It returns an error
+	// Issue reads an issue: title, body and labels. It returns an error
 	// wrapping ErrNotFound if the issue does not exist.
 	Issue(ctx context.Context, number int) (Issue, error)
+	// SubIssues reads the sub-issues of an issue, open and closed.
+	SubIssues(ctx context.Context, issue int) ([]SubIssue, error)
+	// CreateSubIssue creates an issue as a sub-issue of parent, in a single
+	// step, and returns its number.
+	CreateSubIssue(ctx context.Context, parent int, issue NewIssue) (int, error)
+	// AddDependency makes issue blocked by blocker, as a native dependency
+	// of GitHub.
+	AddDependency(ctx context.Context, issue, blocker int) error
 	// Comment publishes a new comment on an issue.
 	Comment(ctx context.Context, issue int, body string) error
 	// EditLabels adds and removes labels of an issue.
@@ -41,11 +49,34 @@ var ErrNotFound = errors.New("not found")
 
 // Issue is an issue as the Driver reads it.
 type Issue struct {
-	Number    int
-	Title     string
-	Body      string
-	Labels    []string
-	SubIssues []int
+	Number int
+	Title  string
+	Body   string
+	Labels []string
+}
+
+// The states of an issue.
+const (
+	StateOpen   = "open"
+	StateClosed = "closed"
+)
+
+// SubIssue is a sub-issue as the Driver reads it.
+type SubIssue struct {
+	Number int
+	Body   string
+	Labels []string
+	// State is StateOpen or StateClosed.
+	State string
+	// BlockedBy are the numbers of the issues that block it.
+	BlockedBy []int
+}
+
+// NewIssue is what it takes to create an issue.
+type NewIssue struct {
+	Title  string
+	Body   string
+	Labels []string
 }
 
 // PullRequest is a pull request as the Driver reads it.

@@ -14,13 +14,18 @@ import (
 const summaryMarker = "<!-- factory:run-summary -->"
 
 // The modes of a Run.
-const modeDirect = "direct"
+const (
+	modeDirect    = "direct"
+	modeBreakdown = "breakdown"
+)
 
 // runSummary is the measurement of a Run. Its JSON is embedded in the Run
 // Summary comment.
 type runSummary struct {
-	Mode     string          `json:"mode"`
-	Issue    int             `json:"issue"`
+	Mode  string `json:"mode"`
+	Issue int    `json:"issue"`
+	// Tickets are the numbers of the tickets of the Run: the issue itself in
+	// a Direct Run, the published sub-issues of its Breakdown otherwise.
 	Tickets  []int           `json:"tickets"`
 	Attempts []attemptRecord `json:"attempts"`
 	// OpenQuestions and Blocked count the Reports that came back with
@@ -48,7 +53,7 @@ type runSummary struct {
 // exitRecord is one exit of the Run: the Stage it left from and its cause.
 type exitRecord struct {
 	Stage Stage `json:"stage,omitempty"`
-	// Cause is pr_ready, blocked, open_question, error, or the cause of the
+	// Cause is pr_ready, blocked, open_question, published, error, or the cause of the
 	// last Attempt of a Stage that ran out of them (gate, schema, timeout or
 	// side_effect).
 	Cause exitCause `json:"cause"`
@@ -85,11 +90,13 @@ func newFindingsCount() map[string]int {
 	return map[string]int{axisStandards: 0, axisSpec: 0}
 }
 
-func newDirectRunSummary(issue int) *runSummary {
+// newRunSummary returns the Run Summary of the first start of a Run of issue
+// in mode, with tickets.
+func newRunSummary(mode string, issue int, tickets []int) *runSummary {
 	return &runSummary{
-		Mode:     modeDirect,
+		Mode:     mode,
 		Issue:    issue,
-		Tickets:  []int{issue},
+		Tickets:  tickets,
 		Attempts: []attemptRecord{},
 		Findings: newFindingsCount(),
 		Tokens:   []roleTokens{},
@@ -116,8 +123,8 @@ func parseSummary(body string) (*runSummary, error) {
 	if err := json.Unmarshal([]byte(block), &s); err != nil {
 		return nil, fmt.Errorf("el JSON es ilegible: %w", err)
 	}
-	if s.Mode != modeDirect || s.StartedAt.IsZero() {
-		return nil, errors.New("no es el Run Summary de un Direct Run")
+	if (s.Mode != modeDirect && s.Mode != modeBreakdown) || s.StartedAt.IsZero() {
+		return nil, errors.New("no es el Run Summary de un Run")
 	}
 	if s.Findings == nil {
 		s.Findings = newFindingsCount()
@@ -190,7 +197,15 @@ func (s *runSummary) render() (string, error) {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\n## Run Summary\n\n", summaryMarker)
-	fmt.Fprintf(&b, "**Direct Run** del issue #%d, con un único ticket: el propio issue.\n\n", s.Issue)
+	if s.Mode == modeBreakdown {
+		fmt.Fprintf(&b, "**Breakdown** del issue #%d, con %d tickets publicados", s.Issue, len(s.Tickets))
+		if len(s.Tickets) > 0 {
+			fmt.Fprintf(&b, ": %s", issueRefs(s.Tickets))
+		}
+		b.WriteString(".\n\n")
+	} else {
+		fmt.Fprintf(&b, "**Direct Run** del issue #%d, con un único ticket: el propio issue.\n\n", s.Issue)
+	}
 
 	b.WriteString("### Attempts\n\n")
 	if len(s.Attempts) == 0 {

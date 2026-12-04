@@ -12,33 +12,85 @@ import (
 )
 
 // fakeGitHub is the in-memory GitHub of the tests: issues with labels,
-// sub-issues and comments, and pull requests. Every write is recorded in
-// writes, so a test can verify that nothing was published.
+// sub-issues, state, dependencies and comments, and pull requests. Every
+// write is recorded in writes, so a test can verify that nothing was
+// published.
 type fakeGitHub struct {
 	authErr   error
 	upsertErr error
+	// createErr and dependencyErr, if set, make CreateSubIssue and
+	// AddDependency fail, to cut a publication half way.
+	createErr     error
+	dependencyErr error
 
-	mu       sync.Mutex
-	issues   map[int]*fakeIssue
-	prs      []*driver.PullRequest
-	writes   []string
-	nextPRID int
+	mu        sync.Mutex
+	issues    map[int]*fakeIssue
+	prs       []*driver.PullRequest
+	writes    []string
+	nextPRID  int
+	nextIssue int
 }
 
 type fakeIssue struct {
 	issue    driver.Issue
 	comments []string
+	// parent is the issue this one is a sub-issue of; 0 if none.
+	parent    int
+	state     string
+	blockedBy []int
 }
 
 func newFakeGitHub() *fakeGitHub {
-	return &fakeGitHub{issues: map[int]*fakeIssue{}, nextPRID: 1000}
+	return &fakeGitHub{issues: map[int]*fakeIssue{}, nextPRID: 1000, nextIssue: 100}
 }
 
 // addIssue stores issue, replacing any issue with the same number.
 func (g *fakeGitHub) addIssue(issue driver.Issue) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.issues[issue.Number] = &fakeIssue{issue: issue}
+	g.issues[issue.Number] = &fakeIssue{issue: issue, state: driver.StateOpen}
+}
+
+// addSubIssue stores sub as a sub-issue of the issue of the Run, as someone
+// outside the Driver did.
+func (g *fakeGitHub) addSubIssue(sub driver.SubIssue) {
+	const parent = issueNumber
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	state := sub.State
+	if state == "" {
+		state = driver.StateOpen
+	}
+	g.issues[sub.Number] = &fakeIssue{
+		issue:     driver.Issue{Number: sub.Number, Body: sub.Body, Labels: slices.Clone(sub.Labels)},
+		parent:    parent,
+		state:     state,
+		blockedBy: slices.Clone(sub.BlockedBy),
+	}
+}
+
+// editSubIssue changes a sub-issue as a person would on GitHub.
+func (g *fakeGitHub) editSubIssue(number int, edit func(is *fakeIssue)) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	edit(g.issues[number])
+}
+
+// deleteIssue deletes an issue, as a person would on GitHub.
+func (g *fakeGitHub) deleteIssue(number int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.issues, number)
+	for _, is := range g.issues {
+		is.blockedBy = slices.DeleteFunc(is.blockedBy, func(n int) bool { return n == number })
+	}
+}
+
+// title returns the title of an issue.
+func (g *fakeGitHub) title(number int) string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.issues[number].issue.Title
 }
 
 // published returns every write the Driver made, in order.
@@ -84,8 +136,72 @@ func (g *fakeGitHub) Issue(_ context.Context, number int) (driver.Issue, error) 
 	}
 	out := is.issue
 	out.Labels = slices.Clone(out.Labels)
-	out.SubIssues = slices.Clone(out.SubIssues)
 	return out, nil
+}
+
+func (g *fakeGitHub) SubIssues(_ context.Context, issue int) ([]driver.SubIssue, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if _, err := g.issue(issue); err != nil {
+		return nil, err
+	}
+	var out []driver.SubIssue
+	for _, is := range g.issues {
+		if is.parent != issue {
+			continue
+		}
+		out = append(out, driver.SubIssue{
+			Number:    is.issue.Number,
+			Body:      is.issue.Body,
+			Labels:    slices.Clone(is.issue.Labels),
+			State:     is.state,
+			BlockedBy: slices.Clone(is.blockedBy),
+		})
+	}
+	slices.SortFunc(out, func(a, b driver.SubIssue) int { return a.Number - b.Number })
+	return out, nil
+}
+
+func (g *fakeGitHub) CreateSubIssue(_ context.Context, parent int, issue driver.NewIssue) (int, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.createErr != nil {
+		return 0, g.createErr
+	}
+	if _, err := g.issue(parent); err != nil {
+		return 0, err
+	}
+	g.nextIssue++
+	n := g.nextIssue
+	g.issues[n] = &fakeIssue{
+		issue:  driver.Issue{Number: n, Title: issue.Title, Body: issue.Body, Labels: slices.Clone(issue.Labels)},
+		parent: parent,
+		state:  driver.StateOpen,
+	}
+	g.record("create sub-issue #%d of #%d", n, parent)
+	return n, nil
+}
+
+func (g *fakeGitHub) AddDependency(_ context.Context, issue, blocker int) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.dependencyErr != nil {
+		return g.dependencyErr
+	}
+	is, err := g.issue(issue)
+	if err != nil {
+		return err
+	}
+	if _, err := g.issue(blocker); err != nil {
+		return err
+	}
+	if slices.Contains(is.blockedBy, blocker) {
+		// GitHub answers a dependency that already exists with an error.
+		return fmt.Errorf("#%d is already blocked by #%d", issue, blocker)
+	}
+	is.blockedBy = append(is.blockedBy, blocker)
+	g.record("dependency #%d blocked by #%d", issue, blocker)
+	return nil
 }
 
 func (g *fakeGitHub) Comment(_ context.Context, issue int, body string) error {

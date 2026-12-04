@@ -36,27 +36,33 @@ type openQuestion struct {
 // validateReport validates raw against schema by itself, without trusting the
 // runtime, and decodes it into report.
 func validateReport(schema, raw []byte, report any) error {
+	return validateJSON(schema, raw, "el Report", report)
+}
+
+// validateJSON validates raw, which its errors call what, against schema by
+// itself and decodes it into out.
+func validateJSON(schema, raw []byte, what string, out any) error {
 	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(schema))
 	if err != nil {
-		return fmt.Errorf("el schema del Role es ilegible: %w", err)
+		return fmt.Errorf("el schema que valida %s es ilegible: %w", what, err)
 	}
 	c := jsonschema.NewCompiler()
-	if err := c.AddResource("report.json", doc); err != nil {
-		return fmt.Errorf("el schema del Role es inválido: %w", err)
+	if err := c.AddResource("schema.json", doc); err != nil {
+		return fmt.Errorf("el schema que valida %s es inválido: %w", what, err)
 	}
-	compiled, err := c.Compile("report.json")
+	compiled, err := c.Compile("schema.json")
 	if err != nil {
-		return fmt.Errorf("el schema del Role es inválido: %w", err)
+		return fmt.Errorf("el schema que valida %s es inválido: %w", what, err)
 	}
 	inst, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
 	if err != nil {
-		return fmt.Errorf("el Report no es JSON: %w", err)
+		return fmt.Errorf("%s no es JSON: %w", what, err)
 	}
 	if err := compiled.Validate(inst); err != nil {
-		return fmt.Errorf("el Report no cumple el schema: %w", err)
+		return fmt.Errorf("%s no cumple el schema: %w", what, err)
 	}
-	if err := json.Unmarshal(raw, report); err != nil {
-		return fmt.Errorf("el Report no se pudo leer: %w", err)
+	if err := json.Unmarshal(raw, out); err != nil {
+		return fmt.Errorf("%s no se pudo leer: %w", what, err)
 	}
 	return nil
 }

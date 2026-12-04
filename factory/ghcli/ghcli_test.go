@@ -3,6 +3,7 @@ package ghcli_test
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -40,25 +41,22 @@ func TestClient_Issue(t *testing.T) {
 	t.Parallel()
 	f := newFakeGH(t)
 	f.respond(t, 1, `{"number":42,"title":"Algo","body":"## Testing Decisions\n","labels":[{"name":"ready-for-agent"},{"name":"bug"}]}`)
-	f.respond(t, 2, "43\n44\n")
 
 	issue, err := newClient(f).Issue(t.Context(), 42)
 
 	require.NoError(t, err)
 	require.Equal(t, driver.Issue{
-		Number:    42,
-		Title:     "Algo",
-		Body:      "## Testing Decisions\n",
-		Labels:    []string{"ready-for-agent", "bug"},
-		SubIssues: []int{43, 44},
+		Number: 42,
+		Title:  "Algo",
+		Body:   "## Testing Decisions\n",
+		Labels: []string{"ready-for-agent", "bug"},
 	}, issue)
 	require.Equal(t, []ghCall{
 		{args: []string{"issue", "view", "42", "--repo", repo, "--json", "number,title,body,labels"}},
-		{args: []string{"api", "--paginate", "repos/owner/repo/issues/42/sub_issues", "--jq", ".[].number"}},
 	}, f.calls(t))
 }
 
-func TestClient_Issue_WithoutSubIssues(t *testing.T) {
+func TestClient_Issue_WithoutLabels(t *testing.T) {
 	t.Parallel()
 	f := newFakeGH(t)
 	f.respond(t, 1, `{"number":42,"title":"Algo","body":"","labels":[]}`)
@@ -66,8 +64,192 @@ func TestClient_Issue_WithoutSubIssues(t *testing.T) {
 	issue, err := newClient(f).Issue(t.Context(), 42)
 
 	require.NoError(t, err)
-	require.Empty(t, issue.SubIssues)
 	require.Empty(t, issue.Labels)
+}
+
+func TestClient_SubIssues(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.respond(t, 1, `{"number":43,"body":"Cuerpo\n<!-- factory:ticket 42/a -->","state":"OPEN","labels":["ready-for-agent"],"blocked_by":[]}
+{"number":44,"body":"Otro","state":"CLOSED","labels":[],"blocked_by":[43,40]}
+`)
+
+	subs, err := newClient(f).SubIssues(t.Context(), 42)
+
+	require.NoError(t, err)
+	require.Equal(t, []driver.SubIssue{
+		{Number: 43, Body: "Cuerpo\n<!-- factory:ticket 42/a -->", State: driver.StateOpen, Labels: []string{"ready-for-agent"}, BlockedBy: []int{}},
+		{Number: 44, Body: "Otro", State: driver.StateClosed, Labels: []string{}, BlockedBy: []int{43, 40}},
+	}, subs)
+	calls := f.calls(t)
+	require.Len(t, calls, 1)
+	args := calls[0].args
+	require.Equal(t, []string{"api", "graphql", "--paginate", "-F", "owner=owner", "-F", "name=repo", "-F", "number=42"}, args[:9])
+	require.Equal(t, "-f", args[9])
+	require.True(t, strings.HasPrefix(args[10], "query="), args[10])
+	for _, field := range []string{"subIssues", "after: $endCursor", "pageInfo", "hasNextPage", "endCursor", "body", "state", "labels", "blockedBy"} {
+		require.Contains(t, args[10], field)
+	}
+	require.Equal(t, "--jq", args[11])
+	require.Contains(t, args[12], ".data.repository.issue.subIssues.nodes[]")
+}
+
+func TestClient_SubIssues_None(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+
+	subs, err := newClient(f).SubIssues(t.Context(), 42)
+
+	require.NoError(t, err)
+	require.Empty(t, subs)
+}
+
+func TestClient_SubIssues_UnreadableOutput(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.respond(t, 1, "not json\n")
+
+	_, err := newClient(f).SubIssues(t.Context(), 42)
+
+	require.ErrorContains(t, err, "ilegible")
+}
+
+func TestClient_SubIssues_NotFound(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.fail(t, 1, 1, "GraphQL: Could not resolve to an issue or pull request with the number of 7.")
+
+	_, err := newClient(f).SubIssues(t.Context(), 7)
+
+	require.ErrorIs(t, err, driver.ErrNotFound)
+}
+
+func TestClient_CreateSubIssue(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.respond(t, 1, `{"id":"R_1","issue":{"id":"I_42"}}`)
+	f.respond(t, 2, "L_ready\n")
+	f.respond(t, 3, "101\n")
+
+	number, err := newClient(f).CreateSubIssue(t.Context(), 42, driver.NewIssue{
+		Title: "Ticket a", Body: "Cuerpo\n<!-- factory:ticket 42/a -->\n", Labels: []string{"ready-for-agent"},
+	})
+
+	require.NoError(t, err)
+	require.Equal(t, 101, number)
+	calls := f.calls(t)
+	require.Len(t, calls, 3)
+	ids := calls[0].args
+	require.Equal(t, []string{"api", "graphql", "-F", "owner=owner", "-F", "name=repo", "-F", "number=42", "-f"}, ids[:9])
+	require.Contains(t, ids[9], "repository(owner: $owner, name: $name)")
+	require.Equal(t, []string{"--jq", ".data.repository"}, ids[10:])
+
+	// The label is looked up by its name, not in a page of the labels of the
+	// repository, which may not have it.
+	label := calls[1].args
+	require.Equal(t, []string{"api", "graphql", "-F", "owner=owner", "-F", "name=repo", "-f", "label=ready-for-agent", "-f"}, label[:9])
+	require.Contains(t, label[9], "label(name: $label)")
+	require.NotContains(t, label[9], "labels(")
+	require.Equal(t, []string{"--jq", ".data.repository.label.id"}, label[10:])
+
+	require.Equal(t, []string{"api", "graphql", "--input", "-", "--jq", ".data.createIssue.issue.number"}, calls[2].args)
+	var payload struct {
+		Query     string         `json:"query"`
+		Variables map[string]any `json:"variables"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(calls[2].stdin), &payload))
+	require.Contains(t, payload.Query, "createIssue")
+	require.Contains(t, payload.Query, "parentIssueId: $parent")
+	require.Equal(t, map[string]any{
+		"repo":   "R_1",
+		"parent": "I_42",
+		"title":  "Ticket a",
+		"body":   "Cuerpo\n<!-- factory:ticket 42/a -->\n",
+		"labels": []any{"L_ready"},
+	}, payload.Variables)
+}
+
+func TestClient_CreateSubIssue_UnknownLabel(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.respond(t, 1, `{"id":"R_1","issue":{"id":"I_42"}}`)
+	f.respond(t, 2, "null\n")
+
+	_, err := newClient(f).CreateSubIssue(t.Context(), 42, driver.NewIssue{Title: "T", Body: "B", Labels: []string{"ready-for-agent"}})
+
+	require.ErrorContains(t, err, "ready-for-agent")
+	require.Len(t, f.calls(t), 2, "creates nothing")
+}
+
+func TestClient_CreateSubIssue_LabelLookupFails(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.respond(t, 1, `{"id":"R_1","issue":{"id":"I_42"}}`)
+	f.fail(t, 2, 1, "HTTP 502")
+
+	_, err := newClient(f).CreateSubIssue(t.Context(), 42, driver.NewIssue{Title: "T", Body: "B", Labels: []string{"ready-for-agent"}})
+
+	require.ErrorContains(t, err, "HTTP 502")
+	require.Len(t, f.calls(t), 2, "creates nothing")
+}
+
+func TestClient_CreateSubIssue_Fails(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.respond(t, 1, `{"id":"R_1","issue":{"id":"I_42"}}`)
+	f.fail(t, 2, 1, "HTTP 502")
+
+	_, err := newClient(f).CreateSubIssue(t.Context(), 42, driver.NewIssue{Title: "T", Body: "B"})
+
+	require.ErrorContains(t, err, "HTTP 502")
+}
+
+func TestClient_CreateSubIssue_UnreadableNumber(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.respond(t, 1, `{"id":"R_1","issue":{"id":"I_42"}}`)
+	f.respond(t, 2, "null\n")
+
+	_, err := newClient(f).CreateSubIssue(t.Context(), 42, driver.NewIssue{Title: "T", Body: "B"})
+
+	require.ErrorContains(t, err, "null")
+}
+
+func TestClient_AddDependency(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.respond(t, 1, "987654321\n")
+
+	require.NoError(t, newClient(f).AddDependency(t.Context(), 102, 101))
+
+	calls := f.calls(t)
+	require.Equal(t, []ghCall{
+		{args: []string{"api", "repos/owner/repo/issues/101", "--jq", ".id"}},
+		{args: []string{"api", "--method", "POST", "repos/owner/repo/issues/102/dependencies/blocked_by", "--input", "-"}, stdin: calls[1].stdin},
+	}, calls)
+	require.JSONEq(t, `{"issue_id": 987654321}`, calls[1].stdin)
+}
+
+func TestClient_AddDependency_BlockerNotFound(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.fail(t, 1, 1, "gh: Not Found (HTTP 404)")
+
+	err := newClient(f).AddDependency(t.Context(), 102, 7)
+
+	require.ErrorContains(t, err, "Not Found")
+	require.Len(t, f.calls(t), 1, "adds nothing")
+}
+
+func TestClient_AddDependency_Fails(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.respond(t, 1, "1\n")
+	f.fail(t, 2, 22, "HTTP 422")
+
+	err := newClient(f).AddDependency(t.Context(), 102, 101)
+
+	require.ErrorContains(t, err, "HTTP 422")
 }
 
 func TestClient_Issue_NotFound(t *testing.T) {
@@ -90,17 +272,6 @@ func TestClient_Issue_UnreadableOutput(t *testing.T) {
 
 	require.Error(t, err)
 	require.NotErrorIs(t, err, driver.ErrNotFound)
-}
-
-func TestClient_Issue_UnreadableSubIssues(t *testing.T) {
-	t.Parallel()
-	f := newFakeGH(t)
-	f.respond(t, 1, `{"number":42,"title":"Algo","body":"","labels":[]}`)
-	f.respond(t, 2, "43\nfoo\n")
-
-	_, err := newClient(f).Issue(t.Context(), 42)
-
-	require.ErrorContains(t, err, "foo")
 }
 
 func TestClient_Comment(t *testing.T) {

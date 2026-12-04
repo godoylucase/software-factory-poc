@@ -1,6 +1,7 @@
 // Package driver is the deterministic Driver of the software factory: it
 // takes an issue ready-for-agent through a Direct Run, from the preflight to
-// the pull request ready for review. It keeps no state of its own: every
+// the pull request ready for review, or publishes the tickets of its
+// Breakdown as sub-issues. It keeps no state of its own: every
 // start recomputes the Run from GitHub and git, so running it again is a
 // Resume.
 package driver
@@ -65,6 +66,9 @@ func Run(ctx context.Context, opts Options) error {
 	}
 
 	r := &run{runSetup: st, repoDir: opts.RepoDir}
+	if st.breakdown != nil {
+		return r.publishBreakdown(ctx, out)
+	}
 	done, err := r.recompute(ctx)
 	if err != nil {
 		return fmt.Errorf("no se pudo recalcular el Run desde GitHub y git: %w", err)
@@ -74,7 +78,7 @@ func Run(ctx context.Context, opts Options) error {
 		return err
 	}
 
-	r.summary = r.loadSummary(ctx, out)
+	r.summary = r.loadSummary(ctx, out, newRunSummary(modeDirect, r.issue.Number, []int{r.issue.Number}))
 	r.summary.publish(ctx, r.github, out)
 	pr, err := r.advance(ctx, done)
 	r.summary.exit(err)

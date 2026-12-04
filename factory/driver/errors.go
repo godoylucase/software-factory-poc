@@ -10,12 +10,14 @@ type exitCause string
 
 // The causes of an exit besides the cause of the last failed Attempt of a
 // Stage that ran out of them (gate, schema, timeout or side_effect): the pull
-// request ready, a Report with blocked or with open_question, and anything
-// else that stops the Run.
+// request ready, a Report with blocked or with open_question, the Breakdown
+// published, which this version does not run yet, and anything else that
+// stops the Run.
 const (
 	exitPRReady      exitCause = "pr_ready"
 	exitBlocked      exitCause = "blocked"
 	exitOpenQuestion exitCause = "open_question"
+	exitPublished    exitCause = "published"
 	exitError        exitCause = "error"
 )
 

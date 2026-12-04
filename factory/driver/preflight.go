@@ -2,11 +2,8 @@ package driver
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -35,6 +32,8 @@ type runSetup struct {
 	// base is the remote branch the Run starts from: the branch of the Run if
 	// it is already in the remote, origin/main if not.
 	base string
+	// breakdown is the Breakdown of the issue; nil for a Direct Run.
+	breakdown *breakdown
 }
 
 // preflight decides whether the Run of opts.Issue can start. It fails closed
@@ -79,21 +78,47 @@ func preflight(ctx context.Context, opts Options) (runSetup, error) {
 	if !testingDecisions.MatchString(issue.Body) {
 		return runSetup{}, preflightErr("el issue #%d no tiene la sección Testing Decisions: un Run no arranca sin los seams acordados", issue.Number)
 	}
-	if len(issue.SubIssues) > 0 {
-		return runSetup{}, preflightErr("el issue #%d tiene sub-issues (%s): esta versión del Driver solo hace Direct Runs", issue.Number, issueRefs(issue.SubIssues))
-	}
-	breakdown := filepath.Join(opts.RepoDir, ".factory", fmt.Sprintf("issue-%d", issue.Number), "tickets.json")
-	if _, err := os.Stat(breakdown); err == nil {
-		return runSetup{}, preflightErr("el issue #%d tiene un Breakdown local (%s): esta versión del Driver solo hace Direct Runs", issue.Number, breakdown)
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return runSetup{}, preflightErr("no se pudo comprobar el Breakdown local %s: %v", breakdown, err)
+	bd, err := findBreakdown(ctx, gh, opts.RepoDir, issue.Number)
+	if err != nil {
+		return runSetup{}, err
 	}
 
 	base, err := checkGateOnBase(ctx, opts.RepoDir, issue.Number, cfg.Gate)
 	if err != nil {
 		return runSetup{}, err
 	}
-	return runSetup{cfg: cfg, github: gh, runtime: rt, runtimeName: runtime, issue: issue, base: base}, nil
+	return runSetup{cfg: cfg, github: gh, runtime: rt, runtimeName: runtime, issue: issue, base: base, breakdown: bd}, nil
+}
+
+// findBreakdown returns the Breakdown of issue: its local Breakdown, if there
+// is one, and the tickets already published as its sub-issues. It returns nil
+// if there is neither, for a Direct Run. It rejects an invalid local
+// Breakdown and, until the Breakdown is published, sub-issues without the
+// marker of the Driver, which come from a Run of the v1. Once published,
+// GitHub rules: a sub-issue whose marker was edited out is not an error.
+func findBreakdown(ctx context.Context, gh GitHub, repoDir string, issue int) (*breakdown, error) {
+	subs, err := gh.SubIssues(ctx, issue)
+	if err != nil {
+		return nil, preflightErr("no se pudieron leer los sub-issues del issue #%d: %v", issue, err)
+	}
+	path := ticketsPath(repoDir, issue)
+	tickets, found, err := loadTickets(path)
+	if err != nil {
+		return nil, preflightErr("el Breakdown local %s es inválido: %v. Corregilo (o volvé a correr /to-tickets %d) y volvé a correr", path, err, issue)
+	}
+	if !found && len(subs) == 0 {
+		return nil, nil //nolint:nilnil // no Breakdown means a Direct Run
+	}
+	_, done, err := gh.FindComment(ctx, issue, publishedMarker)
+	if err != nil {
+		return nil, preflightErr("no se pudo comprobar si el Breakdown del issue #%d ya está publicado: %v", issue, err)
+	}
+	published, unmarked := publishedTickets(issue, subs)
+	if len(unmarked) > 0 && !done {
+		return nil, preflightErr("el issue #%d tiene sub-issues sin el marcador del Driver (%s): son de un Run de la v1. Corrélos con la v1 (/implement-spec %d) o sacalos del issue",
+			issue, issueRefs(unmarked), issue)
+	}
+	return &breakdown{tickets: tickets, published: published, unmarked: unmarked, done: done}, nil
 }
 
 // checkGateOnBase runs the Gate of the ticket on the base of the Run (the

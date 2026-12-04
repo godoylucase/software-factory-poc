@@ -119,26 +119,125 @@ func TestPreflight_RejectsTheIssue(t *testing.T) {
 			wantMsg: []string{"Testing Decisions"},
 		},
 		{
-			name: "with sub-issues",
+			name: "with sub-issues without the marker of the Driver",
 			arrange: func(_ *testing.T, env *preflightEnv) {
-				env.github.addIssue(driver.Issue{
-					Number:    issueNumber,
-					Body:      readyBody,
-					Labels:    []string{"ready-for-agent"},
-					SubIssues: []int{43, 44},
-				})
+				env.github.addSubIssue(driver.SubIssue{Number: 43, Body: "De la v1."})
+				env.github.addSubIssue(driver.SubIssue{Number: 44, Body: "<!-- factory:ticket 42/a -->"})
 			},
-			wantMsg: []string{"sub-issues", "Direct Runs"},
+			wantMsg: []string{"sub-issues", "#43", "marcador"},
 		},
 		{
-			name: "with a local Breakdown",
+			name: "with sub-issues with the marker of another issue",
+			arrange: func(_ *testing.T, env *preflightEnv) {
+				env.github.addSubIssue(driver.SubIssue{Number: 43, Body: "<!-- factory:ticket 7/a -->"})
+			},
+			wantMsg: []string{"sub-issues", "#43", "marcador"},
+		},
+		{
+			name: "with a tickets.json that is not JSON",
 			arrange: func(t *testing.T, env *preflightEnv) {
 				t.Helper()
-				dir := filepath.Join(env.repo.dir, ".factory", "issue-42")
-				require.NoError(t, os.MkdirAll(dir, 0o750))
-				require.NoError(t, os.WriteFile(filepath.Join(dir, "tickets.json"), []byte("[]"), 0o600))
+				writeTickets(t, env, "[")
 			},
-			wantMsg: []string{"tickets.json", "Direct Runs"},
+			wantMsg: []string{"tickets.json", "JSON"},
+		},
+		{
+			name: "with a tickets.json out of schema",
+			arrange: func(t *testing.T, env *preflightEnv) {
+				t.Helper()
+				writeTickets(t, env, `{"tickets": [{"id": "a", "title": "A"}]}`)
+			},
+			wantMsg: []string{"tickets.json", "schema"},
+		},
+		{
+			// An id the marker of a ticket cannot hold would publish the
+			// ticket again on every Resume.
+			name: "with an id out of the pattern of the schema in tickets.json",
+			arrange: func(t *testing.T, env *preflightEnv) {
+				t.Helper()
+				writeTickets(t, env, `{"tickets": [{"id": "a b", "title": "A", "body": "B", "blocked_by": []}]}`)
+			},
+			wantMsg: []string{"tickets.json", "schema", "/tickets/0/id"},
+		},
+		{
+			name: "with no tickets in tickets.json",
+			arrange: func(t *testing.T, env *preflightEnv) {
+				t.Helper()
+				writeTickets(t, env, `{"tickets": []}`)
+			},
+			wantMsg: []string{"tickets.json", "schema", "/tickets"},
+		},
+		{
+			name: "with an extra field in a ticket of tickets.json",
+			arrange: func(t *testing.T, env *preflightEnv) {
+				t.Helper()
+				writeTickets(t, env, `{"tickets": [{"id": "a", "title": "A", "body": "B", "blocked_by": [], "labels": ["bug"]}]}`)
+			},
+			wantMsg: []string{"tickets.json", "schema", "labels"},
+		},
+		{
+			name: "with a blocked_by that is not a list in tickets.json",
+			arrange: func(t *testing.T, env *preflightEnv) {
+				t.Helper()
+				writeTickets(t, env, `{"tickets": [{"id": "a", "title": "A", "body": "B", "blocked_by": "b"}]}`)
+			},
+			wantMsg: []string{"tickets.json", "schema", "/tickets/0/blocked_by"},
+		},
+		{
+			name: "with an empty title in tickets.json",
+			arrange: func(t *testing.T, env *preflightEnv) {
+				t.Helper()
+				writeTickets(t, env, `{"tickets": [{"id": "a", "title": "", "body": "B", "blocked_by": []}]}`)
+			},
+			wantMsg: []string{"tickets.json", "schema", "/tickets/0/title"},
+		},
+		{
+			name: "with an empty body in tickets.json",
+			arrange: func(t *testing.T, env *preflightEnv) {
+				t.Helper()
+				writeTickets(t, env, `{"tickets": [{"id": "a", "title": "A", "body": "", "blocked_by": []}]}`)
+			},
+			wantMsg: []string{"tickets.json", "schema", "/tickets/0/body"},
+		},
+		{
+			name: "with a tickets.json in the old format, a bare list",
+			arrange: func(t *testing.T, env *preflightEnv) {
+				t.Helper()
+				writeTickets(t, env, "[]")
+			},
+			wantMsg: []string{"tickets.json", "schema"},
+		},
+		{
+			name: "with repeated ids in tickets.json",
+			arrange: func(t *testing.T, env *preflightEnv) {
+				t.Helper()
+				writeTickets(t, env, ticketsJSON(ticket("a"), ticket("b"), ticket("a")))
+			},
+			wantMsg: []string{"tickets.json", "id", `"a"`, "repetido"},
+		},
+		{
+			name: "with a blocked_by to an id that does not exist",
+			arrange: func(t *testing.T, env *preflightEnv) {
+				t.Helper()
+				writeTickets(t, env, ticketsJSON(ticket("a"), ticket("b", "z")))
+			},
+			wantMsg: []string{"tickets.json", `"b"`, `"z"`, "no existe"},
+		},
+		{
+			name: "with a cycle in tickets.json",
+			arrange: func(t *testing.T, env *preflightEnv) {
+				t.Helper()
+				writeTickets(t, env, ticketsJSON(ticket("a", "c"), ticket("b", "a"), ticket("c", "b"), ticket("d")))
+			},
+			wantMsg: []string{"tickets.json", "ciclo", `"a"`, `"b"`, `"c"`},
+		},
+		{
+			name: "with a ticket blocked by itself",
+			arrange: func(t *testing.T, env *preflightEnv) {
+				t.Helper()
+				writeTickets(t, env, ticketsJSON(ticket("a", "a")))
+			},
+			wantMsg: []string{"tickets.json", "ciclo", `"a"`},
 		},
 		{
 			name: "with the runtime executable missing",

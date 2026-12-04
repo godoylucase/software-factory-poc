@@ -65,11 +65,11 @@ func (r *run) recompute(ctx context.Context) (progress, error) {
 }
 
 // loadSummary returns the Run Summary of this start: the previous one of the
-// issue with one more Resume, or a new one. It reads the previous comment only
+// issue with one more Resume, or fresh. It reads the previous comment only
 // to accumulate the measurement; if it cannot, it warns and starts over,
-// because the measurement is never a Gate.
-func (r *run) loadSummary(ctx context.Context, out io.Writer) *runSummary {
-	fresh := newDirectRunSummary(r.issue.Number)
+// because the measurement is never a Gate. The mode and the tickets are the
+// ones of fresh.
+func (r *run) loadSummary(ctx context.Context, out io.Writer, fresh *runSummary) *runSummary {
 	body, ok, err := r.github.FindComment(ctx, r.issue.Number, summaryMarker)
 	if err == nil && !ok {
 		return fresh
@@ -85,5 +85,6 @@ func (r *run) loadSummary(ctx context.Context, out io.Writer) *runSummary {
 		return fresh
 	}
 	prev.Resumes++
+	prev.Mode, prev.Tickets = fresh.Mode, fresh.Tickets
 	return prev
 }
