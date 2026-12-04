@@ -1,6 +1,7 @@
 package main_test
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -28,6 +29,9 @@ func TestMakeFactory_RejectsAMissingOrInvalidIssue(t *testing.T) {
 			t.Parallel()
 			args := append([]string{"--no-print-directory", "-C", repoRoot, "factory"}, tt.args...)
 			cmd := exec.CommandContext(t.Context(), "make", args...) //nolint:gosec // the test cases choose the make arguments
+			// Run under `make ... ISSUE=<n>`, MAKEFLAGS would hand that ISSUE to
+			// this make and the case without ISSUE would start a real Driver.
+			cmd.Env = withoutMakeVars(os.Environ())
 
 			out, err := cmd.CombinedOutput()
 
