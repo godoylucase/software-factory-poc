@@ -1,0 +1,32 @@
+# Brief
+
+## Role
+
+{{.Instructions}}
+## Attempt
+
+{{.Attempt}} de {{.MaxAttempts}}
+
+## Ticket
+
+#{{.Ticket.Number}}: {{.Ticket.Title}}
+
+{{.Ticket.Body}}
+
+## Issue padre
+
+{{if .Direct}}#{{.Ticket.Number}}: es un **Direct Run**, así que el ticket es el propio issue padre y es el spec del review.{{end}}
+
+## Punto fijo
+
+`{{.FixedPoint}}`: el merge-base de la rama del **Run** con `origin/main`, calculado por el **Driver** después de `git fetch`. Revisá los cambios desde ese commit hasta `HEAD`.
+
+## Falla
+
+{{if .Failure}}{{.Failure}}{{else}}Ninguna: es el primer **Attempt**.{{end}}
+
+## Context pointers
+
+Rutas relativas a tu worktree, que es el directorio en el que corrés:
+{{range .ContextPointers}}
+- `{{.}}`{{end}}

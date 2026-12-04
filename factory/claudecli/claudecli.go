@@ -1,0 +1,165 @@
+// Package claudecli is the real runtime of the Driver: an adapter of
+// driver.Runtime that invokes each Atomic Agent with `claude -p`.
+package claudecli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os/exec"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/godoylucase/event-handlers/factory/driver"
+)
+
+var _ driver.Runtime = (*Runtime)(nil)
+
+// Runtime is a driver.Runtime that runs claude in headless mode.
+type Runtime struct {
+	executable string
+}
+
+// New returns a Runtime that runs the claude at cfg.Executable (looked up in
+// PATH if it has no slash).
+func New(cfg driver.RuntimeConfig) *Runtime {
+	return &Runtime{executable: cfg.Executable}
+}
+
+// readOnlyGit are the git commands every Role may run.
+var readOnlyGit = []string{
+	"Bash(git status)", "Bash(git status *)", "Bash(git diff)", "Bash(git diff *)",
+	"Bash(git log)", "Bash(git log *)", "Bash(git show)", "Bash(git show *)",
+	"Bash(git merge-base *)",
+}
+
+// forbidden are the side effects no Role may have. The Driver checks them
+// after every Attempt: these rules are an extra defense, not the control.
+var forbidden = []string{
+	"Bash(git commit *)", "Bash(git checkout *)", "Bash(git switch *)",
+	"Bash(git reset *)", "Bash(git stash *)", "Bash(git merge *)", "Bash(git rebase *)",
+	"Bash(git push *)", "Bash(gh *)",
+}
+
+// permissions are the permission mode and the tool rules of a Role.
+type permissions struct {
+	mode       string
+	allowed    []string
+	disallowed []string
+}
+
+// rolePermissions are the permissions of each Role. Every Role runs make and
+// reads git; only the Implementer edits the worktree.
+var rolePermissions = map[driver.Role]permissions{
+	driver.RoleImplementer: {
+		mode:       "acceptEdits",
+		allowed:    slices.Concat(runMake, readOnlyGit),
+		disallowed: forbidden,
+	},
+	driver.RoleReviewer: readOnly,
+	driver.RolePRWriter: readOnly,
+}
+
+// runMake are the tools every Role may use besides git: its skills, its
+// subagents and make.
+var runMake = []string{"Skill", "Agent", "Bash(make)", "Bash(make *)"}
+
+// readOnly are the permissions of a Role that does not edit code.
+var readOnly = permissions{
+	mode:       "dontAsk",
+	allowed:    slices.Concat(runMake, readOnlyGit),
+	disallowed: slices.Concat(forbidden, []string{"Edit", "Write", "NotebookEdit"}),
+}
+
+// waitDelay is how long Invoke waits for the output of claude after it cuts
+// the process.
+const waitDelay = 5 * time.Second
+
+// Invoke implements driver.Runtime. The Brief goes whole on the standard input
+// and claude runs in inv.Worktree. The Driver applies the timeout through ctx,
+// so Invoke does not apply inv.Timeout: when ctx is done, it kills claude and
+// every process it started, and its error wraps the error of ctx
+// (context.DeadlineExceeded on a timeout).
+func (r *Runtime) Invoke(ctx context.Context, inv driver.Invocation) (driver.Response, error) {
+	perms, ok := rolePermissions[inv.Role]
+	if !ok {
+		return driver.Response{}, fmt.Errorf("claude: Role %q desconocido", inv.Role)
+	}
+	args := make([]string, 0, 16+len(perms.allowed)+len(perms.disallowed))
+	args = append(args,
+		"-p",
+		"--output-format", "json",
+		"--no-session-persistence",
+		"--model", inv.Model,
+		"--effort", inv.Effort,
+		"--json-schema", string(inv.Schema),
+		"--permission-prompts", "none",
+		"--permission-mode", perms.mode,
+	)
+	args = append(args, "--allowedTools")
+	args = append(args, perms.allowed...)
+	args = append(args, "--disallowedTools")
+	args = append(args, perms.disallowed...)
+
+	cmd := exec.CommandContext(ctx, r.executable, args...) //nolint:gosec // the config chooses the executable and the Driver the arguments
+	cmd.Dir = inv.Worktree
+	// claude runs in its own process group, so cutting it also cuts the tools
+	// it started (make, the tests, subagents).
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = waitDelay
+	cmd.Stdin = strings.NewReader(inv.Brief)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return driver.Response{}, fmt.Errorf("claude (%s): se cortó el proceso: %w", inv.Role, ctxErr)
+		}
+		return driver.Response{}, fmt.Errorf("claude (%s): %w: %s", inv.Role, err, strings.TrimSpace(stderr.String()))
+	}
+	return parse(stdout.Bytes())
+}
+
+// output is the part of the output of `claude -p --output-format json` the
+// adapter reads.
+type output struct {
+	Subtype          string          `json:"subtype"`
+	IsError          bool            `json:"is_error"`
+	Result           string          `json:"result"`
+	StructuredOutput json.RawMessage `json:"structured_output"`
+	Usage            *struct {
+		InputTokens              *int `json:"input_tokens"`
+		CacheCreationInputTokens int  `json:"cache_creation_input_tokens"`
+		CacheReadInputTokens     int  `json:"cache_read_input_tokens"`
+		OutputTokens             *int `json:"output_tokens"`
+	} `json:"usage"`
+}
+
+func parse(stdout []byte) (driver.Response, error) {
+	var out output
+	if err := json.Unmarshal(stdout, &out); err != nil {
+		return driver.Response{}, fmt.Errorf("claude: salida ilegible: %w", err)
+	}
+	if out.IsError {
+		return driver.Response{}, fmt.Errorf("claude terminó con error (%s): %s", out.Subtype, out.Result)
+	}
+	// With --json-schema the Report is the structured output. Without it (or
+	// if claude did not produce one), the result is the Report as is: the
+	// Driver validates it against the schema and counts a Report out of schema
+	// as a failed Attempt, which is not an error of the adapter.
+	res := driver.Response{Report: []byte(out.Result)}
+	if len(out.StructuredOutput) > 0 && !bytes.Equal(out.StructuredOutput, []byte("null")) {
+		res.Report = out.StructuredOutput
+	}
+	if u := out.Usage; u != nil && u.InputTokens != nil && u.OutputTokens != nil {
+		res.Tokens = &driver.Tokens{
+			Input:  *u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens,
+			Output: *u.OutputTokens,
+		}
+	}
+	return res, nil
+}

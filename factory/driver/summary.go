@@ -1,0 +1,279 @@
+package driver
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+)
+
+// summaryMarker is the fixed marker of the Run Summary comment of an issue.
+const summaryMarker = "<!-- factory:run-summary -->"
+
+// The modes of a Run.
+const modeDirect = "direct"
+
+// runSummary is the measurement of a Run. Its JSON is embedded in the Run
+// Summary comment.
+type runSummary struct {
+	Mode     string          `json:"mode"`
+	Issue    int             `json:"issue"`
+	Tickets  []int           `json:"tickets"`
+	Attempts []attemptRecord `json:"attempts"`
+	// OpenQuestions and Blocked count the Reports that came back with
+	// open_question and with blocked.
+	OpenQuestions int `json:"open_questions"`
+	Blocked       int `json:"blocked"`
+	// Findings counts the Findings of the Reviewer by axis.
+	Findings map[string]int `json:"findings"`
+	// CorrectionRounds counts the rounds in which the Implementer corrected
+	// Findings.
+	CorrectionRounds int          `json:"correction_rounds"`
+	Tokens           []roleTokens `json:"tokens"`
+	// Resumes counts the starts of the Run after the first one.
+	Resumes int `json:"resumes"`
+	// Exits are the exits of the Run, one per start, in order.
+	Exits []exitRecord `json:"exits"`
+	// StartedAt is the first start of the Run.
+	StartedAt time.Time `json:"started_at"`
+	// WallClockSeconds is the wall-clock time from StartedAt to the pull
+	// request ready; nil until then.
+	WallClockSeconds *int64   `json:"wall_clock_seconds"`
+	Warnings         []string `json:"warnings"`
+}
+
+// exitRecord is one exit of the Run: the Stage it left from and its cause.
+type exitRecord struct {
+	Stage Stage `json:"stage,omitempty"`
+	// Cause is pr_ready, blocked, open_question, error, or the cause of the
+	// last Attempt of a Stage that ran out of them (gate, schema, timeout or
+	// side_effect).
+	Cause exitCause `json:"cause"`
+	// Target is the make target that failed, when Cause is gate.
+	Target string `json:"target,omitempty"`
+}
+
+// attemptRecord is one Attempt of a Stage.
+type attemptRecord struct {
+	Stage   Stage          `json:"stage"`
+	Attempt int            `json:"attempt"`
+	Role    Role           `json:"role"`
+	Outcome attemptOutcome `json:"outcome"`
+	// Cause is why the Attempt failed: gate, schema, timeout or side_effect.
+	Cause failureCause `json:"cause,omitempty"`
+	// Target is the make target that failed, when Cause is gate.
+	Target string `json:"target,omitempty"`
+}
+
+// roleTokens are the input and output tokens a Role spent in a Run, with the
+// model and the runtime. Input and Output are nil when the runtime did not
+// report the tokens of some Attempt.
+type roleTokens struct {
+	Role    Role        `json:"role"`
+	Runtime RuntimeName `json:"runtime"`
+	Model   string      `json:"model"`
+	Input   *int        `json:"input"`
+	Output  *int        `json:"output"`
+}
+
+// newFindingsCount returns the count of Findings of a new Run Summary: none
+// on each axis.
+func newFindingsCount() map[string]int {
+	return map[string]int{axisStandards: 0, axisSpec: 0}
+}
+
+func newDirectRunSummary(issue int) *runSummary {
+	return &runSummary{
+		Mode:     modeDirect,
+		Issue:    issue,
+		Tickets:  []int{issue},
+		Attempts: []attemptRecord{},
+		Findings: newFindingsCount(),
+		Tokens:   []roleTokens{},
+		Exits:    []exitRecord{},
+		Warnings: []string{},
+		// The wall clock of the Run is real time: it is what the Retro
+		// measures.
+		StartedAt: time.Now().UTC(),
+	}
+}
+
+// parseSummary reads the Run Summary embedded in body, the comment of a
+// previous start.
+func parseSummary(body string) (*runSummary, error) {
+	_, rest, ok := strings.Cut(body, "```json\n")
+	if !ok {
+		return nil, errors.New("no tiene el bloque JSON")
+	}
+	block, _, ok := strings.Cut(rest, "\n```")
+	if !ok {
+		return nil, errors.New("el bloque JSON no cierra")
+	}
+	var s runSummary
+	if err := json.Unmarshal([]byte(block), &s); err != nil {
+		return nil, fmt.Errorf("el JSON es ilegible: %w", err)
+	}
+	if s.Mode != modeDirect || s.StartedAt.IsZero() {
+		return nil, errors.New("no es el Run Summary de un Direct Run")
+	}
+	if s.Findings == nil {
+		s.Findings = newFindingsCount()
+	}
+	s.Attempts = nonNil(s.Attempts)
+	s.Tokens = nonNil(s.Tokens)
+	s.Exits = nonNil(s.Exits)
+	s.Warnings = nonNil(s.Warnings)
+	return &s, nil
+}
+
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}
+
+// exit records the exit of this start: the pull request ready when err is
+// nil, with the wall clock since the first start, or the cause of err.
+func (s *runSummary) exit(err error) {
+	if err == nil {
+		s.Exits = append(s.Exits, exitRecord{Stage: StagePR, Cause: exitPRReady})
+		seconds := int64(time.Since(s.StartedAt) / time.Second)
+		s.WallClockSeconds = &seconds
+		return
+	}
+	record := exitRecord{Cause: exitError}
+	if st, ok := errors.AsType[*stop](err); ok {
+		record = exitRecord{Stage: st.stage, Cause: st.cause, Target: st.target}
+	}
+	s.Exits = append(s.Exits, record)
+}
+
+// addTokens adds the tokens of one Attempt of role. nil tokens make the totals
+// of role unknown (null), with a warning.
+func (s *runSummary) addTokens(role Role, runtime RuntimeName, model string, attempt int, tokens *Tokens) {
+	i := -1
+	for k, rt := range s.Tokens {
+		if rt.Role == role && rt.Runtime == runtime && rt.Model == model {
+			i = k
+		}
+	}
+	if i < 0 {
+		zeroIn, zeroOut := 0, 0
+		s.Tokens = append(s.Tokens, roleTokens{Role: role, Runtime: runtime, Model: model, Input: &zeroIn, Output: &zeroOut})
+		i = len(s.Tokens) - 1
+	}
+	rt := &s.Tokens[i]
+	if tokens == nil {
+		if rt.Input != nil {
+			s.Warnings = append(s.Warnings, fmt.Sprintf(
+				"el runtime %s no informó los tokens del Attempt %d del %s: sus tokens quedan en null", runtime, attempt, role))
+		}
+		rt.Input, rt.Output = nil, nil
+		return
+	}
+	if rt.Input != nil {
+		*rt.Input += tokens.Input
+		*rt.Output += tokens.Output
+	}
+}
+
+// render returns the body of the Run Summary comment: the marker, a readable
+// block and the embedded JSON.
+func (s *runSummary) render() (string, error) {
+	data, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s\n## Run Summary\n\n", summaryMarker)
+	fmt.Fprintf(&b, "**Direct Run** del issue #%d, con un único ticket: el propio issue.\n\n", s.Issue)
+
+	b.WriteString("### Attempts\n\n")
+	if len(s.Attempts) == 0 {
+		b.WriteString("Todavía ninguno.\n\n")
+	} else {
+		b.WriteString("| Stage | Attempt | Role | Resultado | Causa |\n| --- | --- | --- | --- | --- |\n")
+		for _, a := range s.Attempts {
+			cause := string(a.Cause)
+			if a.Target != "" {
+				cause += " (`make " + a.Target + "`)"
+			}
+			fmt.Fprintf(&b, "| %s | %d | %s | %s | %s |\n", a.Stage, a.Attempt, a.Role, a.Outcome, cause)
+		}
+		b.WriteString("\n")
+	}
+
+	fmt.Fprintf(&b, "Reports con `open_question`: %d. Reports con `blocked`: %d.\n\n", s.OpenQuestions, s.Blocked)
+	fmt.Fprintf(&b, "Findings: %d de Standards y %d de Spec. Rondas de corrección: %d.\n\n",
+		s.Findings[axisStandards], s.Findings[axisSpec], s.CorrectionRounds)
+
+	fmt.Fprintf(&b, "Resumes: %d. Salidas: %s.\n\n", s.Resumes, s.renderExits())
+	if s.WallClockSeconds == nil {
+		b.WriteString("Tiempo de reloj hasta el PR listo: todavía no, el PR no está listo.\n\n")
+	} else {
+		fmt.Fprintf(&b, "Tiempo de reloj hasta el PR listo: %s.\n\n", time.Duration(*s.WallClockSeconds)*time.Second)
+	}
+
+	b.WriteString("### Tokens\n\n")
+	if len(s.Tokens) == 0 {
+		b.WriteString("Todavía ninguno.\n\n")
+	} else {
+		b.WriteString("| Role | Runtime | Modelo | Entrada | Salida |\n| --- | --- | --- | --- | --- |\n")
+		for _, t := range s.Tokens {
+			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s |\n", t.Role, t.Runtime, t.Model, countOrNull(t.Input), countOrNull(t.Output))
+		}
+		b.WriteString("\n")
+	}
+
+	if len(s.Warnings) > 0 {
+		b.WriteString("### Avisos\n\n")
+		for _, w := range s.Warnings {
+			fmt.Fprintf(&b, "- %s\n", w)
+		}
+		b.WriteString("\n")
+	}
+
+	fmt.Fprintf(&b, "<details><summary>JSON</summary>\n\n```json\n%s\n```\n\n</details>\n", data)
+	return b.String(), nil
+}
+
+func (s *runSummary) renderExits() string {
+	if len(s.Exits) == 0 {
+		return "ninguna todavía"
+	}
+	exits := make([]string, len(s.Exits))
+	for i, e := range s.Exits {
+		exits[i] = fmt.Sprintf("`%s`", e.Cause)
+		if e.Target != "" {
+			exits[i] += fmt.Sprintf(" (`make %s`)", e.Target)
+		}
+		if e.Stage != "" {
+			exits[i] += " en " + string(e.Stage)
+		}
+	}
+	return strings.Join(exits, ", ")
+}
+
+func countOrNull(n *int) string {
+	if n == nil {
+		return "null"
+	}
+	return fmt.Sprint(*n)
+}
+
+// publish creates or updates the Run Summary comment of the issue. The
+// measurement is never a Gate: if it cannot publish, it warns on out and the
+// Run goes on.
+func (s *runSummary) publish(ctx context.Context, gh GitHub, out io.Writer) {
+	body, err := s.render()
+	if err == nil {
+		err = gh.UpsertComment(ctx, s.Issue, summaryMarker, body)
+	}
+	if err != nil {
+		_, _ = fmt.Fprintf(out, "aviso: no se pudo publicar el Run Summary en el issue #%d (%v); el Run sigue\n", s.Issue, err)
+	}
+}

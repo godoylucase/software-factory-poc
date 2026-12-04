@@ -1,0 +1,471 @@
+package driver_test
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/synctest"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/godoylucase/event-handlers/factory/driver"
+)
+
+// noFindingsReport is a valid done Report of the Reviewer without Findings.
+const noFindingsReport = `{"status": "done", "summary": "Sin observaciones.", "findings": []}`
+
+// findingsReport is a valid done Report of the Reviewer with a Finding on
+// each axis; the one of the axis spec has no line.
+const findingsReport = `{
+  "status": "done",
+  "summary": "Dos Findings.",
+  "findings": [
+    {"axis": "standards", "file": "feature.go", "line": 1, "summary": "Falta el comentario del paquete.", "suggestion": "Agregá un comentario de paquete."},
+    {"axis": "spec", "file": "feature_test.go", "summary": "El reintento no tiene un test que falle si falta.", "suggestion": "Agregá un test del reintento."}
+  ]
+}`
+
+// fixReport is a valid done Report of the Implementer of the correction round.
+const fixReport = `{
+  "status": "done",
+  "summary": "Corrige los Findings.",
+  "behavior_changes": [{"description": "Run reintenta una vez más"}],
+  "open_questions": []
+}`
+
+// fixEdits is the work of an Implementer that corrects the Findings.
+var fixEdits = map[string]string{"fix.go": "package feature\n"}
+
+// implementationDone is the Attempt of the Implementer that ends the Stage
+// of implementation.
+var implementationDone = fakeAttempt{edits: featureEdits, report: doneReport}
+
+// prWritten is the record of the Attempt of the PR Writer that writes the
+// pull request.
+var prWritten = map[string]any{"stage": "pr", "attempt": float64(1), "role": "pr_writer", "outcome": "ok"}
+
+// reviewedBy returns the record of Attempt n of role in the Stage of review.
+func reviewedBy(role string, n int, outcome string) map[string]any {
+	return map[string]any{"stage": "review", "attempt": float64(n), "role": role, "outcome": outcome}
+}
+
+// failedReview returns the record of Attempt n of role in the Stage of
+// review that failed with cause.
+func failedReview(role string, n int, cause string) map[string]any {
+	a := reviewedBy(role, n, "failed")
+	a["cause"] = cause
+	return a
+}
+
+// remoteLogOf returns the format of the commit ref of the remote.
+func remoteLogOf(t *testing.T, env *preflightEnv, ref, format string) string {
+	t.Helper()
+	return strings.TrimSpace(runGit(t, env.repo.remote, "log", "-1", "--format="+format, ref))
+}
+
+// filesOf returns the files that the commit ref of the remote changes.
+func filesOf(t *testing.T, env *preflightEnv, ref string) string {
+	t.Helper()
+	return strings.TrimSpace(runGit(t, env.repo.remote, "diff-tree", "--no-commit-id", "--name-only", "-r", ref))
+}
+
+// reviewSummary is the part of the JSON of the Run Summary about the review.
+type reviewSummary struct {
+	Findings         map[string]int `json:"findings"`
+	CorrectionRounds int            `json:"correction_rounds"`
+}
+
+func reviewSummaryOf(t *testing.T, env *preflightEnv) reviewSummary {
+	t.Helper()
+	summaries := runSummaries(env)
+	require.Len(t, summaries, 1)
+	_, rest, ok := strings.Cut(summaries[0], "```json\n")
+	require.True(t, ok)
+	block, _, ok := strings.Cut(rest, "\n```")
+	require.True(t, ok)
+	var data reviewSummary
+	require.NoError(t, json.Unmarshal([]byte(block), &data))
+	return data
+}
+
+func TestReview_WithoutFindingsEndsInAnEmptyReviewCommit(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.runtime.script(driver.RoleImplementer, implementationDone)
+	mainHead := strings.TrimSpace(runGit(t, env.repo.remote, "rev-parse", "main"))
+
+	err := driver.Run(t.Context(), env.opts)
+
+	require.NoError(t, err)
+	require.Len(t, env.runtime.received(driver.RoleReviewer), 1, "one Reviewer")
+	require.Len(t, env.runtime.received(driver.RoleImplementer), 1, "no correction round")
+	require.Empty(t, filesOf(t, env, runBranch), "empty review commit")
+	require.Contains(t, remoteLog(t, env, "%B"), "Refs #42")
+	require.Equal(t, "42", remoteLog(t, env, "%(trailers:key=Factory-Run,valueonly)"))
+	require.Equal(t, "done", remoteLog(t, env, "%(trailers:key=Factory-Review,valueonly)"))
+	require.Equal(t, "feature.go", filesOf(t, env, runBranch+"~1"), "on top of the commit of the Implementer")
+	require.Equal(t, mainHead, remoteLogOf(t, env, runBranch+"~1", "%P"))
+	require.Empty(t, remoteLogOf(t, env, runBranch+"~1", "%(trailers:key=Factory-Review,valueonly)"),
+		"the commit of the Implementer is not the review")
+
+	pr, ok, err := env.github.FindPullRequest(t.Context(), runBranch)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.False(t, pr.Draft, "the Stage of PR follows the review")
+
+	summary := runSummaryJSON(t, env)
+	require.Equal(t, []map[string]any{attemptWith(1, "ok"), reviewedBy("reviewer", 1, "ok"), prWritten}, summary.Attempts)
+	review := reviewSummaryOf(t, env)
+	require.Equal(t, map[string]int{"standards": 0, "spec": 0}, review.Findings)
+	require.Equal(t, 0, review.CorrectionRounds)
+}
+
+func TestReview_InvokesTheReviewerWithTheFixedPointAndTheIssue(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.runtime.script(driver.RoleImplementer, implementationDone)
+	mainHead := strings.TrimSpace(runGit(t, env.repo.remote, "rev-parse", "main"))
+
+	require.NoError(t, driver.Run(t.Context(), env.opts))
+
+	invs := env.runtime.received(driver.RoleReviewer)
+	require.Len(t, invs, 1)
+	inv := invs[0]
+	require.Equal(t, env.runtime.received(driver.RoleImplementer)[0].Worktree, inv.Worktree, "the worktree of the Run")
+	require.Equal(t, "claude-opus-5-5", inv.Model)
+	require.Equal(t, "high", inv.Effort)
+	require.Equal(t, "30m0s", inv.Timeout.String())
+	require.Contains(t, string(inv.Schema), "findings")
+	require.Contains(t, section(t, inv.Brief, "Punto fijo"), mainHead)
+	require.Contains(t, section(t, inv.Brief, "Ticket"), "#42: Algo")
+	require.Contains(t, section(t, inv.Brief, "Ticket"), "- Tests externos.", "the issue as the spec")
+	require.Contains(t, section(t, inv.Brief, "Falla"), "Ninguna")
+	pointers := section(t, inv.Brief, "Context pointers")
+	require.Less(t, strings.Index(pointers, "`AGENTS.md`"), strings.Index(pointers, "`CODING_STANDARDS.md`"))
+	dir := filepath.Join(env.repo.dir, ".factory", "issue-42", "attempts", "review-reviewer-1")
+	brief, err := os.ReadFile(filepath.Join(dir, "brief.md")) //nolint:gosec // the test reads the audit it just made
+	require.NoError(t, err)
+	require.Equal(t, inv.Brief, string(brief), "keeps the audit of the Reviewer")
+	report, err := os.ReadFile(filepath.Join(dir, "report.json")) //nolint:gosec // the test reads the audit it just made
+	require.NoError(t, err)
+	require.Equal(t, noFindingsReport, string(report))
+}
+
+func TestReview_TheFixedPointIsTheMergeBaseWithOriginMain(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.runtime.script(driver.RoleImplementer, implementationDone)
+	// The branch of the Run started from this main, which then moved on.
+	forkPoint := strings.TrimSpace(runGit(t, env.repo.remote, "rev-parse", "main"))
+	env.repo.pushRunBranch(t, "README.md")
+	env.repo.commitFile(t, "later.txt", "x", "chore: main sigue")
+	runGit(t, env.repo.dir, "push", "origin", "main")
+	newMain := strings.TrimSpace(runGit(t, env.repo.remote, "rev-parse", "main"))
+
+	require.NoError(t, driver.Run(t.Context(), env.opts))
+
+	fixedPoint := section(t, env.runtime.received(driver.RoleReviewer)[0].Brief, "Punto fijo")
+	require.Contains(t, fixedPoint, forkPoint)
+	require.NotContains(t, fixedPoint, newMain)
+}
+
+func TestReview_FindingsAreCorrectedByTheImplementerInOneRound(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.runtime.script(driver.RoleImplementer, implementationDone, fakeAttempt{edits: fixEdits, report: fixReport})
+	env.runtime.script(driver.RoleReviewer, fakeAttempt{report: findingsReport})
+
+	err := driver.Run(t.Context(), env.opts)
+
+	require.NoError(t, err)
+	require.Len(t, env.runtime.received(driver.RoleReviewer), 1, "one round: no review after the corrections")
+	invs := env.runtime.received(driver.RoleImplementer)
+	require.Len(t, invs, 2)
+	failure := section(t, invs[1].Brief, "Falla")
+	for _, piece := range []string{
+		"`findings`",
+		"standards", "`feature.go:1`", "Falta el comentario del paquete.", "Agregá un comentario de paquete.",
+		"spec", "`feature_test.go`", "El reintento no tiene un test que falle si falta.", "Agregá un test del reintento.",
+	} {
+		require.Contains(t, failure, piece)
+	}
+	require.Equal(t, invs[0].Worktree, invs[1].Worktree)
+
+	require.Equal(t, "fix.go", filesOf(t, env, runBranch), "the review commit carries the corrections")
+	require.Contains(t, remoteLog(t, env, "%B"), "Refs #42")
+	require.Equal(t, "42", remoteLog(t, env, "%(trailers:key=Factory-Run,valueonly)"))
+	require.Equal(t, "done", remoteLog(t, env, "%(trailers:key=Factory-Review,valueonly)"))
+	require.Equal(t, "Run reintenta una vez más", remoteLog(t, env, "%(trailers:key=Behavior-Change,valueonly)"))
+	require.Equal(t, "feature.go", filesOf(t, env, runBranch+"~1"))
+
+	summary := runSummaryJSON(t, env)
+	require.Equal(t, []map[string]any{
+		attemptWith(1, "ok"), reviewedBy("reviewer", 1, "ok"), reviewedBy("implementer", 1, "ok"), prWritten,
+	}, summary.Attempts)
+	review := reviewSummaryOf(t, env)
+	require.Equal(t, map[string]int{"standards": 1, "spec": 1}, review.Findings)
+	require.Equal(t, 1, review.CorrectionRounds)
+	readable := runSummaries(env)[0]
+	require.Contains(t, readable, "Findings: 1 de Standards y 1 de Spec. Rondas de corrección: 1.")
+}
+
+// TestReview_Scenarios is the table of scenarios of the Stage of review. Each
+// row runs a Direct Run inside a synctest bubble, so a timeout elapses on the
+// fake clock.
+func TestReview_Scenarios(t *testing.T) {
+	t.Parallel()
+
+	dirty := fakeAttempt{edits: map[string]string{"reviewer.txt": "x"}, report: noFindingsReport}
+	tests := []struct {
+		name string
+		// implementer are the Attempts of the Implementer after the one
+		// that ends the Stage of implementation.
+		implementer []fakeAttempt
+		reviewer    []fakeAttempt
+		// wantErr are pieces of the exit message; nil means the Run ends
+		// with the review commit.
+		wantErr []string
+		// wantFiles are the files of the review commit.
+		wantFiles string
+		// wantFailures are pieces of the Falla section of the Brief of each
+		// Attempt of the Implementer in the correction round.
+		wantFailures [][]string
+		// wantReviewerFailures are pieces of the Falla section of the Brief
+		// of each Attempt of the Reviewer.
+		wantReviewerFailures [][]string
+		// wantAttempts are the records of the Stage of review.
+		wantAttempts                   []map[string]any
+		wantOpenQuestions, wantBlocked int
+		wantLabels                     []string
+		wantComment                    string
+		wantRounds                     int
+	}{
+		{
+			name:                 "Reviewer that dirties the worktree and then is clean",
+			reviewer:             []fakeAttempt{dirty, {report: noFindingsReport}},
+			wantReviewerFailures: [][]string{{"Ninguna"}, {"`side_effect`", "reviewer.txt", "recreó", previousReport, "Sin observaciones."}},
+			wantAttempts:         []map[string]any{failedReview("reviewer", 1, "side_effect"), reviewedBy("reviewer", 2, "ok")},
+		},
+		{
+			name:                 "Reviewer that commits and then is clean",
+			reviewer:             []fakeAttempt{{commit: true, report: noFindingsReport}, {report: noFindingsReport}},
+			wantReviewerFailures: [][]string{{"Ninguna"}, {"`side_effect`", "HEAD"}},
+			wantAttempts:         []map[string]any{failedReview("reviewer", 1, "side_effect"), reviewedBy("reviewer", 2, "ok")},
+		},
+		{
+			name:                 "Reviewer that dirties the worktree in every Attempt",
+			reviewer:             []fakeAttempt{dirty, dirty},
+			wantErr:              []string{"Stage review, Attempt 2", "se agotaron los 2 Attempts del Reviewer", "`side_effect`", "Qué hacer", "make factory ISSUE=42"},
+			wantReviewerFailures: [][]string{{"Ninguna"}, {"`side_effect`"}},
+			wantAttempts:         []map[string]any{failedReview("reviewer", 1, "side_effect"), failedReview("reviewer", 2, "side_effect")},
+		},
+		{
+			name: "Report of the Reviewer out of schema and then done",
+			reviewer: []fakeAttempt{
+				{report: `{"status": "done", "summary": "x", "findings": [{"axis": "spec", "file": "a.go", "summary": "s", "suggestion": "s", "severity": "high"}]}`},
+				{report: noFindingsReport},
+			},
+			wantReviewerFailures: [][]string{{"Ninguna"}, {"`schema`", previousReport, `"severity": "high"`}},
+			wantAttempts:         []map[string]any{failedReview("reviewer", 1, "schema"), reviewedBy("reviewer", 2, "ok")},
+		},
+		{
+			name: "Finding with an axis other than standards or spec",
+			reviewer: []fakeAttempt{
+				{report: `{"status": "done", "summary": "x", "findings": [{"axis": "performance", "file": "a.go", "summary": "s", "suggestion": "s"}]}`},
+				{report: `{"status": "done", "summary": "x", "findings": [{"axis": "spec", "file": "a.go", "summary": "s"}]}`},
+			},
+			wantErr:              []string{"Stage review, Attempt 2", "se agotaron", "`schema`"},
+			wantReviewerFailures: [][]string{{"Ninguna"}, {"`schema`"}},
+			wantAttempts:         []map[string]any{failedReview("reviewer", 1, "schema"), failedReview("reviewer", 2, "schema")},
+		},
+		{
+			name:                 "error of the runtime of the Reviewer and then done",
+			reviewer:             []fakeAttempt{{err: errors.New("claude terminó con error (error_during_execution)")}, {report: noFindingsReport}},
+			wantReviewerFailures: [][]string{{"Ninguna"}, {"`schema`", "error_during_execution"}},
+			wantAttempts:         []map[string]any{failedReview("reviewer", 1, "schema"), reviewedBy("reviewer", 2, "ok")},
+		},
+		{
+			name:                 "error of the runtime of the Reviewer in every Attempt",
+			reviewer:             []fakeAttempt{{err: errors.New("subagentes sin Report")}, {err: errors.New("subagentes sin Report")}},
+			wantErr:              []string{"Stage review, Attempt 2", "se agotaron los 2 Attempts del Reviewer", "`schema`", "subagentes sin Report", "Qué hacer"},
+			wantReviewerFailures: [][]string{{"Ninguna"}, {"`schema`"}},
+			wantAttempts:         []map[string]any{failedReview("reviewer", 1, "schema"), failedReview("reviewer", 2, "schema")},
+		},
+		{
+			name:                 "timeout of the Reviewer and then done",
+			reviewer:             []fakeAttempt{{timeout: true}, {report: noFindingsReport}},
+			wantReviewerFailures: [][]string{{"Ninguna"}, {"`timeout`", "30m0s"}},
+			wantAttempts:         []map[string]any{failedReview("reviewer", 1, "timeout"), reviewedBy("reviewer", 2, "ok")},
+		},
+		{
+			name:                 "Reviewer blocked",
+			reviewer:             []fakeAttempt{{report: `{"status": "blocked", "summary": "x", "blocked_reason": "no corre code-review", "findings": []}`}},
+			wantErr:              []string{"Stage review, Attempt 1", "el Reviewer devolvió `blocked`", "no corre code-review", "Qué hacer"},
+			wantReviewerFailures: [][]string{{"Ninguna"}},
+			wantAttempts:         []map[string]any{reviewedBy("reviewer", 1, "blocked")},
+			wantBlocked:          1,
+		},
+		{
+			name:                 "Gate red in the correction round and then green",
+			reviewer:             []fakeAttempt{{report: findingsReport}},
+			implementer:          []fakeAttempt{{edits: map[string]string{"fix.go": "package feature\n", "fail-check": "x"}, report: fixReport}, {removals: []string{"fail-check"}, report: fixReport}},
+			wantFiles:            "fix.go",
+			wantReviewerFailures: [][]string{{"Ninguna"}},
+			wantFailures: [][]string{
+				{"`findings`", "Falta el comentario del paquete."},
+				{"`findings`", "Falta el comentario del paquete.", "`gate`", "make check", "check: algo salió mal", `"summary": "Corrige los Findings."`},
+			},
+			wantAttempts: []map[string]any{
+				reviewedBy("reviewer", 1, "ok"),
+				func() map[string]any {
+					a := failedReview("implementer", 1, "gate")
+					a["target"] = "check"
+					return a
+				}(),
+				reviewedBy("implementer", 2, "ok"),
+			},
+			wantRounds: 1,
+		},
+		{
+			name:                 "Gate exhausted in the correction round",
+			reviewer:             []fakeAttempt{{report: findingsReport}},
+			implementer:          []fakeAttempt{{edits: map[string]string{"fail-check": "x"}, report: fixReport}, {report: fixReport}},
+			wantErr:              []string{"Stage review, Attempt 2", "se agotaron los 2 Attempts del Implementer", "`gate`", "make check", "Qué hacer"},
+			wantReviewerFailures: [][]string{{"Ninguna"}},
+			wantFailures:         [][]string{{"`findings`"}, {"`findings`", "`gate`"}},
+			wantAttempts: []map[string]any{
+				reviewedBy("reviewer", 1, "ok"),
+				func() map[string]any {
+					a := failedReview("implementer", 1, "gate")
+					a["target"] = "check"
+					return a
+				}(),
+				func() map[string]any {
+					a := failedReview("implementer", 2, "gate")
+					a["target"] = "check"
+					return a
+				}(),
+			},
+			wantRounds: 1,
+		},
+		{
+			name:                 "open_question in the correction round",
+			reviewer:             []fakeAttempt{{report: findingsReport}},
+			implementer:          []fakeAttempt{{edits: fixEdits, report: openQuestionReport}},
+			wantErr:              []string{"Stage review, Attempt 1", "`open_question`", "Qué hacer", "needs-info", "ready-for-agent", "make factory ISSUE=42"},
+			wantReviewerFailures: [][]string{{"Ninguna"}},
+			wantFailures:         [][]string{{"`findings`"}},
+			wantAttempts:         []map[string]any{reviewedBy("reviewer", 1, "ok"), reviewedBy("implementer", 1, "open_question")},
+			wantOpenQuestions:    1,
+			wantLabels:           []string{"needs-info"},
+			wantComment:          "¿Qué devuelve Run sin issue?",
+			wantRounds:           1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				env := newPreflightEnv(t)
+				env.runtime.script(driver.RoleImplementer, append([]fakeAttempt{implementationDone}, tt.implementer...)...)
+				env.runtime.script(driver.RoleReviewer, tt.reviewer...)
+
+				err := driver.Run(t.Context(), env.opts)
+
+				reviewers := env.runtime.received(driver.RoleReviewer)
+				require.Len(t, reviewers, len(tt.wantReviewerFailures), "Attempts of the Reviewer")
+				for k, want := range tt.wantReviewerFailures {
+					for _, piece := range want {
+						require.Contains(t, section(t, reviewers[k].Brief, "Falla"), piece, "Brief of the Reviewer in Attempt %d", k+1)
+					}
+				}
+				fixes := env.runtime.received(driver.RoleImplementer)[1:]
+				require.Len(t, fixes, len(tt.wantFailures), "Attempts of the Implementer in the correction round")
+				for k, want := range tt.wantFailures {
+					for _, piece := range want {
+						require.Contains(t, section(t, fixes[k].Brief, "Falla"), piece, "Brief of the correction in Attempt %d", k+1)
+					}
+				}
+
+				summary := runSummaryJSON(t, env)
+				wantAttempts := append([]map[string]any{attemptWith(1, "ok")}, tt.wantAttempts...)
+				if tt.wantErr == nil {
+					wantAttempts = append(wantAttempts, prWritten)
+				}
+				require.Equal(t, wantAttempts, summary.Attempts)
+				require.Equal(t, tt.wantOpenQuestions, summary.OpenQuestions)
+				require.Equal(t, tt.wantBlocked, summary.Blocked)
+				require.Equal(t, tt.wantRounds, reviewSummaryOf(t, env).CorrectionRounds)
+
+				issue, ierr := env.github.Issue(t.Context(), issueNumber)
+				require.NoError(t, ierr)
+				wantLabels := tt.wantLabels
+				if wantLabels == nil {
+					wantLabels = []string{"ready-for-agent"}
+				}
+				require.Equal(t, wantLabels, issue.Labels)
+				var others []string
+				for _, c := range env.github.comments() {
+					if !strings.Contains(c, summaryMarker) {
+						others = append(others, c)
+					}
+				}
+				if tt.wantComment == "" {
+					require.Empty(t, others)
+				} else {
+					require.Len(t, others, 1)
+					require.Contains(t, others[0], tt.wantComment)
+				}
+				pr, ok, prErr := env.github.FindPullRequest(t.Context(), runBranch)
+				require.NoError(t, prErr)
+				require.True(t, ok)
+				require.Equal(t, tt.wantErr != nil, pr.Draft, "the pull request stays in draft only if the Run stops")
+
+				if tt.wantErr == nil {
+					require.NoError(t, err)
+					require.Equal(t, "done", remoteLog(t, env, "%(trailers:key=Factory-Review,valueonly)"))
+					require.Equal(t, tt.wantFiles, filesOf(t, env, runBranch))
+					require.Equal(t, "feature.go", filesOf(t, env, runBranch+"~1"))
+					require.Equal(t, "Driver", remoteLog(t, env, "%an"))
+					return
+				}
+				require.Error(t, err)
+				for _, piece := range tt.wantErr {
+					require.ErrorContains(t, err, piece)
+				}
+				require.Equal(t, "feature.go", filesOf(t, env, runBranch), "nothing of the round reached the branch")
+				require.Empty(t, remoteLog(t, env, "%(trailers:key=Factory-Review,valueonly)"))
+				require.Equal(t, 1, strings.Count(runGit(t, env.repo.dir, "log", "--all", "--format=%an"), "Driver"),
+					"the Driver committed nothing of the round, not even locally")
+			})
+		})
+	}
+}
+
+func TestBrief_PromptOfTheReviewer(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.runtime.script(driver.RoleImplementer, implementationDone)
+	require.NoError(t, driver.Run(t.Context(), env.opts))
+
+	role := section(t, env.runtime.received(driver.RoleReviewer)[0].Brief, "Role")
+
+	require.Contains(t, role, "**Reviewer**")
+	agents := strings.Index(role, "`AGENTS.md`")
+	require.GreaterOrEqual(t, agents, 0, "names AGENTS.md")
+	for _, later := range []string{"`CODING_STANDARDS.md`", "`mattpocock-skills:code-review`"} {
+		require.Less(t, agents, strings.Index(role, later), "names AGENTS.md before %s", later)
+	}
+	require.Contains(t, role, "punto fijo")
+	require.Contains(t, role, "issue como spec")
+	require.Contains(t, role, "un test que falle si ese comportamiento falta", "rule of #59")
+	require.Contains(t, role, "test que pasaría con una implementación vacía no cuenta", "rule of #59")
+	require.Contains(t, role, "ambigüedad del spec")
+	require.Contains(t, role, "No editás código")
+	for _, forbidden := range []string{"git commit", "git checkout", "git push", "gh", "etiquetas"} {
+		require.Contains(t, role, forbidden, "lists the forbidden side effect %s", forbidden)
+	}
+}

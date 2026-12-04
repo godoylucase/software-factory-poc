@@ -1,0 +1,253 @@
+package driver_test
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/godoylucase/event-handlers/factory/driver"
+)
+
+const runBranch = "factory/issue-42"
+
+// doneReport is a valid done Report of the Implementer with two Behavior
+// Changes.
+const doneReport = `{
+  "status": "done",
+  "summary": "Agrega feature.go con su test.",
+  "behavior_changes": [
+    {"description": "Run devuelve un error nuevo"},
+    {"description": "Config acepta un campo más"}
+  ],
+  "open_questions": []
+}`
+
+// featureEdits is the work of an Implementer that leaves the Gate green.
+var featureEdits = map[string]string{"feature.go": "package feature\n"}
+
+// remoteLog returns the format of the last commit of the run branch in the
+// remote.
+func remoteLog(t *testing.T, env *preflightEnv, format string) string {
+	t.Helper()
+	return strings.TrimSpace(runGit(t, env.repo.remote, "log", "-1", "--format="+format, runBranch))
+}
+
+// implementationLog returns the format of the commit of the Implementer in
+// the remote: the one under the review commit at the top of the run branch.
+func implementationLog(t *testing.T, env *preflightEnv, format string) string {
+	t.Helper()
+	return remoteLogOf(t, env, runBranch+"~1", format)
+}
+
+// summaryMarker is the fixed marker of the Run Summary comment.
+const summaryMarker = "<!-- factory:run-summary -->"
+
+// runSummaries returns the comments of the issue that carry the marker of the
+// Run Summary.
+func runSummaries(env *preflightEnv) []string {
+	var out []string
+	for _, c := range env.github.comments() {
+		if strings.Contains(c, summaryMarker) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// summaryJSON is the JSON embedded in the Run Summary comment.
+type summaryJSON struct {
+	Mode     string           `json:"mode"`
+	Tickets  []int            `json:"tickets"`
+	Attempts []map[string]any `json:"attempts"`
+	// OpenQuestions and Blocked count the Reports with open_question and
+	// with blocked.
+	OpenQuestions int              `json:"open_questions"`
+	Blocked       int              `json:"blocked"`
+	Tokens        []map[string]any `json:"tokens"`
+	Warnings      []string         `json:"warnings"`
+}
+
+// runSummaryJSON decodes the JSON embedded in the only Run Summary comment.
+func runSummaryJSON(t *testing.T, env *preflightEnv) summaryJSON {
+	t.Helper()
+	summaries := runSummaries(env)
+	require.Len(t, summaries, 1, "one Run Summary comment")
+	_, rest, ok := strings.Cut(summaries[0], "```json\n")
+	require.True(t, ok, "the Run Summary embeds a JSON block:\n%s", summaries[0])
+	block, _, ok := strings.Cut(rest, "\n```")
+	require.True(t, ok)
+	var data summaryJSON
+	require.NoError(t, json.Unmarshal([]byte(block), &data))
+	return data
+}
+
+func TestRun_DoneWithTheGateGreenOpensADraftPullRequest(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.runtime.script(driver.RoleImplementer, fakeAttempt{edits: featureEdits, report: doneReport})
+	mainHead := strings.TrimSpace(runGit(t, env.repo.remote, "rev-parse", "main"))
+
+	err := driver.Run(t.Context(), env.opts)
+
+	require.NoError(t, err)
+	require.Contains(t, branches(t, env.repo.remote), runBranch, "pushed the run branch")
+	require.Equal(t, mainHead, implementationLog(t, env, "%P"), "the run branch starts from origin/main")
+	require.Equal(t, "feature.go", strings.TrimSpace(runGit(t, env.repo.remote,
+		"diff-tree", "--no-commit-id", "--name-only", "-r", runBranch+"~1")), "committed the work of the Implementer")
+	require.Contains(t, implementationLog(t, env, "%B"), "Refs #42")
+	require.Equal(t, "42", implementationLog(t, env, "%(trailers:key=Factory-Run,valueonly)"))
+	require.Equal(t, "Run devuelve un error nuevo\nConfig acepta un campo más",
+		implementationLog(t, env, "%(trailers:key=Behavior-Change,valueonly)"))
+
+	pr, ok, err := env.github.FindPullRequest(t.Context(), runBranch)
+	require.NoError(t, err)
+	require.True(t, ok, "opened the pull request")
+	require.Contains(t, env.github.published(), "create draft PR "+runBranch, "opened in draft")
+	require.Equal(t, "main", pr.Base)
+	require.Contains(t, pr.Body, "Closes #42")
+	require.Contains(t, env.out.String(), pr.URL)
+}
+
+func TestRun_DoneWithoutADiffIsAnEmptyCommit(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.runtime.script(driver.RoleImplementer, fakeAttempt{report: doneReport})
+	mainHead := strings.TrimSpace(runGit(t, env.repo.remote, "rev-parse", "main"))
+
+	err := driver.Run(t.Context(), env.opts)
+
+	require.NoError(t, err)
+	require.Equal(t, mainHead, implementationLog(t, env, "%P"))
+	require.Empty(t, strings.TrimSpace(runGit(t, env.repo.remote,
+		"diff-tree", "--no-commit-id", "--name-only", "-r", runBranch+"~1")), "empty commit")
+	require.Contains(t, implementationLog(t, env, "%B"), "Refs #42")
+	require.Equal(t, "42", implementationLog(t, env, "%(trailers:key=Factory-Run,valueonly)"))
+	_, ok, err := env.github.FindPullRequest(t.Context(), runBranch)
+	require.NoError(t, err)
+	require.True(t, ok)
+}
+
+func TestRun_RunSummary(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.runtime.script(driver.RoleImplementer,
+		fakeAttempt{edits: featureEdits, report: doneReport, tokens: &driver.Tokens{Input: 1200, Output: 340}})
+
+	err := driver.Run(t.Context(), env.opts)
+
+	require.NoError(t, err)
+	writes := env.github.published()
+	require.Equal(t, "upsert comment #42", writes[0], "creates the Run Summary right after the preflight, before the pull request")
+	summary := runSummaries(env)[0]
+	require.Contains(t, summary, "Direct Run", "readable block")
+	data := runSummaryJSON(t, env)
+	require.Equal(t, "direct", data.Mode)
+	require.Equal(t, []int{42}, data.Tickets)
+	require.Equal(t, []map[string]any{
+		{"stage": "implementation", "attempt": float64(1), "role": "implementer", "outcome": "ok"},
+		{"stage": "review", "attempt": float64(1), "role": "reviewer", "outcome": "ok"},
+		prWritten,
+	}, data.Attempts)
+	require.Equal(t, map[string]any{
+		"role": "implementer", "runtime": "claude", "model": "claude-opus-5-5",
+		"input": float64(1200), "output": float64(340),
+	}, data.Tokens[0])
+}
+
+func TestRun_RunSummaryRecordsNullWhenTheRuntimeReportsNoTokens(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.runtime.script(driver.RoleImplementer, fakeAttempt{edits: featureEdits, report: doneReport})
+	env.runtime.script(driver.RoleReviewer, fakeAttempt{report: noFindingsReport, tokens: &driver.Tokens{Input: 7, Output: 3}})
+	env.runtime.script(driver.RolePRWriter, fakeAttempt{report: prWriterReport, tokens: &driver.Tokens{Input: 5, Output: 2}})
+
+	err := driver.Run(t.Context(), env.opts)
+
+	require.NoError(t, err)
+	data := runSummaryJSON(t, env)
+	require.Len(t, data.Tokens, 3)
+	tokens := data.Tokens[0]
+	require.Equal(t, "implementer", tokens["role"])
+	require.Nil(t, tokens["input"])
+	require.Nil(t, tokens["output"])
+	require.Contains(t, tokens, "input", "null, not left out")
+	require.Len(t, data.Warnings, 1)
+	require.Contains(t, data.Warnings[0], "tokens")
+	require.False(t, runPullRequest(t, env).Draft, "the Run still reaches the pull request ready")
+}
+
+func TestRun_GoesOnIfTheRunSummaryCannotBePublished(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.runtime.script(driver.RoleImplementer, fakeAttempt{edits: featureEdits, report: doneReport})
+	env.github.upsertErr = errors.New("HTTP 502")
+
+	err := driver.Run(t.Context(), env.opts)
+
+	require.NoError(t, err)
+	require.Contains(t, env.out.String(), "Run Summary")
+	require.Contains(t, env.out.String(), "HTTP 502")
+	require.False(t, runPullRequest(t, env).Draft, "the Run still reaches the pull request ready")
+}
+
+func TestRun_KeepsTheAuditOfEachAttempt(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.runtime.script(driver.RoleImplementer,
+		fakeAttempt{edits: featureEdits, report: doneReport, tokens: &driver.Tokens{Input: 10, Output: 5}})
+
+	err := driver.Run(t.Context(), env.opts)
+
+	require.NoError(t, err)
+	dir := filepath.Join(env.repo.dir, ".factory", "issue-42", "attempts", "implementation-1")
+	read := func(name string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // the test reads the audit it just made
+		require.NoError(t, err, name)
+		return string(data)
+	}
+	require.Equal(t, env.runtime.received(driver.RoleImplementer)[0].Brief, read("brief.md"))
+	require.Equal(t, doneReport, read("report.json"))
+	require.JSONEq(t, `{"input": 10, "output": 5}`, read("tokens.json"))
+	require.Contains(t, read(filepath.Join("gate", "check.log")), "check: verde")
+	require.Contains(t, read(filepath.Join("gate", "test-integration.log")), "test-integration: verde")
+}
+
+func TestRun_InvokesTheImplementerInTheWorktreeOfTheRun(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.runtime.script(driver.RoleImplementer, fakeAttempt{edits: featureEdits, report: doneReport})
+	// A blocked PR Writer stops the Run before the Driver removes the
+	// worktree, so the test can look at it.
+	env.runtime.script(driver.RolePRWriter, fakeAttempt{report: prWriterBlocked})
+
+	err := driver.Run(t.Context(), env.opts)
+
+	require.ErrorContains(t, err, "`blocked`")
+	invs := env.runtime.received(driver.RoleImplementer)
+	require.Len(t, invs, 1)
+	inv := invs[0]
+	require.Equal(t, filepath.Join(env.repo.dir, ".factory", "issue-42", "worktrees"), filepath.Dir(inv.Worktree))
+	require.Contains(t, worktrees(t, env.repo.dir), resolved(t, inv.Worktree), "a git worktree of the repo")
+	require.Equal(t, runBranch, strings.TrimSpace(runGit(t, inv.Worktree, "branch", "--show-current")))
+	require.Equal(t, "claude-opus-5-5", inv.Model)
+	require.Equal(t, "medium", inv.Effort)
+	require.Equal(t, "45m0s", inv.Timeout.String())
+	var schema map[string]any
+	require.NoError(t, json.Unmarshal(inv.Schema, &schema), "the schema of the Implementer")
+	require.Contains(t, string(inv.Schema), "open_question")
+	require.Contains(t, string(inv.Schema), "behavior_changes")
+}
+
+// resolved returns path with its symbolic links resolved, as git lists it.
+func resolved(t *testing.T, path string) string {
+	t.Helper()
+	p, err := filepath.EvalSymlinks(path)
+	require.NoError(t, err)
+	return p
+}

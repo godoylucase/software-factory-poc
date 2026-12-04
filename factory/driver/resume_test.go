@@ -1,0 +1,322 @@
+package driver_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/godoylucase/event-handlers/factory/driver"
+)
+
+// resumeSummary is the part of the JSON of the Run Summary about the Resumes.
+type resumeSummary struct {
+	Attempts         []map[string]any `json:"attempts"`
+	Resumes          int              `json:"resumes"`
+	Exits            []map[string]any `json:"exits"`
+	StartedAt        time.Time        `json:"started_at"`
+	WallClockSeconds *int64           `json:"wall_clock_seconds"`
+}
+
+func resumeSummaryOf(t *testing.T, env *preflightEnv) resumeSummary {
+	t.Helper()
+	summaries := runSummaries(env)
+	require.Len(t, summaries, 1, "one Run Summary comment")
+	_, rest, ok := strings.Cut(summaries[0], "```json\n")
+	require.True(t, ok)
+	block, _, ok := strings.Cut(rest, "\n```")
+	require.True(t, ok)
+	var data resumeSummary
+	require.NoError(t, json.Unmarshal([]byte(block), &data))
+	return data
+}
+
+// exit is the record of an exit of the Run in stage with cause.
+func exit(stage, cause string) map[string]any {
+	return map[string]any{"stage": stage, "cause": cause}
+}
+
+// freshRuntime gives env a new fake runtime, as a new invocation of
+// `make factory` that starts with nothing scripted: the Reviewer finds nothing
+// and the PR Writer writes a valid pull request unless the test scripts them.
+func freshRuntime(env *preflightEnv) *fakeRuntime {
+	env.runtime = newFakeRuntime()
+	env.runtime.fallbacks[driver.RoleReviewer] = fakeAttempt{report: noFindingsReport}
+	env.runtime.fallbacks[driver.RolePRWriter] = fakeAttempt{report: prWriterReport}
+	return env.runtime
+}
+
+// invokedRoles returns the Roles the fake runtime received, one per
+// invocation, in order.
+func invokedRoles(rt *fakeRuntime) []driver.Role {
+	var out []driver.Role
+	for _, role := range []driver.Role{driver.RoleImplementer, driver.RoleReviewer, driver.RolePRWriter} {
+		for range rt.received(role) {
+			out = append(out, role)
+		}
+	}
+	return out
+}
+
+// TestResume_Scenarios is the table of Resume: each row cuts a Run at one
+// point and runs `make factory` again on the same issue. The second
+// invocation gets a fresh fake runtime, so what it receives is exactly what
+// the Resume repeats.
+func TestResume_Scenarios(t *testing.T) {
+	t.Parallel()
+
+	const (
+		impl   = driver.RoleImplementer
+		review = driver.RoleReviewer
+		writer = driver.RolePRWriter
+	)
+	reviewerBlocked := fakeAttempt{report: `{"status": "blocked", "summary": "x", "blocked_reason": "no corre code-review", "findings": []}`}
+	tests := []struct {
+		name string
+		// first scripts the first invocation, which stops at the cut.
+		first func(rt *fakeRuntime)
+		// firstExit is the exit of the first invocation.
+		firstExit map[string]any
+		// between is what the HumanEngineer does before the Resume.
+		between func(t *testing.T, env *preflightEnv)
+		// second scripts the Resume.
+		second func(rt *fakeRuntime)
+		// wantRoles are the invocations of the Resume, in order of Role.
+		wantRoles []driver.Role
+		// wantFiles are the files of the commits of the branch over main,
+		// from the oldest.
+		wantFiles []string
+	}{
+		{
+			name: "after the commit of the Implementer",
+			first: func(rt *fakeRuntime) {
+				rt.script(impl, implementationDone)
+				rt.script(review, reviewerBlocked)
+			},
+			firstExit: exit("review", "blocked"),
+			wantRoles: []driver.Role{review, writer},
+			wantFiles: []string{"feature.go", ""},
+		},
+		{
+			name: "after the commit with Factory-Review: done",
+			first: func(rt *fakeRuntime) {
+				rt.script(impl, implementationDone)
+				rt.script(writer, fakeAttempt{report: prWriterBlocked})
+			},
+			firstExit: exit("pr", "blocked"),
+			wantRoles: []driver.Role{writer},
+			wantFiles: []string{"feature.go", ""},
+		},
+		{
+			name: "after an answered open_question in the implementation",
+			first: func(rt *fakeRuntime) {
+				rt.script(impl, fakeAttempt{edits: featureEdits, report: openQuestionReport})
+			},
+			firstExit: exit("implementation", "open_question"),
+			between:   answerOpenQuestion,
+			second: func(rt *fakeRuntime) {
+				rt.script(impl, implementationDone)
+			},
+			wantRoles: []driver.Role{impl, review, writer},
+			wantFiles: []string{"feature.go", ""},
+		},
+		{
+			name: "after an answered open_question in the correction round",
+			first: func(rt *fakeRuntime) {
+				rt.script(impl, implementationDone, fakeAttempt{edits: fixEdits, report: openQuestionReport})
+				rt.script(review, fakeAttempt{report: findingsReport})
+			},
+			firstExit: exit("review", "open_question"),
+			between:   answerOpenQuestion,
+			second: func(rt *fakeRuntime) {
+				rt.script(review, fakeAttempt{report: findingsReport})
+				rt.script(impl, fakeAttempt{edits: fixEdits, report: fixReport})
+			},
+			wantRoles: []driver.Role{impl, review, writer},
+			wantFiles: []string{"feature.go", "fix.go"},
+		},
+		{
+			name: "after an exhausted Gate",
+			first: func(rt *fakeRuntime) {
+				rt.script(impl, gateRed, gateRed, gateRed)
+			},
+			firstExit: exit("implementation", "gate"),
+			second: func(rt *fakeRuntime) {
+				rt.script(impl, implementationDone)
+			},
+			wantRoles: []driver.Role{impl, review, writer},
+			wantFiles: []string{"feature.go", ""},
+		},
+		{
+			name: "after an exhausted Gate in the correction round",
+			first: func(rt *fakeRuntime) {
+				rt.script(impl, implementationDone, fakeAttempt{edits: map[string]string{"fail-check": "x"}, report: fixReport}, fakeAttempt{report: fixReport})
+				rt.script(review, fakeAttempt{report: findingsReport})
+			},
+			firstExit: exit("review", "gate"),
+			second: func(rt *fakeRuntime) {
+				rt.script(review, fakeAttempt{report: findingsReport})
+				rt.script(impl, fakeAttempt{edits: fixEdits, report: fixReport})
+			},
+			wantRoles: []driver.Role{impl, review, writer},
+			wantFiles: []string{"feature.go", "fix.go"},
+		},
+		{
+			name: "with .factory/ deleted",
+			first: func(rt *fakeRuntime) {
+				rt.script(impl, implementationDone)
+				rt.script(writer, fakeAttempt{report: prWriterBlocked})
+			},
+			firstExit: exit("pr", "blocked"),
+			between: func(t *testing.T, env *preflightEnv) {
+				t.Helper()
+				require.NoError(t, os.RemoveAll(filepath.Join(env.repo.dir, ".factory")))
+			},
+			wantRoles: []driver.Role{writer},
+			wantFiles: []string{"feature.go", ""},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				env := newPreflightEnv(t)
+				tt.first(env.runtime)
+				require.Error(t, driver.Run(t.Context(), env.opts), "the first invocation stops at the cut")
+				firstAttempts := resumeSummaryOf(t, env).Attempts
+				if tt.between != nil {
+					tt.between(t, env)
+				}
+				rt := freshRuntime(env)
+				if tt.second != nil {
+					tt.second(rt)
+				}
+
+				err := driver.Run(t.Context(), env.opts)
+
+				require.NoError(t, err, "the Resume reaches the pull request ready")
+				require.Equal(t, tt.wantRoles, invokedRoles(rt), "the Resume skips the Stages already done")
+				commits := strings.Fields(runGit(t, env.repo.remote, "rev-list", "--reverse", "main.."+runBranch))
+				require.Len(t, commits, len(tt.wantFiles), "no commit is repeated")
+				for k, want := range tt.wantFiles {
+					require.Equal(t, want, filesOf(t, env, commits[k]), "files of commit %d", k+1)
+				}
+				pr := runPullRequest(t, env)
+				require.False(t, pr.Draft)
+				require.Equal(t, 1, strings.Count(strings.Join(env.github.published(), "\n"), "create draft PR"), "one pull request")
+
+				summary := resumeSummaryOf(t, env)
+				require.Equal(t, 1, summary.Resumes)
+				require.Equal(t, []map[string]any{tt.firstExit, exit("pr", "pr_ready")}, summary.Exits)
+				require.Equal(t, firstAttempts, summary.Attempts[:len(firstAttempts)], "keeps the Attempts of the first invocation")
+				require.Len(t, summary.Attempts, len(firstAttempts)+len(tt.wantRoles), "adds the Attempts of the Resume")
+				require.Contains(t, runSummaries(env)[0], "Resumes: 1.", "readable block")
+			})
+		})
+	}
+}
+
+// answerOpenQuestion is what the HumanEngineer does after an open_question:
+// answer it and put ready-for-agent back.
+func answerOpenQuestion(t *testing.T, env *preflightEnv) {
+	t.Helper()
+	require.NoError(t, env.github.Comment(t.Context(), issueNumber, "Devuelve un error."))
+	require.NoError(t, env.github.EditLabels(t.Context(), issueNumber, []string{"ready-for-agent"}, []string{"needs-info"}))
+}
+
+func TestResume_OnAPullRequestAlreadyReadyDoesNothing(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.runtime.script(driver.RoleImplementer, implementationDone)
+	require.NoError(t, driver.Run(t.Context(), env.opts))
+	writes := env.github.published()
+	comments := env.github.comments()
+	branchHead := strings.TrimSpace(runGit(t, env.repo.remote, "rev-parse", runBranch))
+	rt := freshRuntime(env)
+	env.out.Reset()
+
+	err := driver.Run(t.Context(), env.opts)
+
+	require.NoError(t, err, "exit code 0: the pull request is ready")
+	require.Empty(t, invokedRoles(rt), "invokes no Atomic Agent")
+	require.Equal(t, writes, env.github.published(), "publishes nothing on GitHub, not even the Run Summary")
+	require.Equal(t, comments, env.github.comments())
+	require.Equal(t, branchHead, strings.TrimSpace(runGit(t, env.repo.remote, "rev-parse", runBranch)), "commits nothing")
+	require.NoDirExists(t, runWorktree(env), "creates no worktree")
+	require.Contains(t, env.out.String(), runPullRequest(t, env).URL)
+	require.Contains(t, env.out.String(), "nada que hacer")
+}
+
+func TestResume_RecreatesTheWorktreeFromTheBranch(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.runtime.script(driver.RoleImplementer, implementationDone)
+	env.runtime.script(driver.RoleReviewer, fakeAttempt{report: `{"status": "blocked", "summary": "x", "blocked_reason": "r", "findings": []}`})
+	require.Error(t, driver.Run(t.Context(), env.opts))
+	// What is left in the worktree after the stop: an untracked file and a
+	// local commit that never reached the branch.
+	worktree := runWorktree(env)
+	require.NoError(t, os.WriteFile(filepath.Join(worktree, "stray.txt"), []byte("x"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(worktree, "local.txt"), []byte("x"), 0o600))
+	runGit(t, worktree, "add", "local.txt")
+	runGit(t, worktree, "commit", "-m", "test: commit local")
+	rt := freshRuntime(env)
+
+	err := driver.Run(t.Context(), env.opts)
+
+	require.NoError(t, err)
+	require.Equal(t, []map[string]any{reviewedBy("reviewer", 1, "ok")},
+		slices.DeleteFunc(resumeSummaryOf(t, env).Attempts, func(a map[string]any) bool {
+			return a["role"] != "reviewer" || a["outcome"] == "blocked"
+		}), "the Reviewer finds a clean worktree: the untracked file is gone")
+	require.Len(t, rt.received(driver.RoleReviewer), 1)
+	require.NotContains(t, runGit(t, env.repo.remote, "log", "--format=%s", runBranch), "commit local",
+		"the local commit is gone: the worktree starts from the branch in the remote")
+}
+
+func TestResume_RunSummaryMeasuresTheWallClockFromTheFirstStart(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		env := newPreflightEnv(t)
+		env.runtime.script(driver.RoleImplementer, fakeAttempt{edits: featureEdits, report: openQuestionReport})
+		start := time.Now()
+		require.Error(t, driver.Run(t.Context(), env.opts))
+		first := resumeSummaryOf(t, env)
+		require.Nil(t, first.WallClockSeconds, "null until the pull request is ready")
+		require.True(t, first.StartedAt.Equal(start), "the first start")
+		require.Contains(t, runSummaries(env)[0], "Tiempo de reloj hasta el PR listo: todavía no")
+
+		time.Sleep(2 * time.Hour)
+		answerOpenQuestion(t, env)
+		freshRuntime(env).script(driver.RoleImplementer, implementationDone)
+		require.NoError(t, driver.Run(t.Context(), env.opts))
+
+		summary := resumeSummaryOf(t, env)
+		require.True(t, summary.StartedAt.Equal(start), "keeps the first start")
+		require.NotNil(t, summary.WallClockSeconds)
+		require.Equal(t, int64(2*60*60), *summary.WallClockSeconds, "from the first start to the pull request ready")
+		require.Contains(t, runSummaries(env)[0], "Tiempo de reloj hasta el PR listo: 2h0m0s")
+	})
+}
+
+func TestResume_RunSummaryStartsOverIfThePreviousOneCannotBeRead(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.runtime.script(driver.RoleImplementer, implementationDone)
+	require.NoError(t, env.github.UpsertComment(t.Context(), issueNumber, summaryMarker, summaryMarker+"\nroto, sin JSON"))
+
+	err := driver.Run(t.Context(), env.opts)
+
+	require.NoError(t, err, "the measurement is never a Gate")
+	summary := runSummaryJSON(t, env)
+	require.True(t, slices.ContainsFunc(summary.Warnings, func(w string) bool {
+		return strings.Contains(w, "Run Summary anterior")
+	}), "warns: %v", summary.Warnings)
+	require.Equal(t, 0, resumeSummaryOf(t, env).Resumes)
+}

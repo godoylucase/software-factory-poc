@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Report del PR Writer",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "summary"],
+  "properties": {
+    "status": {"enum": ["done", "blocked"]},
+    "summary": {"type": "string", "minLength": 1},
+    "blocked_reason": {"type": "string", "minLength": 1},
+    "title": {
+      "type": "string",
+      "pattern": "^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\\([^()\\s]+\\))?!?: \\S.*$"
+    },
+    "evidence": {"type": "string", "minLength": 1},
+    "merge_danger": {"type": "string", "minLength": 1}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"status": {"const": "blocked"}}},
+      "then": {"required": ["blocked_reason"]}
+    },
+    {
+      "if": {"properties": {"status": {"const": "done"}}},
+      "then": {"required": ["title", "evidence", "merge_danger"]}
+    }
+  ]
+}

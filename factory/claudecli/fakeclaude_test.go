@@ -1,0 +1,122 @@
+package claudecli_test
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// fakeClaudeScript is the fake claude of the contract tests. It records its
+// arguments (NUL-separated) in args, its standard input in stdin, its working
+// directory in cwd and its PID in pid. If hang exists, it starts a child that
+// sleeps, records the PID of the child in childpid and waits for it. Then it
+// writes stdout and stderr if they exist and exits with the code in exit (0 if
+// absent). Called with the single argument warm, it only exits.
+const fakeClaudeScript = `#!/bin/sh
+[ "$*" = warm ] && exit 0
+d=$(dirname "$0")
+printf '%s\0' "$@" > "$d/args"
+cat > "$d/stdin"
+pwd -P > "$d/cwd"
+echo $$ > "$d/pid"
+if [ -f "$d/hang" ]; then
+  sleep 30 &
+  echo $! > "$d/childpid"
+  wait
+fi
+[ -f "$d/stdout" ] && cat "$d/stdout"
+[ -f "$d/stderr" ] && cat "$d/stderr" >&2
+exit "$(cat "$d/exit" 2>/dev/null || echo 0)"
+`
+
+// fakeClaude is a scripted claude executable in its own directory.
+type fakeClaude struct {
+	dir  string
+	path string
+}
+
+func newFakeClaude(t *testing.T) *fakeClaude {
+	t.Helper()
+	dir := t.TempDir()
+	f := &fakeClaude{dir: dir, path: filepath.Join(dir, "claude")}
+	require.NoError(t, os.WriteFile(f.path, []byte(fakeClaudeScript), 0o700)) //nolint:gosec // the fake claude must be executable
+	return f
+}
+
+// respond scripts the standard output of the fake claude.
+func (f *fakeClaude) respond(t *testing.T, stdout string) {
+	t.Helper()
+	f.write(t, "stdout", stdout)
+}
+
+// fail scripts the fake claude to exit with code and stderr.
+func (f *fakeClaude) fail(t *testing.T, code int, stderr string) {
+	t.Helper()
+	f.write(t, "stderr", stderr)
+	f.write(t, "exit", strconv.Itoa(code))
+}
+
+// hang scripts the fake claude to wait for a child that sleeps 30 seconds. It
+// runs the fake claude once first, because the first run of a new executable
+// can be slow (macOS scans it) and a short timeout could expire before the
+// fake claude starts its child.
+func (f *fakeClaude) hang(t *testing.T) {
+	t.Helper()
+	require.NoError(t, exec.CommandContext(t.Context(), f.path, "warm").Run()) //nolint:gosec // the test runs its own fake claude
+	f.write(t, "hang", "")
+}
+
+// started reports whether the fake claude already started its child.
+func (f *fakeClaude) started() bool {
+	_, err := os.Stat(filepath.Join(f.dir, "childpid"))
+	return err == nil
+}
+
+func (f *fakeClaude) write(t *testing.T, name, content string) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(filepath.Join(f.dir, name), []byte(content), 0o600))
+}
+
+// called reports whether the fake claude ran.
+func (f *fakeClaude) called() bool {
+	_, err := os.Stat(filepath.Join(f.dir, "args"))
+	return err == nil
+}
+
+// args returns the arguments of the invocation.
+func (f *fakeClaude) args(t *testing.T) []string {
+	t.Helper()
+	return strings.Split(strings.TrimSuffix(f.read(t, "args"), "\x00"), "\x00")
+}
+
+// stdin returns the standard input of the invocation.
+func (f *fakeClaude) stdin(t *testing.T) string {
+	t.Helper()
+	return f.read(t, "stdin")
+}
+
+// cwd returns the working directory of the invocation, symlinks resolved.
+func (f *fakeClaude) cwd(t *testing.T) string {
+	t.Helper()
+	return strings.TrimSpace(f.read(t, "cwd"))
+}
+
+// pid returns the PID recorded in name (pid or childpid).
+func (f *fakeClaude) pid(t *testing.T, name string) int {
+	t.Helper()
+	pid, err := strconv.Atoi(strings.TrimSpace(f.read(t, name)))
+	require.NoError(t, err)
+	return pid
+}
+
+func (f *fakeClaude) read(t *testing.T, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(f.dir, name)) //nolint:gosec // the test reads the files of its own fake claude
+	require.NoError(t, err)
+	return string(data)
+}

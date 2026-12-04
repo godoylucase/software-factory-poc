@@ -1,0 +1,82 @@
+package main_test
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// runtimeConfig is a valid config whose gh and claude are the executables in
+// the placeholders.
+const runtimeConfig = `{
+  "github": {"executable": "GH", "repo": "owner/repo"},
+  "runtimes": {"claude": {"executable": "CLAUDE"}},
+  "roles": {
+    "implementer": {"claude": {"model": "m", "effort": "medium", "timeout": "1m"}},
+    "reviewer": {"claude": {"model": "m", "effort": "medium", "timeout": "1m"}},
+    "pr_writer": {"claude": {"model": "m", "effort": "medium", "timeout": "1m"}}
+  },
+  "gate": {"targets": ["check"], "failure_log_lines": 10}
+}`
+
+// runFactory runs the factory command on issue 42 with the given value of
+// FACTORY_RUNTIME (unset if empty), a fake claude and a gh that is not logged
+// in. The preflight builds the runtime before it checks gh, so a Run that gets
+// to gh built its runtime. It returns the combined output.
+func runFactory(t *testing.T, runtime string) string {
+	t.Helper()
+	dir := t.TempDir()
+	gh := filepath.Join(dir, "gh")
+	require.NoError(t, os.WriteFile(gh, []byte("#!/bin/sh\necho 'You are not logged into any GitHub hosts.' >&2\nexit 1\n"), 0o700)) //nolint:gosec // the fake gh must be executable
+	claude := filepath.Join(dir, "claude")
+	require.NoError(t, os.WriteFile(claude, []byte("#!/bin/sh\nexit 0\n"), 0o700)) //nolint:gosec // the fake claude must be executable
+	config := filepath.Join(dir, "config.json")
+	require.NoError(t, os.WriteFile(config, []byte(strings.NewReplacer("GH", gh, "CLAUDE", claude).Replace(runtimeConfig)), 0o600))
+
+	cmd := exec.CommandContext(t.Context(), "go", "run", ".", "-issue", "42", "-repo", dir, "-config", config) //nolint:gosec // the test chooses the arguments
+	// The environment of the child only: the test does not touch the one of
+	// its own process.
+	cmd.Env = make([]string, 0, len(os.Environ())+1)
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "FACTORY_RUNTIME=") {
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
+	if runtime != "" {
+		cmd.Env = append(cmd.Env, "FACTORY_RUNTIME="+runtime)
+	}
+
+	out, err := cmd.CombinedOutput()
+
+	require.Error(t, err, "the preflight must fail on a gh that is not logged in")
+	return string(out)
+}
+
+func TestFactory_BuildsTheClaudeRuntimeByDefault(t *testing.T) {
+	t.Parallel()
+
+	out := runFactory(t, "")
+
+	require.Contains(t, out, "gh no está autenticado", "the preflight built the claude runtime and went on to gh")
+}
+
+func TestFactory_BuildsTheClaudeRuntime(t *testing.T) {
+	t.Parallel()
+
+	out := runFactory(t, "claude")
+
+	require.Contains(t, out, "gh no está autenticado", "the preflight built the claude runtime and went on to gh")
+}
+
+func TestFactory_StopsOnAnyOtherRuntime(t *testing.T) {
+	t.Parallel()
+
+	out := runFactory(t, "codex")
+
+	require.Contains(t, out, `FACTORY_RUNTIME="codex"`)
+	require.NotContains(t, out, "gh no está autenticado", "the preflight stops before gh")
+}

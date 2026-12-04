@@ -1,0 +1,112 @@
+package driver_test
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// scriptedMakefile is the Makefile of the temporary repos: each target of the
+// Gate fails when the file fail-<target> is in the tree, so a test makes the
+// Gate red on a commit by committing that file. check also fails when
+// outsideRed is in the checkout of the HumanEngineer, four levels above a
+// worktree of the Driver: that turns the Gate red without touching the
+// branch.
+const scriptedMakefile = `check:
+	@if [ -f fail-check ] || [ -f ../../../../` + outsideRed + ` ]; then echo "check: algo salió mal"; exit 1; fi
+	@echo "check: verde"
+
+test-integration:
+	@if [ -f fail-test-integration ]; then echo "test-integration: algo salió mal"; exit 1; fi
+	@echo "test-integration: verde"
+`
+
+// outsideRed is the file of the checkout that turns check red in the
+// worktrees of the Driver.
+const outsideRed = "fail-check-outside"
+
+// testRepo is a real git repo for a test: a bare remote and a clone of it,
+// whose main has the scripted Makefile.
+type testRepo struct {
+	dir    string
+	remote string
+}
+
+// newTestRepo creates the bare remote and the clone, with main pushed.
+func newTestRepo(t *testing.T) testRepo {
+	t.Helper()
+	root := t.TempDir()
+	r := testRepo{dir: filepath.Join(root, "repo"), remote: filepath.Join(root, "remote.git")}
+
+	runGit(t, root, "init", "--bare", "--initial-branch=main", r.remote)
+	runGit(t, root, "clone", r.remote, r.dir)
+	// The Driver runs git with the config of the machine; the identity of its
+	// commits and the absence of signing come from the config of the clone.
+	runGit(t, r.dir, "config", "user.name", "Driver")
+	runGit(t, r.dir, "config", "user.email", "driver@example.com")
+	runGit(t, r.dir, "config", "commit.gpgsign", "false")
+	runGit(t, r.dir, "checkout", "-B", "main")
+	r.commitFile(t, "Makefile", scriptedMakefile, "chore: Makefile guionado")
+	runGit(t, r.dir, "push", "origin", "main")
+	return r
+}
+
+// commitFile writes name in the clone and commits it on the current branch.
+func (r testRepo) commitFile(t *testing.T, name, content, msg string) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(filepath.Join(r.dir, name), []byte(content), 0o600))
+	runGit(t, r.dir, "add", name)
+	runGit(t, r.dir, "commit", "-m", msg)
+}
+
+// pushRunBranch creates the branch of the Run from main in the remote with
+// the file name committed on top, and leaves the clone on main.
+func (r testRepo) pushRunBranch(t *testing.T, name string) {
+	t.Helper()
+	branch := runBranch
+	runGit(t, r.dir, "checkout", "-b", branch, "main")
+	r.commitFile(t, name, "x", "test: "+name)
+	runGit(t, r.dir, "push", "origin", branch)
+	runGit(t, r.dir, "checkout", "main")
+	runGit(t, r.dir, "branch", "-D", branch)
+}
+
+// branches lists the branches of the git repo at dir.
+func branches(t *testing.T, dir string) []string {
+	t.Helper()
+	out := runGit(t, dir, "for-each-ref", "--format=%(refname:short)", "refs/heads")
+	return strings.Fields(out)
+}
+
+// worktrees lists the worktrees of the git repo at dir.
+func worktrees(t *testing.T, dir string) []string {
+	t.Helper()
+	var paths []string
+	for line := range strings.Lines(runGit(t, dir, "worktree", "list", "--porcelain")) {
+		if p, ok := strings.CutPrefix(strings.TrimSpace(line), "worktree "); ok {
+			paths = append(paths, p)
+		}
+	}
+	return paths
+}
+
+// runGit runs git in dir with a fixed identity and without the global or
+// system config of the machine, and returns its output.
+func runGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "git", args...) //nolint:gosec // the tests choose the git arguments
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(),
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_GLOBAL="+os.DevNull,
+		"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com",
+		"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com",
+	)
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "git %v: %s", args, out)
+	return string(out)
+}

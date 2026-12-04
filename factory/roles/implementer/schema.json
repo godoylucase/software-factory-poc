@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Report del Implementer",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "summary", "behavior_changes", "open_questions"],
+  "properties": {
+    "status": {"enum": ["done", "open_question", "blocked"]},
+    "summary": {"type": "string", "minLength": 1},
+    "blocked_reason": {"type": "string", "minLength": 1},
+    "behavior_changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["description"],
+        "properties": {
+          "description": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "open_questions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["question", "context"],
+        "properties": {
+          "question": {"type": "string", "minLength": 1},
+          "context": {"type": "string"}
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"status": {"const": "blocked"}}},
+      "then": {"required": ["blocked_reason"]}
+    },
+    {
+      "if": {"properties": {"status": {"const": "open_question"}}},
+      "then": {"properties": {"open_questions": {"minItems": 1}}}
+    }
+  ]
+}
