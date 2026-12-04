@@ -74,6 +74,36 @@ var readOnly = permissions{
 	disallowed: slices.Concat(forbidden, []string{"Edit", "Write", "NotebookEdit"}),
 }
 
+// refusedKeywords are the top-level keywords of a schema that claude refuses:
+// its validator does not know $schema of draft 2020-12, and the API does not
+// take allOf, anyOf or oneOf at the top level.
+var refusedKeywords = []string{"$schema", "allOf", "anyOf", "oneOf"}
+
+// claudeSchema returns the schema of the Report without the keywords claude
+// refuses. What it drops does not get lost: the Driver validates the Report
+// against the whole schema.
+func claudeSchema(schema []byte) ([]byte, error) {
+	var keywords map[string]json.RawMessage
+	if err := json.Unmarshal(schema, &keywords); err != nil {
+		return nil, fmt.Errorf("el schema del Report es ilegible: %w", err)
+	}
+	dropped := false
+	for _, k := range refusedKeywords {
+		if _, ok := keywords[k]; ok {
+			delete(keywords, k)
+			dropped = true
+		}
+	}
+	if !dropped {
+		return schema, nil
+	}
+	out, err := json.Marshal(keywords)
+	if err != nil {
+		return nil, fmt.Errorf("el schema del Report no se pudo reescribir: %w", err)
+	}
+	return out, nil
+}
+
 // waitDelay is how long Invoke waits for the output of claude after it cuts
 // the process.
 const waitDelay = 5 * time.Second
@@ -88,6 +118,10 @@ func (r *Runtime) Invoke(ctx context.Context, inv driver.Invocation) (driver.Res
 	if !ok {
 		return driver.Response{}, fmt.Errorf("claude: Role %q desconocido", inv.Role)
 	}
+	schema, err := claudeSchema(inv.Schema)
+	if err != nil {
+		return driver.Response{}, fmt.Errorf("claude (%s): %w", inv.Role, err)
+	}
 	args := make([]string, 0, 16+len(perms.allowed)+len(perms.disallowed))
 	args = append(args,
 		"-p",
@@ -95,7 +129,7 @@ func (r *Runtime) Invoke(ctx context.Context, inv driver.Invocation) (driver.Res
 		"--no-session-persistence",
 		"--model", inv.Model,
 		"--effort", inv.Effort,
-		"--json-schema", string(inv.Schema),
+		"--json-schema", string(schema),
 		"--permission-prompts", "none",
 		"--permission-mode", perms.mode,
 	)

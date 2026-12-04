@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"testing"
 	"time"
@@ -318,4 +319,47 @@ func TestRuntime_Invoke_CutsTheProcessWhenTheContextIsCanceled(t *testing.T) {
 	pid := f.pid(t, "childpid")
 	require.Eventually(t, func() bool { return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) },
 		5*time.Second, 50*time.Millisecond, "the child of claude is still alive")
+}
+
+func TestRuntime_Invoke_PassesClaudeTheSchemaWithoutWhatItRefuses(t *testing.T) {
+	t.Parallel()
+	f := newFakeClaude(t)
+	f.respond(t, successOutput)
+	inv := invocation(t, driver.RoleImplementer)
+	// The validator of claude does not know draft 2020-12, and the API refuses
+	// allOf, anyOf and oneOf at the top level of the schema. The Driver
+	// validates the Report against the whole schema by itself.
+	inv.Schema = []byte(`{
+		"$schema": "https://json-schema.org/draft/2020-12/schema",
+		"type": "object",
+		"required": ["status"],
+		"properties": {"status": {"enum": ["done", "blocked"]}},
+		"allOf": [{"if": {"properties": {"status": {"const": "blocked"}}}, "then": {"required": ["blocked_reason"]}}],
+		"anyOf": [{"required": ["status"]}],
+		"oneOf": [{"required": ["status"]}]
+	}`)
+
+	_, err := newRuntime(f).Invoke(t.Context(), inv)
+
+	require.NoError(t, err)
+	args := f.args(t)
+	i := slices.Index(args, "--json-schema")
+	require.GreaterOrEqual(t, i, 0, "claude receives a schema")
+	require.JSONEq(t, `{
+		"type": "object",
+		"required": ["status"],
+		"properties": {"status": {"enum": ["done", "blocked"]}}
+	}`, args[i+1])
+}
+
+func TestRuntime_Invoke_RejectsASchemaThatIsNotJSON(t *testing.T) {
+	t.Parallel()
+	f := newFakeClaude(t)
+	inv := invocation(t, driver.RoleImplementer)
+	inv.Schema = []byte(`{"type":`)
+
+	_, err := newRuntime(f).Invoke(t.Context(), inv)
+
+	require.ErrorContains(t, err, "schema")
+	require.False(t, f.called(), "claude does not run without a schema")
 }
