@@ -41,7 +41,7 @@ func (c *Client) CheckAuth(ctx context.Context) error {
 // Issue implements driver.GitHub with `gh issue view`.
 func (c *Client) Issue(ctx context.Context, number int) (driver.Issue, error) {
 	n := strconv.Itoa(number)
-	out, err := c.run(ctx, "", "issue", "view", n, "--repo", c.repo, "--json", "number,title,body,labels")
+	out, err := c.run(ctx, "", "issue", "view", n, "--repo", c.repo, "--json", "number,title,body,labels,state")
 	if err != nil {
 		return driver.Issue{}, err
 	}
@@ -52,11 +52,12 @@ func (c *Client) Issue(ctx context.Context, number int) (driver.Issue, error) {
 		Labels []struct {
 			Name string `json:"name"`
 		} `json:"labels"`
+		State string `json:"state"`
 	}
 	if err := json.Unmarshal(out, &raw); err != nil {
 		return driver.Issue{}, fmt.Errorf("gh issue view %d: salida ilegible: %w", number, err)
 	}
-	issue := driver.Issue{Number: raw.Number, Title: raw.Title, Body: raw.Body}
+	issue := driver.Issue{Number: raw.Number, Title: raw.Title, Body: raw.Body, State: strings.ToLower(raw.State)}
 	for _, l := range raw.Labels {
 		issue.Labels = append(issue.Labels, l.Name)
 	}

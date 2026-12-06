@@ -102,9 +102,14 @@ func (g *fakeGitHub) published() []string {
 
 // comments returns the comments of the issue of the Run, in order.
 func (g *fakeGitHub) comments() []string {
+	return g.commentsOf(issueNumber)
+}
+
+// commentsOf returns the comments of the issue number, in order.
+func (g *fakeGitHub) commentsOf(number int) []string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	is, ok := g.issues[issueNumber]
+	is, ok := g.issues[number]
 	if !ok {
 		return nil
 	}
@@ -136,6 +141,7 @@ func (g *fakeGitHub) Issue(_ context.Context, number int) (driver.Issue, error) 
 	}
 	out := is.issue
 	out.Labels = slices.Clone(out.Labels)
+	out.State = is.state
 	return out, nil
 }
 

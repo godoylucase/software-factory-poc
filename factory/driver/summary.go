@@ -32,6 +32,9 @@ type runSummary struct {
 	// open_question and with blocked.
 	OpenQuestions int `json:"open_questions"`
 	Blocked       int `json:"blocked"`
+	// Questions are the open questions of the Implementer of each ticket of
+	// a Run with a Breakdown, in the order they were asked.
+	Questions []ticketQuestions `json:"questions"`
 	// Findings counts the Findings of the Reviewer by axis.
 	Findings map[string]int `json:"findings"`
 	// CorrectionRounds counts the rounds in which the Implementer corrected
@@ -53,7 +56,7 @@ type runSummary struct {
 // exitRecord is one exit of the Run: the Stage it left from and its cause.
 type exitRecord struct {
 	Stage Stage `json:"stage,omitempty"`
-	// Cause is pr_ready, blocked, open_question, published, error, or the cause of the
+	// Cause is pr_ready, blocked, open_question, error, or the cause of the
 	// last Attempt of a Stage that ran out of them (gate, schema, timeout or
 	// side_effect).
 	Cause exitCause `json:"cause"`
@@ -61,9 +64,19 @@ type exitRecord struct {
 	Target string `json:"target,omitempty"`
 }
 
+// ticketQuestions are the open questions the Implementer of a ticket asked
+// in one Attempt.
+type ticketQuestions struct {
+	Ticket    int      `json:"ticket"`
+	Questions []string `json:"questions"`
+}
+
 // attemptRecord is one Attempt of a Stage.
 type attemptRecord struct {
-	Stage   Stage          `json:"stage"`
+	Stage Stage `json:"stage"`
+	// Ticket is the sub-issue of the Attempt in a Run with a Breakdown; it is
+	// left out in a Direct Run and in the review and PR Stages.
+	Ticket  int            `json:"ticket,omitempty"`
 	Attempt int            `json:"attempt"`
 	Role    Role           `json:"role"`
 	Outcome attemptOutcome `json:"outcome"`
@@ -94,14 +107,15 @@ func newFindingsCount() map[string]int {
 // in mode, with tickets.
 func newRunSummary(mode string, issue int, tickets []int) *runSummary {
 	return &runSummary{
-		Mode:     mode,
-		Issue:    issue,
-		Tickets:  tickets,
-		Attempts: []attemptRecord{},
-		Findings: newFindingsCount(),
-		Tokens:   []roleTokens{},
-		Exits:    []exitRecord{},
-		Warnings: []string{},
+		Mode:      mode,
+		Issue:     issue,
+		Tickets:   tickets,
+		Attempts:  []attemptRecord{},
+		Questions: []ticketQuestions{},
+		Findings:  newFindingsCount(),
+		Tokens:    []roleTokens{},
+		Exits:     []exitRecord{},
+		Warnings:  []string{},
 		// The wall clock of the Run is real time: it is what the Retro
 		// measures.
 		StartedAt: time.Now().UTC(),
@@ -130,6 +144,7 @@ func parseSummary(body string) (*runSummary, error) {
 		s.Findings = newFindingsCount()
 	}
 	s.Attempts = nonNil(s.Attempts)
+	s.Questions = nonNil(s.Questions)
 	s.Tokens = nonNil(s.Tokens)
 	s.Exits = nonNil(s.Exits)
 	s.Warnings = nonNil(s.Warnings)
@@ -211,18 +226,29 @@ func (s *runSummary) render() (string, error) {
 	if len(s.Attempts) == 0 {
 		b.WriteString("Todavía ninguno.\n\n")
 	} else {
-		b.WriteString("| Stage | Attempt | Role | Resultado | Causa |\n| --- | --- | --- | --- | --- |\n")
+		b.WriteString("| Stage | Ticket | Attempt | Role | Resultado | Causa |\n| --- | --- | --- | --- | --- | --- |\n")
 		for _, a := range s.Attempts {
 			cause := string(a.Cause)
 			if a.Target != "" {
 				cause += " (`make " + a.Target + "`)"
 			}
-			fmt.Fprintf(&b, "| %s | %d | %s | %s | %s |\n", a.Stage, a.Attempt, a.Role, a.Outcome, cause)
+			ticket := s.Issue
+			if a.Ticket != 0 {
+				ticket = a.Ticket
+			}
+			fmt.Fprintf(&b, "| %s | #%d | %d | %s | %s | %s |\n", a.Stage, ticket, a.Attempt, a.Role, a.Outcome, cause)
 		}
 		b.WriteString("\n")
 	}
 
 	fmt.Fprintf(&b, "Reports con `open_question`: %d. Reports con `blocked`: %d.\n\n", s.OpenQuestions, s.Blocked)
+	if len(s.Questions) > 0 {
+		b.WriteString("### Preguntas abiertas\n\n")
+		for _, q := range s.Questions {
+			fmt.Fprintf(&b, "- #%d: %s\n", q.Ticket, strings.Join(q.Questions, " "))
+		}
+		b.WriteString("\n")
+	}
 	fmt.Fprintf(&b, "Findings: %d de Standards y %d de Spec. Rondas de corrección: %d.\n\n",
 		s.Findings[axisStandards], s.Findings[axisSpec], s.CorrectionRounds)
 

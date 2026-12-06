@@ -48,6 +48,10 @@ type attemptRound struct {
 	audit string
 	// start is the commit a recreated worktree starts from.
 	start string
+	// ticket is the sub-issue the round works on in a Run with a Breakdown;
+	// nil in a Direct Run and in the review and PR Stages, whose ticket is
+	// the issue of the Run.
+	ticket *Issue
 	// data is what the Brief carries besides the fixed sections the round
 	// fills in.
 	data briefData
@@ -106,6 +110,9 @@ type attempt struct {
 // its failure.
 func (r *run) record(a attempt, outcome attemptOutcome, failure *attemptFailure) {
 	rec := attemptRecord{Stage: a.round.stage, Attempt: a.n, Role: a.round.role, Outcome: outcome}
+	if a.round.ticket != nil {
+		rec.Ticket = a.round.ticket.Number
+	}
 	if failure != nil {
 		rec.Cause, rec.Target = failure.cause, failure.target
 	}
@@ -136,12 +143,21 @@ func (r *run) runAttempts(ctx context.Context, round attemptRound, worktree stri
 		}
 		failed = *failure
 		if failed.recreate && n < maxAttempts {
-			if worktree, err = r.prepareWorktree(ctx, round.stage, round.start); err != nil {
+			if worktree, err = r.recreate(ctx, round); err != nil {
 				return worktree, err
 			}
 		}
 	}
 	return worktree, r.exhausted(round.stage, round.role, maxAttempts, failed, worktree)
+}
+
+// recreate recreates the worktree of round from its start: the worktree of
+// its ticket, or the worktree of the Run.
+func (r *run) recreate(ctx context.Context, round attemptRound) (string, error) {
+	if round.ticket != nil {
+		return r.prepareTicketWorktree(ctx, round.stage, round.ticket.Number, round.start)
+	}
+	return r.prepareWorktree(ctx, round.stage, round.start)
 }
 
 // runAttempt runs Attempt n of round, with failure as the Falla of its Brief,
@@ -157,7 +173,11 @@ func (r *run) runAttempt(ctx context.Context, round attemptRound, worktree strin
 	data.Attempt = n
 	data.MaxAttempts = r.cfg.Attempts(round.stage)
 	data.Ticket = r.issue
-	data.Direct = true
+	data.Parent = r.issue
+	data.Direct = r.breakdown == nil
+	if round.ticket != nil {
+		data.Ticket = *round.ticket
+	}
 	data.Failure = failure
 	data.ContextPointers = contextPointers
 	brief, err := renderBrief(def, data)

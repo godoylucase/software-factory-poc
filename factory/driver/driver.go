@@ -1,7 +1,8 @@
 // Package driver is the deterministic Driver of the software factory: it
 // takes an issue ready-for-agent through a Direct Run, from the preflight to
-// the pull request ready for review, or publishes the tickets of its
-// Breakdown as sub-issues. It keeps no state of its own: every
+// the pull request ready for review, or through a Run with a Breakdown: it
+// publishes its tickets as sub-issues, runs and integrates them one at a time
+// and then reviews and writes the pull request as a Direct Run. It keeps no state of its own: every
 // start recomputes the Run from GitHub and git, so running it again is a
 // Resume.
 package driver
@@ -40,6 +41,10 @@ type run struct {
 	runSetup
 	repoDir string
 	summary *runSummary
+	// closes are the issues the pull request closes once it is ready: the
+	// tickets done and the issue in a Run with a Breakdown; nil in a Direct
+	// Run, whose pull request closes the issue.
+	closes []int
 }
 
 func (r *run) issueDir() string {
@@ -66,9 +71,6 @@ func Run(ctx context.Context, opts Options) error {
 	}
 
 	r := &run{runSetup: st, repoDir: opts.RepoDir}
-	if st.breakdown != nil {
-		return r.publishBreakdown(ctx, out)
-	}
 	done, err := r.recompute(ctx)
 	if err != nil {
 		return fmt.Errorf("no se pudo recalcular el Run desde GitHub y git: %w", err)
@@ -76,6 +78,9 @@ func Run(ctx context.Context, opts Options) error {
 	if done.ready() {
 		_, err := fmt.Fprintf(out, "El PR del Run ya está listo para review: %s. No hay nada que hacer.\n", done.pr.URL)
 		return err
+	}
+	if st.breakdown != nil {
+		return r.runBreakdown(ctx, out)
 	}
 
 	r.summary = r.loadSummary(ctx, out, newRunSummary(modeDirect, r.issue.Number, []int{r.issue.Number}))

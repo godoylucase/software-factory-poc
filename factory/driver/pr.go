@@ -61,10 +61,14 @@ func (r *run) finishPullRequest(ctx context.Context, worktree string, pr PullReq
 }
 
 // pullRequestBody is the body of the pull request of the Run: what the PR
-// Writer wrote and Closes #<n>, which the Driver regenerates.
+// Writer wrote and the Closes #<x> lines, which the Driver regenerates.
 func (r *run) pullRequestBody(report prWriterReport) string {
-	return fmt.Sprintf("## Summary\n\n%s\n\n## Evidence\n\n%s\n\n## Merge Danger\n\n%s\n\nCloses #%d\n",
-		strings.TrimSpace(report.Summary), strings.TrimSpace(report.Evidence), strings.TrimSpace(report.MergeDanger), r.issue.Number)
+	closes := r.closes
+	if closes == nil {
+		closes = []int{r.issue.Number}
+	}
+	return fmt.Sprintf("## Summary\n\n%s\n\n## Evidence\n\n%s\n\n## Merge Danger\n\n%s\n\n%s",
+		strings.TrimSpace(report.Summary), strings.TrimSpace(report.Evidence), strings.TrimSpace(report.MergeDanger), closesLines(closes))
 }
 
 func nonEmptyLines(s string) []string {

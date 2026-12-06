@@ -3,7 +3,6 @@ package driver
 import (
 	"context"
 	"fmt"
-	"io"
 	"slices"
 	"strings"
 )
@@ -11,19 +10,6 @@ import (
 // StagePublication is the Deterministic Stage that publishes the tickets of
 // the Breakdown of the issue as its sub-issues. It has no Attempts.
 const StagePublication Stage = "publication"
-
-// publishBreakdown runs a Run with a Breakdown: it publishes the tickets and
-// stops, because this version of the Driver does not run them yet. The Run
-// Summary records the mode, the tickets and the exit.
-func (r *run) publishBreakdown(ctx context.Context, out io.Writer) error {
-	r.summary = r.loadSummary(ctx, out, newRunSummary(modeBreakdown, r.issue.Number, r.ticketNumbers()))
-	r.summary.publish(ctx, r.github, out)
-	err := r.publishTickets(ctx)
-	r.summary.Tickets = r.ticketNumbers()
-	r.summary.exit(err)
-	r.summary.publish(ctx, r.github, out)
-	return err
-}
 
 // publishTickets is the Stage of publication. Until the issue has the comment
 // with publishedMarker, it creates, in the order of the file, every ticket of
@@ -44,13 +30,9 @@ func (r *run) publishTickets(ctx context.Context) error {
 					n, issueRefs(r.ticketNumbers()), path),
 				fmt.Sprintf("restaurá %s (o volvé a correr /to-tickets %d con los mismos ids) y volvé a correr `make factory ISSUE=%d`: el Resume completa la publicación sin duplicar sub-issues", path, n, n))
 		}
-		if err := r.createTickets(ctx); err != nil {
-			return err
-		}
+		return r.createTickets(ctx)
 	}
-	return &stop{stage: StagePublication, cause: exitPublished, msg: fmt.Sprintf(
-		"Stage %s: el Breakdown del issue #%d está publicado en sub-issues (%s), pero esta versión del Driver todavía no corre los tickets de un Breakdown. Qué hacer: correlos con la v1 (/implement-spec %d)",
-		StagePublication, n, issueRefs(r.ticketNumbers()), n)}
+	return nil
 }
 
 // createTickets creates the tickets of the local Breakdown that have no

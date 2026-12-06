@@ -113,15 +113,26 @@ func breakdownSummaryOf(t *testing.T, env *preflightEnv) breakdownSummary {
 	return data
 }
 
+// newPublicationEnv is the world of a publication test: once the Breakdown is
+// published, the Run goes on to its first ticket, whose Implementer returns
+// blocked, so the Run stops right after the publication.
+func newPublicationEnv(t *testing.T) *preflightEnv {
+	t.Helper()
+	env := newPreflightEnv(t)
+	env.runtime.fallbacks[driver.RoleImplementer] = fakeAttempt{report: blockedReport}
+	return env
+}
+
 // requirePublicationStop checks that err is the stop of a Run whose
-// Breakdown is published: this version does not run its tickets.
+// Breakdown is published: the Run went on to the first ticket, #101, whose
+// Implementer returned blocked, and integrated nothing.
 func requirePublicationStop(t *testing.T, env *preflightEnv, err error) {
 	t.Helper()
-	require.ErrorContains(t, err, "publication")
-	require.ErrorContains(t, err, "todavía no corre los tickets de un Breakdown")
-	require.Empty(t, invokedRoles(env.runtime), "invokes no Atomic Agent")
+	require.ErrorContains(t, err, "`blocked`")
+	invs := env.runtime.received(driver.RoleImplementer)
+	require.NotEmpty(t, invs, "runs the first ticket")
+	require.Contains(t, section(t, invs[len(invs)-1].Brief, "Ticket"), "#101:")
 	require.Equal(t, []string{"main"}, branches(t, env.repo.remote), "pushes no branch")
-	require.Equal(t, []string{"main"}, branches(t, env.repo.dir), "creates no branch")
 	_, found, ferr := env.github.FindPullRequest(t.Context(), runBranch)
 	require.NoError(t, ferr)
 	require.False(t, found, "opens no pull request")
@@ -129,7 +140,7 @@ func requirePublicationStop(t *testing.T, env *preflightEnv, err error) {
 
 func TestPublication_PublishesTheBreakdown(t *testing.T) {
 	t.Parallel()
-	env := newPreflightEnv(t)
+	env := newPublicationEnv(t)
 	writeTickets(t, env, breakdownTickets)
 
 	err := driver.Run(t.Context(), env.opts)
@@ -149,13 +160,13 @@ func TestPublication_PublishesTheBreakdown(t *testing.T) {
 	summary := breakdownSummaryOf(t, env)
 	require.Equal(t, "breakdown", summary.Mode)
 	require.Equal(t, []int{101, 102, 103}, summary.Tickets)
-	require.Equal(t, []map[string]any{exit("publication", "published")}, summary.Exits)
+	require.Equal(t, []map[string]any{exit("implementation", "blocked")}, summary.Exits)
 	require.Contains(t, runSummaries(env)[0], "**Breakdown** del issue #42, con 3 tickets", "readable block")
 }
 
 func TestPublication_CreatesTheTicketsInTheOrderOfTheFile(t *testing.T) {
 	t.Parallel()
-	env := newPreflightEnv(t)
+	env := newPublicationEnv(t)
 	// The ids are not in alphabetical order: c, a, b.
 	writeTickets(t, env, ticketsJSON(ticket("c"), ticket("a", "c"), ticket("b", "c", "a")))
 
@@ -181,7 +192,7 @@ func TestPublication_CreatesTheTicketsInTheOrderOfTheFile(t *testing.T) {
 
 func TestPublication_CutHalfWayWithoutTheLocalBreakdown(t *testing.T) {
 	t.Parallel()
-	env := newPreflightEnv(t)
+	env := newPublicationEnv(t)
 	writeTickets(t, env, breakdownTickets)
 	// The first invocation publishes a and is cut on b.
 	env.github.addSubIssue(driver.SubIssue{
@@ -200,7 +211,7 @@ func TestPublication_CutHalfWayWithoutTheLocalBreakdown(t *testing.T) {
 	require.ErrorContains(t, err, "publication")
 	require.ErrorContains(t, err, "incompleta")
 	require.ErrorContains(t, err, "tickets.json")
-	require.NotContains(t, err.Error(), "todavía no corre", "does not declare the Breakdown published")
+	require.Empty(t, env.runtime.received(driver.RoleImplementer), "runs no ticket")
 	require.Equal(t, before, writesWith(env.github.published(), "create", "dependency", "labels"), "publishes nothing")
 	for _, c := range env.github.comments() {
 		require.NotContains(t, c, "factory:breakdown-published", "does not mark the Breakdown as published")
@@ -277,12 +288,12 @@ func TestPublication_ResumeCompletesAPublicationCutHalfWay(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			env := newPreflightEnv(t)
+			env := newPublicationEnv(t)
 			writeTickets(t, env, breakdownTickets)
 			heal := tt.cut(env)
 			err := driver.Run(t.Context(), env.opts)
 			require.ErrorContains(t, err, "HTTP 502", "the first invocation stops at the cut")
-			require.NotContains(t, err.Error(), "todavía no corre")
+			require.Empty(t, env.runtime.received(driver.RoleImplementer), "runs no ticket")
 			heal()
 
 			err = driver.Run(t.Context(), env.opts)
@@ -299,7 +310,7 @@ func TestPublication_ResumeCompletesAPublicationCutHalfWay(t *testing.T) {
 			summary := breakdownSummaryOf(t, env)
 			require.Equal(t, 1, summary.Resumes)
 			require.Equal(t, "breakdown", summary.Mode)
-			require.Equal(t, []map[string]any{exit("publication", "error"), exit("publication", "published")}, summary.Exits)
+			require.Equal(t, []map[string]any{exit("publication", "error"), exit("implementation", "blocked")}, summary.Exits)
 		})
 	}
 }
@@ -421,7 +432,7 @@ func TestPublication_AfterPublishing(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			env := newPreflightEnv(t)
+			env := newPublicationEnv(t)
 			writeTickets(t, env, breakdownTickets)
 			requirePublicationStop(t, env, driver.Run(t.Context(), env.opts))
 			tt.between(t, env)
@@ -443,7 +454,7 @@ func TestPublication_AfterPublishing(t *testing.T) {
 
 func TestPublication_ADependencyThatAlreadyExistsIsNotAnError(t *testing.T) {
 	t.Parallel()
-	env := newPreflightEnv(t)
+	env := newPublicationEnv(t)
 	writeTickets(t, env, breakdownTickets)
 	// The tickets were published and someone already added one of the
 	// dependencies of the file by hand.

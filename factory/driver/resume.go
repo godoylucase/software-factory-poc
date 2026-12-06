@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -38,30 +39,66 @@ func (r *run) recompute(ctx context.Context) (progress, error) {
 		return progress{}, fmt.Errorf("no se pudo buscar el PR de %s: %w", r.branch(), err)
 	}
 	p.pr, p.found = pr, found
-	if r.base == mainBranch {
-		return p, nil
-	}
-	// One line per commit of the Driver for this issue, between main and the
-	// branch: its Factory-Run and Factory-Review trailers.
-	log, err := gitOutput(ctx, r.repoDir, "log", "-E",
-		fmt.Sprintf("--grep=Refs #%d([^0-9]|$)", r.issue.Number),
-		"--format=%(trailers:key="+trailerRun+",valueonly,separator=%x2C)|%(trailers:key="+trailerReview+",valueonly,separator=%x2C)",
-		mainBranch+".."+r.base)
+	commits, err := r.driverCommits(ctx)
 	if err != nil {
-		return progress{}, fmt.Errorf("no se pudieron leer los commits de %s: %w", r.base, err)
+		return progress{}, err
 	}
-	for line := range strings.Lines(log) {
-		run, review, _ := strings.Cut(strings.TrimSpace(line), "|")
-		if run != strconv.Itoa(r.issue.Number) {
-			continue
-		}
-		if review == reviewDone {
+	for _, c := range commits {
+		switch {
+		case c.ref != r.issue.Number:
+		case c.review:
 			p.reviewed = true
-		} else {
+		default:
 			p.implemented = true
 		}
 	}
 	return p, nil
+}
+
+// refsSubject matches the subject of a commit of the Driver: Refs #<x>,
+// where x is the issue of the Run or one of its tickets.
+var refsSubject = regexp.MustCompile(`^Refs #([0-9]+)([^0-9]|$)`)
+
+// driverCommit is a commit of the Driver for the Run on its base: its
+// subject is Refs #<ref> and it carries Factory-Run: <n>.
+type driverCommit struct {
+	// ref is the issue of its subject: the issue of the Run or a ticket.
+	ref int
+	// review says that it carries Factory-Review: done.
+	review bool
+}
+
+// driverCommits returns the commits of the Driver for the Run between main
+// and its base, the newest first; none if the base is main.
+func (r *run) driverCommits(ctx context.Context) ([]driverCommit, error) {
+	if r.base == mainBranch {
+		return nil, nil
+	}
+	// One line per commit: its Factory-Run and Factory-Review trailers and
+	// its subject.
+	log, err := gitOutput(ctx, r.repoDir, "log",
+		"--format=%(trailers:key="+trailerRun+",valueonly,separator=%x2C)|%(trailers:key="+trailerReview+",valueonly,separator=%x2C)|%s",
+		mainBranch+".."+r.base)
+	if err != nil {
+		return nil, fmt.Errorf("no se pudieron leer los commits de %s: %w", r.base, err)
+	}
+	var out []driverCommit
+	for line := range strings.Lines(log) {
+		parts := strings.SplitN(strings.TrimSpace(line), "|", 3)
+		if len(parts) != 3 || parts[0] != strconv.Itoa(r.issue.Number) {
+			continue
+		}
+		m := refsSubject.FindStringSubmatch(parts[2])
+		if m == nil {
+			continue
+		}
+		ref, err := strconv.Atoi(m[1])
+		if err != nil {
+			continue
+		}
+		out = append(out, driverCommit{ref: ref, review: parts[1] == reviewDone})
+	}
+	return out, nil
 }
 
 // loadSummary returns the Run Summary of this start: the previous one of the

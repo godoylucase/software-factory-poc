@@ -40,7 +40,7 @@ func TestClient_CheckAuth_NotLoggedIn(t *testing.T) {
 func TestClient_Issue(t *testing.T) {
 	t.Parallel()
 	f := newFakeGH(t)
-	f.respond(t, 1, `{"number":42,"title":"Algo","body":"## Testing Decisions\n","labels":[{"name":"ready-for-agent"},{"name":"bug"}]}`)
+	f.respond(t, 1, `{"number":42,"title":"Algo","body":"## Testing Decisions\n","labels":[{"name":"ready-for-agent"},{"name":"bug"}],"state":"OPEN"}`)
 
 	issue, err := newClient(f).Issue(t.Context(), 42)
 
@@ -50,10 +50,22 @@ func TestClient_Issue(t *testing.T) {
 		Title:  "Algo",
 		Body:   "## Testing Decisions\n",
 		Labels: []string{"ready-for-agent", "bug"},
+		State:  driver.StateOpen,
 	}, issue)
 	require.Equal(t, []ghCall{
-		{args: []string{"issue", "view", "42", "--repo", repo, "--json", "number,title,body,labels"}},
+		{args: []string{"issue", "view", "42", "--repo", repo, "--json", "number,title,body,labels,state"}},
 	}, f.calls(t))
+}
+
+func TestClient_Issue_Closed(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.respond(t, 1, `{"number":7,"title":"Otro","body":"","labels":[],"state":"CLOSED"}`)
+
+	issue, err := newClient(f).Issue(t.Context(), 7)
+
+	require.NoError(t, err)
+	require.Equal(t, driver.StateClosed, issue.State)
 }
 
 func TestClient_Issue_WithoutLabels(t *testing.T) {

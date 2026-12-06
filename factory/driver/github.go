@@ -10,7 +10,7 @@ import (
 type GitHub interface {
 	// CheckAuth fails if the client is not authenticated.
 	CheckAuth(ctx context.Context) error
-	// Issue reads an issue: title, body and labels. It returns an error
+	// Issue reads an issue: title, body, labels and state. It returns an error
 	// wrapping ErrNotFound if the issue does not exist.
 	Issue(ctx context.Context, number int) (Issue, error)
 	// SubIssues reads the sub-issues of an issue, open and closed.
@@ -53,6 +53,8 @@ type Issue struct {
 	Title  string
 	Body   string
 	Labels []string
+	// State is StateOpen or StateClosed.
+	State string
 }
 
 // The states of an issue.

@@ -15,7 +15,7 @@
 
 ## Issue padre
 
-{{if .Direct}}#{{.Ticket.Number}}: es un **Direct Run**, así que el ticket es el propio issue padre.{{end}}
+{{if .Direct}}#{{.Ticket.Number}}: es un **Direct Run**, así que el ticket es el propio issue padre.{{else}}#{{.Parent.Number}}: el **Run** tiene **Breakdown** y sus tickets ya están integrados, así que el PR es del propio issue padre, que es el ticket de arriba.{{end}}
 
 ## Punto fijo
 

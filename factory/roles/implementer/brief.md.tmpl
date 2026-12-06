@@ -15,7 +15,9 @@
 
 ## Issue padre
 
-{{if .Direct}}#{{.Ticket.Number}}: es un **Direct Run**, así que el ticket es el propio issue padre.{{end}}
+{{if .Direct}}#{{.Ticket.Number}}: es un **Direct Run**, así que el ticket es el propio issue padre.{{else if eq .Ticket.Number .Parent.Number}}#{{.Parent.Number}}: el **Run** tiene **Breakdown** y sus tickets ya están integrados, así que el ticket es el propio issue padre, que es el de arriba.{{else}}#{{.Parent.Number}}: {{.Parent.Title}}
+
+{{.Parent.Body}}{{end}}
 
 ## Falla
 

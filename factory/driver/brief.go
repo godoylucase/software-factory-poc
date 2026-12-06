@@ -28,6 +28,8 @@ type briefData struct {
 	Attempt         int
 	MaxAttempts     int
 	Ticket          Issue
+	// Parent is the issue of the Run.
+	Parent Issue
 	// Direct says that the Run is a Direct Run, so the ticket is the issue.
 	Direct bool
 	// Failure is what the Attempt has to fix; empty in the first Attempt.
