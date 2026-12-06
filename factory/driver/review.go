@@ -47,13 +47,15 @@ func (r *run) review(ctx context.Context, worktree string) error {
 	if err != nil {
 		return err
 	}
-	for _, f := range report.Findings {
-		r.summary.Findings[f.Axis]++
-	}
+	r.measure(func(s *runSummary) {
+		for _, f := range report.Findings {
+			s.Findings[f.Axis]++
+		}
+	})
 
 	var fix implementerReport
 	if len(report.Findings) > 0 {
-		r.summary.CorrectionRounds++
+		r.measure(func(s *runSummary) { s.CorrectionRounds++ })
 		worktree, err = r.runAttempts(ctx,
 			r.implementerRound(StageReview, "review-implementer", start, findingsBrief(report.Findings), &fix), worktree)
 		if err != nil {
@@ -93,8 +95,8 @@ func (r *run) reviewCommitMessage(findings int, fix implementerReport) string {
 	} else {
 		fmt.Fprintf(&b, "Corrige los %d Findings del Reviewer. %s\n\n", findings, strings.TrimSpace(fix.Summary))
 	}
-	fmt.Fprintf(&b, "%s: %d\n%s: %s\n", trailerRun, r.issue.Number, trailerReview, reviewDone)
-	writeBehaviorChanges(&b, fix.BehaviorChanges)
+	writeTrailers(&b, r.issue.Number, fix.BehaviorChanges)
+	fmt.Fprintf(&b, "%s: %s\n", trailerReview, reviewDone)
 	return b.String()
 }
 

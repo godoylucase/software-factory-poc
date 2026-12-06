@@ -43,7 +43,10 @@ func (r *run) push(ctx context.Context, stage Stage, worktree string) error {
 	return nil
 }
 
-func writeBehaviorChanges(b *strings.Builder, changes []behaviorChange) {
+// writeTrailers writes the trailers every commit of the Driver carries:
+// Factory-Run: <run> and a Behavior-Change: trailer for each of changes.
+func writeTrailers(b *strings.Builder, run int, changes []behaviorChange) {
+	fmt.Fprintf(b, "%s: %d\n", trailerRun, run)
 	for _, bc := range changes {
 		fmt.Fprintf(b, "%s: %s\n", trailerBehaviorChange, oneLine(bc.Description))
 	}

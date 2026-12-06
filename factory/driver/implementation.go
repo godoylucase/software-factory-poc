@@ -35,31 +35,52 @@ func (r *run) implementerRound(stage Stage, audit, start, findings string, repor
 		start:    start,
 		findings: findings,
 		report:   report,
-		accept: func(ctx context.Context, a attempt) (*attemptFailure, error) {
-			if report.Status == statusOpenQuestion {
-				r.record(a, outcomeOpenQuestion, nil)
-				r.summary.OpenQuestions++
-				if a.round.ticket != nil {
-					return nil, r.askTicketQuestions(ctx, *a.round.ticket, a.n, *report)
-				}
-				return nil, r.askOpenQuestions(ctx, stage, a.n, *report)
+		accept:   r.acceptImplementer(stage, report, nil),
+	}
+}
+
+// acceptImplementer decides on an Attempt of the Implementer in stage whose
+// Report, decoded into report, is not blocked: open_question asks on GitHub;
+// otherwise before, if set, can fail the Attempt, and then the Gate of the
+// ticket has to be green.
+func (r *run) acceptImplementer(stage Stage, report *implementerReport,
+	before func(ctx context.Context, a attempt) (*attemptFailure, error),
+) func(ctx context.Context, a attempt) (*attemptFailure, error) {
+	return func(ctx context.Context, a attempt) (*attemptFailure, error) {
+		if report.Status == statusOpenQuestion {
+			r.record(a, outcomeOpenQuestion, nil)
+			r.measure(func(s *runSummary) { s.OpenQuestions++ })
+			if a.round.ticket != nil {
+				return nil, r.askTicketQuestions(ctx, stage, *a.round.ticket, a.n, *report)
 			}
-			gate, err := runGate(ctx, a.worktree, r.cfg.Gate, filepath.Join(a.dir, "gate"))
-			if err != nil {
-				return nil, attemptErr(stage, a.n, "%v", err)
+			return nil, r.askOpenQuestions(ctx, stage, a.n, *report)
+		}
+		if before != nil {
+			if failure, err := before(ctx, a); failure != nil || err != nil {
+				return failure, err
 			}
-			if gate != nil {
-				return r.fail(a, attemptFailure{
-					cause:  causeGate,
-					target: gate.target,
-					detail: fmt.Sprintf("el Gate del ticket está en rojo: falló `make %s` (%v). Log completo: %s\n%s",
-						gate.target, gate.err, gate.logPath, gate.tail),
-					brief: gateFailureBrief(a.n, gate),
-				}), nil
-			}
-			r.record(a, outcomeOK, nil)
-			return nil, nil
-		},
+		}
+		gate, err := runGate(ctx, a.worktree, r.cfg.Gate, filepath.Join(a.dir, "gate"))
+		if err != nil {
+			return nil, attemptErr(stage, a.n, "%v", err)
+		}
+		if gate != nil {
+			return r.fail(a, gateAttemptFailure(gate, gateFailureBrief(a.n, gate))), nil
+		}
+		r.record(a, outcomeOK, nil)
+		return nil, nil
+	}
+}
+
+// gateAttemptFailure is the failure of a red Gate, with brief as the Falla
+// of the next Attempt.
+func gateAttemptFailure(gate *gateFailure, brief string) attemptFailure {
+	return attemptFailure{
+		cause:  causeGate,
+		target: gate.target,
+		detail: fmt.Sprintf("el Gate del ticket está en rojo: falló `make %s` (%v). Log completo: %s\n%s",
+			gate.target, gate.err, gate.logPath, gate.tail),
+		brief: brief,
 	}
 }
 
@@ -90,8 +111,7 @@ func (r *run) publishImplementation(ctx context.Context, worktree string, report
 func (r *run) implementationCommitMessage(ticket Issue, report implementerReport) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Refs #%d: %s\n\n%s\n\n", ticket.Number, oneLine(ticket.Title), strings.TrimSpace(report.Summary))
-	fmt.Fprintf(&b, "%s: %d\n", trailerRun, r.issue.Number)
-	writeBehaviorChanges(&b, report.BehaviorChanges)
+	writeTrailers(&b, r.issue.Number, report.BehaviorChanges)
 	return b.String()
 }
 

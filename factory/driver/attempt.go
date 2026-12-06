@@ -35,6 +35,9 @@ const (
 	causeSchema     failureCause = "schema"
 	causeTimeout    failureCause = "timeout"
 	causeSideEffect failureCause = "side_effect"
+	// causeConflict is a merge of the integration branch in the branch of a
+	// ticket that left paths unresolved or conflict markers.
+	causeConflict failureCause = "conflict"
 )
 
 // attemptRound is a series of Attempts of a Role within a Stage: the
@@ -58,6 +61,12 @@ type attemptRound struct {
 	// findings is the Falla `findings` every Attempt of the round carries;
 	// empty outside the correction round.
 	findings string
+	// first is the Falla of the first Attempt of the round, when what the
+	// round fixes failed before it: the merge of the integration branch.
+	first string
+	// recreate, if set, recreates the worktree of the round after a
+	// forbidden side effect instead of recreating it from start.
+	recreate func(ctx context.Context) (string, error)
 	// readOnly says that the Role does not edit code, so its worktree has to
 	// stay clean.
 	readOnly bool
@@ -116,7 +125,16 @@ func (r *run) record(a attempt, outcome attemptOutcome, failure *attemptFailure)
 	if failure != nil {
 		rec.Cause, rec.Target = failure.cause, failure.target
 	}
-	r.summary.Attempts = append(r.summary.Attempts, rec)
+	r.measure(func(s *runSummary) { s.Attempts = append(s.Attempts, rec) })
+}
+
+// measure applies f to the Run Summary. The tickets of a Breakdown run in
+// parallel, so every change of the Run Summary while they run goes through
+// it.
+func (r *run) measure(f func(s *runSummary)) {
+	r.summaryMu.Lock()
+	defer r.summaryMu.Unlock()
+	f(r.summary)
 }
 
 // fail records the Attempt as failed with failure and returns it. The brief
@@ -132,7 +150,7 @@ func (r *run) fail(a attempt, failure attemptFailure) *attemptFailure {
 // the error that stops the Run.
 func (r *run) runAttempts(ctx context.Context, round attemptRound, worktree string) (string, error) {
 	maxAttempts := r.cfg.Attempts(round.stage)
-	var failed attemptFailure
+	failed := attemptFailure{brief: round.first}
 	for n := 1; n <= maxAttempts; n++ {
 		failure, err := r.runAttempt(ctx, round, worktree, n, round.failure(failed.brief))
 		if err != nil {
@@ -151,9 +169,12 @@ func (r *run) runAttempts(ctx context.Context, round attemptRound, worktree stri
 	return worktree, r.exhausted(round.stage, round.role, maxAttempts, failed, worktree)
 }
 
-// recreate recreates the worktree of round from its start: the worktree of
-// its ticket, or the worktree of the Run.
+// recreate recreates the worktree of round: as round.recreate says, or from
+// its start: the worktree of its ticket, or the worktree of the Run.
 func (r *run) recreate(ctx context.Context, round attemptRound) (string, error) {
+	if round.recreate != nil {
+		return round.recreate(ctx)
+	}
 	if round.ticket != nil {
 		return r.prepareTicketWorktree(ctx, round.stage, round.ticket.Number, round.start)
 	}
@@ -239,7 +260,7 @@ func (r *run) classify(ctx context.Context, a attempt, schema []byte) (*attemptF
 	}
 	if env.Status == statusBlocked {
 		r.record(a, outcomeBlocked, nil)
-		r.summary.Blocked++
+		r.measure(func(s *runSummary) { s.Blocked++ })
 		return nil, r.blocked(stage, role, n, env.BlockedReason, a.worktree)
 	}
 	if a.round.accept != nil {
@@ -333,7 +354,7 @@ func (r *run) invoke(ctx context.Context, stage Stage, role Role, n int, dir, wo
 			fmt.Sprintf("se canceló el Run mientras corría el %s: %v", role.title(), ctx.Err()),
 			fmt.Sprintf("volvé a correr `make factory ISSUE=%d` para retomar el Run", r.issue.Number))
 	}
-	r.summary.addTokens(role, r.runtimeName, settings.Model, n, res.Tokens)
+	r.measure(func(s *runSummary) { s.addTokens(role, r.runtimeName, settings.Model, n, res.Tokens) })
 	tokens, err := json.Marshal(res.Tokens)
 	if err != nil {
 		return invoked{}, err

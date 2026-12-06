@@ -19,8 +19,12 @@
       "claude": { "model": "claude-sonnet-5-5", "effort": "medium", "timeout": "15m" }
     }
   },
+  "concurrency": {
+    "implementers": 3
+  },
   "attempts": {
     "implementation": 2,
+    "integration": 2,
     "review": 2,
     "pr": 2
   },

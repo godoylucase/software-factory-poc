@@ -3,6 +3,7 @@ package driver_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,10 +69,29 @@ func newPreflightEnv(t *testing.T) *preflightEnv {
 	return env
 }
 
-// writeConfig writes a valid config whose claude runtime is runtime.
+// writeConfig writes a valid config whose claude runtime is runtime, with
+// the tickets of a Breakdown in series: one Implementer at a time.
 func (env *preflightEnv) writeConfig(t *testing.T, runtime string) string {
 	t.Helper()
-	return writeConfig(t, strings.Replace(validConfig, `"executable": "claude"`, `"executable": "`+runtime+`"`, 1))
+	return writeConfig(t, configWith(runtime, `"concurrency": {"implementers": 1}, `))
+}
+
+// setConcurrency rewrites the config of env with n Implementers in
+// parallel; with n = 0 the config leaves concurrency out.
+func (env *preflightEnv) setConcurrency(t *testing.T, n int) {
+	t.Helper()
+	concurrency := ""
+	if n > 0 {
+		concurrency = fmt.Sprintf(`"concurrency": {"implementers": %d}, `, n)
+	}
+	env.opts.ConfigPath = writeConfig(t, configWith(env.runtimeExe, concurrency))
+}
+
+// configWith is validConfig with runtime as the executable of claude and
+// concurrency before the attempts.
+func configWith(runtime, concurrency string) string {
+	content := strings.Replace(validConfig, `"executable": "claude"`, `"executable": "`+runtime+`"`, 1)
+	return strings.Replace(content, `"attempts":`, concurrency+`"attempts":`, 1)
 }
 
 func TestPreflight_RejectsTheIssue(t *testing.T) {

@@ -57,8 +57,8 @@ type runSummary struct {
 type exitRecord struct {
 	Stage Stage `json:"stage,omitempty"`
 	// Cause is pr_ready, blocked, open_question, error, or the cause of the
-	// last Attempt of a Stage that ran out of them (gate, schema, timeout or
-	// side_effect).
+	// last Attempt of a Stage that ran out of them (gate, schema, timeout,
+	// side_effect or conflict).
 	Cause exitCause `json:"cause"`
 	// Target is the make target that failed, when Cause is gate.
 	Target string `json:"target,omitempty"`
@@ -80,7 +80,8 @@ type attemptRecord struct {
 	Attempt int            `json:"attempt"`
 	Role    Role           `json:"role"`
 	Outcome attemptOutcome `json:"outcome"`
-	// Cause is why the Attempt failed: gate, schema, timeout or side_effect.
+	// Cause is why the Attempt failed: gate, schema, timeout, side_effect or,
+	// in the integration, conflict.
 	Cause failureCause `json:"cause,omitempty"`
 	// Target is the make target that failed, when Cause is gate.
 	Target string `json:"target,omitempty"`

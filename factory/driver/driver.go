@@ -1,8 +1,8 @@
 // Package driver is the deterministic Driver of the software factory: it
 // takes an issue ready-for-agent through a Direct Run, from the preflight to
 // the pull request ready for review, or through a Run with a Breakdown: it
-// publishes its tickets as sub-issues, runs and integrates them one at a time
-// and then reviews and writes the pull request as a Direct Run. It keeps no state of its own: every
+// publishes its tickets as sub-issues, runs them in parallel, integrates them
+// one at a time and then reviews and writes the pull request as a Direct Run. It keeps no state of its own: every
 // start recomputes the Run from GitHub and git, so running it again is a
 // Resume.
 package driver
@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"sync"
 )
 
 // Options are the inputs of a Run.
@@ -40,7 +41,13 @@ type Options struct {
 type run struct {
 	runSetup
 	repoDir string
-	summary *runSummary
+	// summaryMu guards summary while the tickets of a Breakdown run in
+	// parallel: see measure.
+	summaryMu sync.Mutex
+	summary   *runSummary
+	// worktreesMu serializes the git commands that create and remove
+	// worktrees and branches in repoDir, which the tickets in parallel share.
+	worktreesMu sync.Mutex
 	// closes are the issues the pull request closes once it is ready: the
 	// tickets done and the issue in a Run with a Breakdown; nil in a Direct
 	// Run, whose pull request closes the issue.

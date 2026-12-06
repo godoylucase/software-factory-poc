@@ -68,10 +68,10 @@ func (ts *tickets) blockers(s SubIssue) []int {
 }
 
 // next returns the ticket that runs next: the lowest number that is not
-// done, not skipped, unblocked and ready-for-agent.
-func (ts *tickets) next() (SubIssue, bool) {
+// done, not skipped, not running, unblocked and ready-for-agent.
+func (ts *tickets) next(running map[int]bool) (SubIssue, bool) {
 	for _, s := range ts.subs {
-		if !ts.done[s.Number] && !ts.skipped[s.Number] &&
+		if !ts.done[s.Number] && !ts.skipped[s.Number] && !running[s.Number] &&
 			slices.Contains(s.Labels, readyLabel) && len(ts.blockers(s)) == 0 {
 			return s, true
 		}
@@ -117,7 +117,8 @@ func (ts *tickets) setLabels(number int, labels []string) {
 }
 
 // runBreakdown runs a Run with a Breakdown: it publishes the tickets, runs
-// them one at a time, integrating each one in the integration branch, and,
+// up to concurrency.implementers of them in parallel, integrating each one in
+// the integration branch in the order they finish, and,
 // with all of them done, runs the review and the Stage of PR as a Direct Run.
 // The Run Summary records the mode, the tickets and the exit.
 func (r *run) runBreakdown(ctx context.Context, out io.Writer) error {
@@ -145,14 +146,8 @@ func (r *run) advanceBreakdown(ctx context.Context, out io.Writer) (PullRequest,
 	if err != nil {
 		return PullRequest{}, err
 	}
-	for {
-		s, ok := ts.next()
-		if !ok {
-			break
-		}
-		if err := r.runTicket(ctx, out, ts, s); err != nil {
-			return PullRequest{}, err
-		}
+	if err := r.runTickets(ctx, out, ts); err != nil {
+		return PullRequest{}, err
 	}
 	if !ts.allDone() {
 		return PullRequest{}, r.pendingErr(ts)
@@ -224,34 +219,107 @@ func (r *run) loadTickets(ctx context.Context) (*tickets, error) {
 	return ts, nil
 }
 
-// runTicket runs ticket s on its own branch and worktree, created from the
-// top of the integration branch: the Implementer within the Attempts of the
-// implementation, until it is done with the Gate green. Then it integrates
-// the ticket. An open_question skips the ticket; any other stop stops the
-// Run and leaves the worktree to audit.
-func (r *run) runTicket(ctx context.Context, out io.Writer, ts *tickets, s SubIssue) error {
+// implemented is what the implementation of a ticket left: its worktree and
+// the Report of its Implementer, or the error that skips the ticket
+// (errTicketQuestion) or stops the Run.
+type implemented struct {
+	ticket   Issue
+	worktree string
+	report   implementerReport
+	err      error
+}
+
+// runTickets runs the tickets of the frontier, up to
+// concurrency.implementers at once, each on its own branch and worktree, and
+// integrates them one at a time, in the order they finish.
+//
+// Decision: a ticket holds its place until it is integrated, so the Attempts
+// of the Implementer in its integration count within
+// concurrency.implementers, and the single lane of the integration runs on
+// this loop. That keeps the limit the spec sets on the Attempts in flight
+// (never more than concurrency.implementers): an integration on a lane of
+// its own would put one more Implementer in flight. The price is that, while
+// a ticket resolves a conflict or a red Gate, no ticket takes its place.
+//
+// When a ticket or its integration stops the Run, no ticket starts anymore:
+// the ones running finish their Attempts and are integrated if they are
+// done, and then it returns every error that stopped a ticket, the first one
+// first, so its cause is the exit of the Run Summary.
+func (r *run) runTickets(ctx context.Context, out io.Writer, ts *tickets) error {
+	limit := r.cfg.Concurrency.Implementers
+	running := map[int]bool{}
+	results := make(chan implemented)
+	var errs []error
+	for {
+		for len(errs) == 0 && len(running) < limit {
+			s, ok := ts.next(running)
+			if !ok {
+				break
+			}
+			ticket, worktree, err := r.startTicket(ctx, out, ts, s)
+			if err != nil {
+				errs = append(errs, err)
+				break
+			}
+			running[ticket.Number] = true
+			tip := ts.tip
+			go func() { results <- r.implementTicket(ctx, ticket, worktree, tip) }()
+		}
+		if len(running) == 0 {
+			return errors.Join(errs...)
+		}
+		done := <-results
+		if err := r.finishTicket(ctx, ts, done); err != nil {
+			errs = append(errs, err)
+		}
+		delete(running, done.ticket.Number)
+	}
+}
+
+// startTicket reads ticket s and creates its branch and its worktree from the
+// top of the integration branch.
+func (r *run) startTicket(ctx context.Context, out io.Writer, ts *tickets, s SubIssue) (Issue, string, error) {
 	issue, err := r.github.Issue(ctx, s.Number)
 	if err != nil {
-		return stageErr(StageImplementation, "no se pudo leer el ticket #%d: %v", s.Number, err)
+		return Issue{}, "", stageErr(StageImplementation, "no se pudo leer el ticket #%d: %v", s.Number, err)
 	}
 	if _, err := fmt.Fprintf(out, "ticket #%d: %s\n", issue.Number, oneLine(issue.Title)); err != nil {
-		return err
+		return Issue{}, "", err
 	}
 	worktree, err := r.prepareTicketWorktree(ctx, StageImplementation, issue.Number, ts.tip)
 	if err != nil {
-		return err
+		return Issue{}, "", err
 	}
-	var report implementerReport
-	round := r.implementerRound(StageImplementation, fmt.Sprintf("ticket-%d", issue.Number), ts.tip, "", &report)
-	round.ticket = &issue
-	worktree, err = r.runAttempts(ctx, round, worktree)
+	return issue, worktree, nil
+}
+
+// implementTicket runs the Implementer of ticket on worktree, created from
+// tip, within the Attempts of the implementation, until it is done with the
+// Gate green. It runs in parallel with other tickets.
+func (r *run) implementTicket(ctx context.Context, ticket Issue, worktree, tip string) implemented {
+	done := implemented{ticket: ticket}
+	round := r.implementerRound(StageImplementation, fmt.Sprintf("ticket-%d", ticket.Number), tip, "", &done.report)
+	round.ticket = &ticket
+	done.worktree, done.err = r.runAttempts(ctx, round, worktree)
+	return done
+}
+
+// finishTicket takes the ticket of done after its implementation: it skips
+// it after an open_question or integrates it and regenerates the body of the
+// pull request. Any other error stops the Run and leaves the worktree to
+// audit.
+func (r *run) finishTicket(ctx context.Context, ts *tickets, done implemented) error {
+	if errors.Is(done.err, errTicketQuestion) {
+		return r.skipTicket(ctx, ts, done.ticket.Number)
+	}
+	if done.err != nil {
+		return done.err
+	}
+	err := r.integrate(ctx, ts, done.ticket, done.worktree, done.report)
 	if errors.Is(err, errTicketQuestion) {
-		return r.skipTicket(ctx, ts, issue.Number)
+		return r.skipTicket(ctx, ts, done.ticket.Number)
 	}
 	if err != nil {
-		return err
-	}
-	if err := r.integrate(ctx, ts, issue, worktree, report); err != nil {
 		return err
 	}
 	_, err = r.openOrSyncBreakdownPR(ctx, ts)
@@ -272,46 +340,23 @@ func (r *run) skipTicket(ctx context.Context, ts *tickets, number int) error {
 	return err
 }
 
-// integrate commits the work of the Implementer of ticket on its worktree,
-// fast-forwards the integration branch to that commit, pushes it and removes
-// the worktree and the branch of the ticket.
-func (r *run) integrate(ctx context.Context, ts *tickets, ticket Issue, worktree string, report implementerReport) error {
-	if err := r.commit(ctx, StageImplementation, worktree, r.implementationCommitMessage(ticket, report)); err != nil {
-		return err
-	}
-	head, err := gitOutput(ctx, worktree, "rev-parse", "HEAD")
-	if err != nil {
-		return stageErr(StageImplementation, "no se pudo leer el HEAD del ticket #%d: %v", ticket.Number, err)
-	}
-	if err := git(ctx, worktree, "merge-base", "--is-ancestor", ts.tip, head); err != nil {
-		return stageErr(StageImplementation, "el commit del ticket #%d no avanza por fast-forward desde %s: %v", ticket.Number, ts.tip, err)
-	}
-	// Without --force the remote takes the push only as a fast-forward.
-	if err := r.push(ctx, StageImplementation, worktree); err != nil {
-		return err
-	}
-	ts.tip = head
-	ts.done[ticket.Number] = true
-	if err := removeTicketWorktree(ctx, r.repoDir, worktree, ticket.Number); err != nil {
-		return stageErr(StageImplementation, "el ticket #%d quedó integrado, pero no se pudo borrar su worktree %s: %v", ticket.Number, worktree, err)
-	}
-	return nil
-}
-
 // askTicketQuestions comments the open questions of the Implementer of
-// ticket on its sub-issue, moves it from ready-for-agent to needs-info and
-// records them in the Run Summary. It returns errTicketQuestion, so the Run
-// skips the ticket and goes on.
-func (r *run) askTicketQuestions(ctx context.Context, ticket Issue, attempt int, report implementerReport) error {
+// ticket in Attempt attempt of stage (the implementation or the integration)
+// on its sub-issue, moves it from ready-for-agent to needs-info and records
+// them in the Run Summary. It returns errTicketQuestion, so the Run skips the
+// ticket and goes on.
+func (r *run) askTicketQuestions(ctx context.Context, stage Stage, ticket Issue, attempt int, report implementerReport) error {
 	questions := make([]string, 0, len(report.OpenQuestions))
 	for _, q := range report.OpenQuestions {
 		questions = append(questions, oneLine(q.Question))
 	}
-	r.summary.Questions = append(r.summary.Questions, ticketQuestions{Ticket: ticket.Number, Questions: questions})
-	intro := fmt.Sprintf("El **Implementer** tiene preguntas sobre el spec de este ticket (Attempt %d del **Run** del issue #%d). "+
+	r.measure(func(s *runSummary) {
+		s.Questions = append(s.Questions, ticketQuestions{Ticket: ticket.Number, Questions: questions})
+	})
+	intro := fmt.Sprintf("El **Implementer** tiene preguntas sobre el spec de este ticket (Stage %s, Attempt %d del **Run** del issue #%d). "+
 		"Contestalas, volvé a poner `%s` y corré `make factory ISSUE=%d` para retomar el **Run**.",
-		attempt, r.issue.Number, readyLabel, r.issue.Number)
-	if err := r.askQuestions(ctx, StageImplementation, attempt, ticket.Number, intro, report); err != nil {
+		stage, attempt, r.issue.Number, readyLabel, r.issue.Number)
+	if err := r.askQuestions(ctx, stage, attempt, ticket.Number, intro, report); err != nil {
 		return err
 	}
 	return errTicketQuestion
@@ -401,11 +446,13 @@ func (r *run) openQuestions(ts *tickets) string {
 		}
 		fmt.Fprintf(&b, "- #%d", s.Number)
 		var last []string
-		for _, q := range r.summary.Questions {
-			if q.Ticket == s.Number {
-				last = q.Questions
+		r.measure(func(sum *runSummary) {
+			for _, q := range sum.Questions {
+				if q.Ticket == s.Number {
+					last = q.Questions
+				}
 			}
-		}
+		})
 		if len(last) > 0 {
 			fmt.Fprintf(&b, ": %s", strings.Join(last, " "))
 		}
@@ -436,6 +483,8 @@ func ticketBranch(t int) string {
 // prepareTicketWorktree (re)creates the worktree of ticket t, on its branch
 // reset to startPoint.
 func (r *run) prepareTicketWorktree(ctx context.Context, stage Stage, t int, startPoint string) (string, error) {
+	r.worktreesMu.Lock()
+	defer r.worktreesMu.Unlock()
 	worktree := r.ticketWorktree(t)
 	if err := removeWorktree(ctx, r.repoDir, worktree); err != nil {
 		return "", stageErr(stage, "no se pudo limpiar el worktree %s: %v", worktree, err)
@@ -447,9 +496,11 @@ func (r *run) prepareTicketWorktree(ctx context.Context, stage Stage, t int, sta
 }
 
 // removeTicketWorktree removes the worktree of ticket t and its branch.
-func removeTicketWorktree(ctx context.Context, repoDir, worktree string, t int) error {
-	if err := removeWorktree(ctx, repoDir, worktree); err != nil {
+func (r *run) removeTicketWorktree(ctx context.Context, worktree string, t int) error {
+	r.worktreesMu.Lock()
+	defer r.worktreesMu.Unlock()
+	if err := removeWorktree(ctx, r.repoDir, worktree); err != nil {
 		return err
 	}
-	return git(ctx, repoDir, "branch", "--quiet", "-D", ticketBranch(t))
+	return git(ctx, r.repoDir, "branch", "--quiet", "-D", ticketBranch(t))
 }

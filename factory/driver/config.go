@@ -45,14 +45,22 @@ type Stage string
 // The Stages that invoke Atomic Agents, as the config names them.
 const (
 	StageImplementation Stage = "implementation"
-	StageReview         Stage = "review"
-	StagePR             Stage = "pr"
+	// StageIntegration is the integration of a ticket of a Breakdown: the
+	// Implementer resolves the conflicts of the merge of the integration
+	// branch or turns its Gate green.
+	StageIntegration Stage = "integration"
+	StageReview      Stage = "review"
+	StagePR          Stage = "pr"
 )
 
-var stages = []Stage{StageImplementation, StageReview, StagePR}
+var stages = []Stage{StageImplementation, StageIntegration, StageReview, StagePR}
 
 // defaultAttempts is the number of Attempts of a Stage the config leaves out.
 const defaultAttempts = 2
+
+// defaultImplementers is how many tickets run in parallel when the config
+// leaves concurrency.implementers out.
+const defaultImplementers = 3
 
 // RuntimeName is the name of a runtime of the Atomic Agents, as
 // FACTORY_RUNTIME and the config name it.
@@ -75,12 +83,21 @@ func runtimeList(names []RuntimeName) string {
 
 // Config is the versioned config of the Driver, loaded and validated at start.
 type Config struct {
-	GitHub   GitHubConfig
-	Runtimes map[RuntimeName]RuntimeConfig
-	Gate     GateConfig
+	GitHub      GitHubConfig
+	Runtimes    map[RuntimeName]RuntimeConfig
+	Gate        GateConfig
+	Concurrency ConcurrencyConfig
 
 	roles    map[Role]map[RuntimeName]RoleSettings
 	attempts map[Stage]int
+}
+
+// ConcurrencyConfig says how much of a Run with a Breakdown runs in
+// parallel.
+type ConcurrencyConfig struct {
+	// Implementers is how many tickets run at once; the integration has a
+	// single lane.
+	Implementers int
 }
 
 // GitHubConfig says how the real GitHub adapter reaches GitHub: the path of
@@ -124,11 +141,17 @@ func (c Config) Attempts(stage Stage) int {
 }
 
 type fileConfig struct {
-	GitHub   GitHubConfig                               `json:"github"`
-	Runtimes map[RuntimeName]RuntimeConfig              `json:"runtimes"`
-	Roles    map[string]map[RuntimeName]fileRoleSetting `json:"roles"`
-	Attempts map[string]int                             `json:"attempts"`
-	Gate     GateConfig                                 `json:"gate"`
+	GitHub      GitHubConfig                               `json:"github"`
+	Runtimes    map[RuntimeName]RuntimeConfig              `json:"runtimes"`
+	Roles       map[string]map[RuntimeName]fileRoleSetting `json:"roles"`
+	Attempts    map[string]int                             `json:"attempts"`
+	Gate        GateConfig                                 `json:"gate"`
+	Concurrency fileConcurrency                            `json:"concurrency"`
+}
+
+type fileConcurrency struct {
+	// Implementers is nil when the config leaves it out.
+	Implementers *int `json:"implementers"`
 }
 
 type fileRoleSetting struct {
@@ -178,11 +201,18 @@ func (fc fileConfig) validate() (Config, error) {
 	}
 
 	cfg := Config{
-		GitHub:   fc.GitHub,
-		Runtimes: fc.Runtimes,
-		Gate:     fc.Gate,
-		roles:    make(map[Role]map[RuntimeName]RoleSettings, len(allRoles)),
-		attempts: make(map[Stage]int, len(fc.Attempts)),
+		GitHub:      fc.GitHub,
+		Runtimes:    fc.Runtimes,
+		Gate:        fc.Gate,
+		Concurrency: ConcurrencyConfig{Implementers: defaultImplementers},
+		roles:       make(map[Role]map[RuntimeName]RoleSettings, len(allRoles)),
+		attempts:    make(map[Stage]int, len(fc.Attempts)),
+	}
+	if n := fc.Concurrency.Implementers; n != nil {
+		if *n < 1 {
+			return Config{}, errors.New("concurrency.implementers debe ser al menos 1")
+		}
+		cfg.Concurrency.Implementers = *n
 	}
 	for _, name := range slices.Sorted(maps.Keys(fc.Roles)) {
 		if !slices.Contains(allRoles, Role(name)) {

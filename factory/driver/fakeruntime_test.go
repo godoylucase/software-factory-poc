@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -35,25 +37,48 @@ type fakeAttempt struct {
 	// err makes the runtime fail with this error, after the edits, as a
 	// runtime that does not return the Report.
 	err error
+	// add makes the agent stage every change with git add after its edits,
+	// as an Implementer that marks the conflicts of a merge resolved.
+	add bool
+	// abortMerge makes the agent abort the merge in progress before its
+	// edits: a forbidden side effect that leaves HEAD and the branch as they
+	// were.
+	abortMerge bool
+	// hold makes the Attempt wait, before it touches the worktree, until the
+	// test closes it, so a test fixes the order in which parallel tickets
+	// finish without depending on the clock.
+	hold chan struct{}
 }
 
 // fakeRuntime is the runtime of the tests. It answers each invocation of a
 // Role with the next scripted attempt of that Role, so attempts[role][k] is the
 // Attempt k+1 of role, and records every invocation (with its Brief) and the
-// deadline of its context.
+// deadline of its context. The Implementer of a ticket with a script of its
+// own answers from it instead, so tickets in parallel get their own edits.
 type fakeRuntime struct {
 	attempts map[driver.Role][]fakeAttempt
 	// fallbacks answer every invocation of a Role that has no scripted
 	// Attempt at all.
 	fallbacks map[driver.Role]fakeAttempt
+	// tickets are the scripts of the Implementer by ticket, the number in
+	// the Ticket section of its Brief.
+	tickets map[int][]fakeAttempt
 
 	mu          sync.Mutex
 	invocations []driver.Invocation
 	deadlines   []time.Time
+	// inFlight counts the invocations that have not returned yet, and
+	// maxInFlight is the most there ever were at once.
+	inFlight    int
+	maxInFlight int
 }
 
 func newFakeRuntime() *fakeRuntime {
-	return &fakeRuntime{attempts: map[driver.Role][]fakeAttempt{}, fallbacks: map[driver.Role]fakeAttempt{}}
+	return &fakeRuntime{
+		attempts:  map[driver.Role][]fakeAttempt{},
+		fallbacks: map[driver.Role]fakeAttempt{},
+		tickets:   map[int][]fakeAttempt{},
+	}
 }
 
 // script appends attempts to the script of role.
@@ -61,6 +86,36 @@ func (r *fakeRuntime) script(role driver.Role, attempts ...fakeAttempt) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.attempts[role] = append(r.attempts[role], attempts...)
+}
+
+// scriptTicket appends attempts to the script of the Implementer of ticket,
+// in the implementation and in the integration.
+func (r *fakeRuntime) scriptTicket(ticket int, attempts ...fakeAttempt) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.tickets[ticket] = append(r.tickets[ticket], attempts...)
+}
+
+// peak returns the most invocations that were in flight at once.
+func (r *fakeRuntime) peak() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.maxInFlight
+}
+
+// ticketOf returns the number of the ticket in the Ticket section of brief;
+// 0 if there is none.
+func ticketOf(brief string) int {
+	_, rest, ok := strings.Cut(brief, "\n## Ticket\n\n#")
+	if !ok {
+		return 0
+	}
+	number, _, _ := strings.Cut(rest, ":")
+	n, err := strconv.Atoi(number)
+	if err != nil {
+		return 0
+	}
+	return n
 }
 
 // received returns every invocation of role, in order.
@@ -88,9 +143,15 @@ func (r *fakeRuntime) deadline(k int) (time.Time, bool) {
 func (r *fakeRuntime) next(ctx context.Context, inv driver.Invocation) (fakeAttempt, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	ticket := 0
+	if inv.Role == driver.RoleImplementer {
+		if n := ticketOf(inv.Brief); len(r.tickets[n]) > 0 {
+			ticket = n
+		}
+	}
 	attempt := 0
 	for _, prev := range r.invocations {
-		if prev.Role == inv.Role {
+		if prev.Role == inv.Role && (ticket == 0 || ticketOf(prev.Brief) == ticket) {
 			attempt++
 		}
 	}
@@ -98,6 +159,9 @@ func (r *fakeRuntime) next(ctx context.Context, inv driver.Invocation) (fakeAtte
 	deadline, _ := ctx.Deadline()
 	r.deadlines = append(r.deadlines, deadline)
 	attempts := r.attempts[inv.Role]
+	if ticket != 0 {
+		attempts = r.tickets[ticket]
+	}
 	if fallback, ok := r.fallbacks[inv.Role]; ok && len(attempts) == 0 {
 		return fallback, nil
 	}
@@ -108,9 +172,30 @@ func (r *fakeRuntime) next(ctx context.Context, inv driver.Invocation) (fakeAtte
 }
 
 func (r *fakeRuntime) Invoke(ctx context.Context, inv driver.Invocation) (driver.Response, error) {
+	r.mu.Lock()
+	r.inFlight++
+	r.maxInFlight = max(r.maxInFlight, r.inFlight)
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		r.inFlight--
+		r.mu.Unlock()
+	}()
 	scripted, err := r.next(ctx, inv)
 	if err != nil {
 		return driver.Response{}, err
+	}
+	if scripted.hold != nil {
+		select {
+		case <-scripted.hold:
+		case <-ctx.Done():
+			return driver.Response{}, ctx.Err()
+		}
+	}
+	if scripted.abortMerge {
+		if err := agentGit(ctx, inv.Worktree, "merge", "--abort"); err != nil {
+			return driver.Response{}, err
+		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(scripted.edits)) {
 		path := filepath.Join(inv.Worktree, name)
@@ -123,6 +208,11 @@ func (r *fakeRuntime) Invoke(ctx context.Context, inv driver.Invocation) (driver
 	}
 	for _, name := range scripted.removals {
 		if err := os.Remove(filepath.Join(inv.Worktree, name)); err != nil {
+			return driver.Response{}, err
+		}
+	}
+	if scripted.add {
+		if err := agentGit(ctx, inv.Worktree, "add", "--all"); err != nil {
 			return driver.Response{}, err
 		}
 	}
