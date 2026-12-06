@@ -2,7 +2,9 @@
 
 El **Driver** determinista de la software factory v2 ([ADR «Factory v2»](../docs/factory/adr/0001-deterministic-driver-and-atomic-agents.md), vocabulario en [`docs/factory/GLOSSARY.md`](../docs/factory/GLOSSARY.md)). Es un módulo Go aparte, con su propio `go.mod`, que no se versiona ni se publica. `make check` y `make test-integration` lo recorren igual que a la librería.
 
-> Estado: un **Direct Run** llega de punta a punta, desde el preflight hasta el PR listo para review, invocando a los **Atomic Agents** con `claude -p`. Volver a correr el comando es un **Resume**.
+> Estado: el **Driver** corre **Direct Runs** y **Runs** con **Breakdown** de punta a punta, desde el preflight hasta el PR listo para review, invocando a los **Atomic Agents** con `claude -p`. Volver a correr el comando es un **Resume**.
+
+Un issue sin **Breakdown** local (`.factory/issue-<n>/tickets.json`) y sin sub-issues corre como **Direct Run**: su único ticket es el propio issue. Con alguno de los dos, corre como **Run** con **Breakdown**: el **Driver** publica los tickets como sub-issues, los implementa en paralelo, los integra de a uno en la rama del **Run** y después hace el review y el PR igual que en un **Direct Run**.
 
 ## Uso
 
@@ -22,14 +24,93 @@ Falla cerrado: no crea ramas ni publica nada en GitHub. Rechaza el issue si:
 
 - no tiene la etiqueta `ready-for-agent`;
 - su cuerpo no tiene un encabezado *Testing Decisions*;
-- tiene sub-issues o un **Breakdown** local (`.factory/issue-<n>/tickets.json`): esta versión solo hace **Direct Runs**;
+- su **Breakdown** local (`.factory/issue-<n>/tickets.json`) es inválido: no cumple el schema, repite un `id`, un `blocked_by` apunta a un `id` que no existe o los `blocked_by` forman un ciclo (ver [Breakdown](#breakdown));
+- tiene sub-issues sin el marcador del **Driver** y su **Breakdown** todavía no está publicado: son de un **Run** de la v1, que se corre con la v1 (`/implement-spec <n>`) o se sacan del issue;
+- no se pueden leer sus sub-issues o el comentario que marca el **Breakdown** como publicado;
 - el runtime de `FACTORY_RUNTIME` no está disponible o `gh` no está autenticado;
 - la config es inválida;
 - el **Gate** del ticket da rojo sobre la base: la rama del **Run** (`origin/factory/issue-<n>`) si ya existe en el remoto, o `origin/main` si no.
 
 El **Gate** de la base corre en un worktree desprendido bajo `.factory/issue-<n>/worktrees/preflight`, que el **Driver** borra al terminar. Los logs de cada target quedan en `.factory/issue-<n>/preflight/<target>.log`.
 
-## Stage de implementación
+## Breakdown
+
+Un **Breakdown** arranca local: `/to-tickets <n>` no publica nada, sino que escribe el **Breakdown** aprobado en `.factory/issue-<n>/tickets.json`. El **Driver** lo lee de `.factory/` del checkout desde el que corre `make factory`, así que `/to-tickets` tiene que correr en ese mismo checkout: un `tickets.json` escrito en otro worktree no existe para el **Driver**, que correría el issue como **Direct Run**.
+
+El archivo cumple [`driver/tickets.schema.json`](driver/tickets.schema.json), que va embebido en el binario: un objeto con `tickets`, una lista no vacía de tickets, cada uno con exactamente estos campos:
+
+| Campo | Qué es |
+| --- | --- |
+| `id` | Identificador local del ticket: empieza con una letra o un dígito y sigue con letras, dígitos, `.`, `_` o `-`. |
+| `title` | El título del sub-issue (no vacío). |
+| `body` | El cuerpo del sub-issue (no vacío). |
+| `blocked_by` | Los `id` de los tickets que lo bloquean (puede estar vacía). |
+
+```json
+{
+  "tickets": [
+    {"id": "core", "title": "…", "body": "…", "blocked_by": []},
+    {"id": "docs", "title": "…", "body": "…", "blocked_by": ["core"]}
+  ]
+}
+```
+
+El preflight valida el archivo contra el schema y, además, lo que el schema no puede: que los `id` sean únicos, que cada `blocked_by` nombre un ticket del archivo y que las dependencias no tengan ciclos (el mensaje muestra el ciclo, como `"a" → "b" → "a"`). Un `tickets.json` inválido frena el preflight con la ruta del archivo y la causa, aunque el **Breakdown** ya esté publicado.
+
+## Stage de publicación
+
+Es el primer **Stage** de un **Run** con **Breakdown**, sin **Attempts**. Mientras el issue no tenga el comentario con el marcador `<!-- factory:breakdown-published -->`, el **Driver**:
+
+1. Crea, en el orden del archivo, cada ticket de `tickets.json` que todavía no tiene su sub-issue, con `ready-for-agent` y el marcador `<!-- factory:ticket <n>/<id> -->` al final del cuerpo. El marcador es lo que lo identifica: un ticket que ya tiene un sub-issue con su marcador no se vuelve a crear.
+2. Marca cada `blocked_by` como dependencia nativa de GitHub (el sub-issue queda bloqueado por el de su bloqueante), salvo las que ya existen.
+3. Deja en el issue el comentario con el marcador, que lista los sub-issues publicados.
+
+Por eso la publicación es idempotente: si se corta a mitad de camino, el **Resume** la completa sin duplicar sub-issues ni dependencias. Para completarla hace falta el **Breakdown** local. Si falta y ya hay sub-issues publicados sin el comentario de publicación, el **Stage** frena y pide restaurar `tickets.json` (o volver a correr `/to-tickets <n>` con los mismos `id`). Si la publicación se cortó antes de crear el primer sub-issue y falta `tickets.json`, no queda rastro del **Breakdown**: el **Driver** corre el issue como **Direct Run**.
+
+Con el comentario publicado, manda GitHub: el **Driver** no vuelve a crear tickets ni a marcar bloqueos, haga lo que se haga en GitHub o en `.factory/`. Un sub-issue editado queda como está, uno borrado no se vuelve a crear, una dependencia sacada no se vuelve a agregar, `tickets.json` cambiado (si sigue siendo válido) o borrado no cambia nada (uno inválido frena el preflight, ver [Breakdown](#breakdown)), y un sub-issue sin el marcador (porque se lo sacaron, o porque se sumó a mano) es un ticket más del **Run**.
+
+## Frontera
+
+Después de publicar, el **Driver** lee los tickets de GitHub: los sub-issues del issue, con sus etiquetas, su estado y sus `blockedBy`. Un ticket está hecho cuando la rama del **Run** en el remoto tiene su commit `Refs #<t>` con `Factory-Run: <n>`; un commit `Refs #<t>` de otro **Run** no cuenta.
+
+Un ticket entra en la frontera cuando no está hecho, tiene `ready-for-agent` y está desbloqueado: cada issue de su `blockedBy` está hecho o cerrado en GitHub, sea un ticket del **Run** o un issue de afuera. De la frontera corre primero el que aparece antes en la lista de sub-issues del issue en GitHub: el orden de publicación, salvo que se reordenen.
+
+Cuando ningún ticket puede correr y quedan tickets sin hacer, el **Run** frena sin review, con el PR en draft si ya existe (se abre con el primer ticket integrado), y el mensaje dice por qué espera cada uno: `needs-info`, sin `ready-for-agent` o bloqueado por qué issues. Con algún ticket en `needs-info`, la causa de la salida es `open_question`.
+
+## Concurrencia
+
+Corren hasta `concurrency.implementers` tickets a la vez (3 si la config no lo dice), cada uno en su rama local `factory/ticket-<t>` y su worktree `.factory/issue-<n>/worktrees/ticket-<t>`, creados desde la punta de la rama del **Run**. El **Implementer** de un ticket recibe el sub-issue como ticket y el issue como padre, con los **Attempts** de `attempts.implementation` y el **Gate** del ticket, igual que en un **Direct Run**.
+
+La integración tiene un solo carril: los tickets se integran de a uno, en el orden en que terminan. Un ticket ocupa su lugar hasta que se integra, así que los **Attempts** del **Implementer** en su integración cuentan dentro de `concurrency.implementers`: nunca hay más **Implementers** en vuelo que ese límite.
+
+Si un ticket devuelve `open_question`, el **Driver** comenta las preguntas en su sub-issue, le cambia `ready-for-agent` por `needs-info`, lo registra en el **Run Summary** y lo saltea junto con los que dependen de él; el resto sigue. Cualquier otro freno de un ticket (`blocked`, o **Attempts** agotados por `gate`, `conflict`, `schema`, timeout o efecto lateral) frena el **Run**: no arranca ningún ticket más, los que están corriendo terminan sus **Attempts** y se integran si quedan hechos, y el **Run** sale con todos los errores, el primero como causa. El worktree del ticket que frenó queda para auditar.
+
+## Stage de integración
+
+Con el ticket hecho y su **Gate** en verde, el **Driver**:
+
+1. Commitea el worktree del ticket con `Refs #<t>`, `Factory-Run: <n>` y un `Behavior-Change:` por cada **Behavior Change**.
+2. Mergea la punta de la rama del **Run** en la rama del ticket (`--no-ff`), salvo que la rama del ticket ya la tenga.
+3. Si el merge no tiene conflictos, lo commitea (`Refs #<t>`, `Factory-Run: <n>`) y corre el **Gate** del ticket. En rojo, invoca al **Implementer** con la falla `gate`: el target, las últimas líneas del log, los SHAs de los dos lados y el **Report** de la implementación.
+4. Si el merge tiene conflictos, lo deja a medias en el worktree e invoca al **Implementer** con la falla `conflict`: los archivos en conflicto, los SHAs de los dos lados y el **Report** de la implementación. El **Implementer** resuelve cada archivo y lo marca con `git add`, sin commitear. Un **Attempt** falla por `conflict` si queda una ruta sin resolver o un archivo con marcadores de conflicto, y por `side_effect` si aborta el merge; el siguiente **Attempt** arranca del merge recreado, con sus conflictos. Resuelto el merge, el **Driver** lo commitea con el resumen y los **Behavior Changes** del **Implementer** y corre el **Gate**.
+5. Si el **Implementer** cambió algo más para dejar el **Gate** en verde, lo commitea aparte con `Refs #<t>` y `Factory-Run: <n>`.
+6. Comprueba que la rama del ticket avanza por fast-forward desde la punta de la rama del **Run** y la pushea como la rama del **Run**, sin `--force`: el remoto solo la acepta como fast-forward.
+7. Borra el worktree y la rama local del ticket, abre el PR en draft si todavía no existe (después del primer ticket integrado) y regenera su cuerpo.
+
+Las correcciones de la integración tienen sus propios **Attempts** (`attempts.integration`). Si se agotan, el **Run** frena como con cualquier **Stage** agotado. Si el **Implementer** devuelve `open_question` en la integración, el ticket se saltea igual que en la implementación.
+
+Con todos los tickets hechos, el **Run** sigue con el [Stage de review](#stage-de-review) y el [Stage de PR](#stage-de-pr) sobre la rama del **Run**, como un **Direct Run**: el commit del review lleva `Refs #<n>`, y en las correcciones el ticket del **Implementer** es el issue.
+
+## Cuerpo del PR de un Run con Breakdown
+
+Hasta que lo escribe el **PR Writer**, el **Driver** mantiene el cuerpo del PR en draft y lo regenera después de cada ticket integrado o salteado:
+
+- una línea `Closes #<t>` por cada ticket hecho, y `Closes #<n>` solo cuando están hechos todos;
+- una sección «Preguntas abiertas» con cada ticket en `needs-info` sin hacer y las últimas preguntas de su **Implementer**, según el **Run Summary**.
+
+En el **Stage** de PR, el cuerpo final es el Summary, la Evidence y el Merge Danger del **PR Writer**, con una línea `Closes` por cada ticket y otra para el issue.
+
+## Stage de implementación de un Direct Run
 
 Después del preflight, el **Driver**:
 
@@ -59,7 +140,7 @@ Hay una sola ronda: después de corregir no se vuelve a revisar. Si el **Impleme
 Después del review, el **Driver**:
 
 1. Invoca al **PR Writer** ([`roles/pr_writer/`](roles/pr_writer)) en el worktree del **Run**, con el issue, el punto fijo (para que lea el diff con `git diff`) y los trailers `Behavior-Change:` de los commits del **Run**, que el **Driver** lee de git. Su **Report** trae `title`, que el schema valida contra el formato Conventional Commits, y `summary`, `evidence` y `merge_danger` en markdown. Un **Attempt** del **PR Writer** falla por `side_effect` si cambia `HEAD` o la rama o si deja el worktree sucio, igual que el **Reviewer**. Sus **Attempts** son los de `attempts.pr`.
-2. Pone el título y arma el cuerpo del PR: Summary, Evidence, Merge Danger y `Closes #<n>`, que regenera el **Driver**.
+2. Pone el título y arma el cuerpo del PR: Summary, Evidence, Merge Danger y las líneas `Closes` (`Closes #<n>` en un **Direct Run**; una por ticket y otra para el issue en un **Run** con **Breakdown**), que regenera el **Driver**.
 3. Corre el **Gate** del ticket una última vez (logs en `.factory/issue-<n>/pr/gate/`). En rojo, el **Run** frena con el PR en draft.
 4. Marca el PR listo para review, sin esperar a CI.
 5. Borra el worktree.
@@ -74,18 +155,30 @@ Volver a correr `make factory ISSUE=<n>` en cualquier punto es un **Resume**: el
 | Review | la rama tiene un commit `Refs #<n>` con `Factory-Run: <n>` y `Factory-Review: done`. |
 | PR | el PR de la rama está listo para review. Sobre un PR ya listo, el **Driver** termina con exit code 0 sin hacer nada: no invoca agentes, no commitea ni publica. |
 
-En cada arranque el worktree se recrea desde la rama del remoto (`origin/factory/issue-<n>`, o `origin/main` si la rama todavía no existe): lo que quedó en el worktree de un **Run** frenado, incluidos commits locales sin pushear, se descarta.
+En un **Run** con **Breakdown**, además:
+
+| **Stage** | Se saltea si |
+| --- | --- |
+| Publicación | el issue tiene el comentario `<!-- factory:breakdown-published -->`. Sin él, el **Resume** completa una publicación cortada: crea solo los tickets sin sub-issue con su marcador y agrega solo las dependencias que faltan. |
+| Implementación e integración de un ticket | la rama del **Run** en el remoto tiene su commit `Refs #<t>` con `Factory-Run: <n>`: el ticket está hecho y no se vuelve a correr. |
+| Ticket en `needs-info` | siempre, mientras no vuelva a tener `ready-for-agent`: no entra en la frontera, y los que dependen de él siguen bloqueados. |
+| Review | la rama tiene el commit `Refs #<n>` con `Factory-Run: <n>` y `Factory-Review: done`. |
+
+En cada arranque el worktree se recrea desde la rama del remoto (`origin/factory/issue-<n>`, o `origin/main` si la rama todavía no existe), y el de cada ticket desde la punta de esa rama: lo que quedó en el worktree de un **Run** frenado, incluidos commits locales sin pushear, se descarta. Un ticket que no llegó a integrarse vuelve a correr desde cero.
 
 Cómo retomar según la causa del freno:
 
-- **Gate** agotado, `blocked`, timeout, **Report** fuera de schema (incluido un runtime que termina con error sin devolverlo) o efecto lateral prohibido: revisá el worktree y la auditoría que dejó el **Run**, destrabá la causa y volvé a correr el comando.
-- `open_question`: contestá la pregunta en el issue, cambiá `needs-info` por `ready-for-agent` y volvé a correr el comando.
+- **Gate** agotado, `blocked`, timeout, **Report** fuera de schema (incluido un runtime que termina con error sin devolverlo), `conflict` agotado o efecto lateral prohibido: revisá el worktree y la auditoría que dejó el **Run**, destrabá la causa y volvé a correr el comando. Los tickets ya hechos no se repiten.
+- `open_question` en un **Direct Run** o en las correcciones del review: contestá la pregunta en el issue, cambiá `needs-info` por `ready-for-agent` y volvé a correr el comando.
+- Tickets en `needs-info`: contestá las preguntas comentadas en cada sub-issue (si ya hay PR en draft, también están en su sección «Preguntas abiertas»), volveles a poner `ready-for-agent` y volvé a correr el comando. El **Run** retoma desde los tickets que faltan.
+- Ticket sin `ready-for-agent` o bloqueado por un issue de afuera del **Run**: poné la etiqueta o cerrá el bloqueante y volvé a correr el comando.
+- Publicación cortada: volvé a correr el comando desde el mismo checkout, con `tickets.json` en su lugar. Si lo borraste, restauralo o volvé a correr `/to-tickets <n>` con los mismos `id`: sin él, el **Driver** frena si ya hay sub-issues publicados, y si no llegó a crear ninguno corre el issue como **Direct Run**.
 
-Un **Resume** funciona igual con `.factory/` borrada: el **Driver** nunca la lee para decidir.
+Un **Resume** funciona igual con `.factory/` borrada, salvo una publicación cortada, que necesita `tickets.json`: fuera de eso, el **Driver** nunca la lee para decidir.
 
 ## Run Summary
 
-Un único comentario en el issue, con el marcador `<!-- factory:run-summary -->`, un bloque legible y un JSON embebido. Registra que es un **Direct Run**, cada **Attempt** con su resultado y su causa, los **Findings** por eje, las rondas de corrección, los tokens de entrada y de salida por **Role**, con el modelo y el runtime, la cantidad de **Resumes**, cada salida con su **Stage** y su causa (`pr_ready`, `blocked`, `open_question`, la causa del último **Attempt** de un **Stage** agotado o `error`), con el target que falló cuando la causa es `gate`, y el tiempo de reloj desde el primer arranque hasta el PR listo (`null` hasta entonces).
+Un único comentario en el issue, con el marcador `<!-- factory:run-summary -->`, un bloque legible y un JSON embebido. Registra el modo (**Direct Run** o **Breakdown**, con los tickets publicados), cada **Attempt** con su resultado y su causa (y su ticket, en los **Attempts** de implementación e integración de un **Run** con **Breakdown**), las preguntas abiertas del **Implementer** de cada ticket, los **Findings** por eje, las rondas de corrección, los tokens de entrada y de salida por **Role**, con el modelo y el runtime, la cantidad de **Resumes**, cada salida con su **Stage** y su causa (`pr_ready`, `blocked`, `open_question`, la causa del último **Attempt** de un **Stage** agotado o `error`), con el target que falló cuando la causa es `gate`, y el tiempo de reloj desde el primer arranque hasta el PR listo (`null` hasta entonces).
 
 Se acumula entre **Resumes**: el **Driver** lee el comentario anterior solo para sumarle la medición, nunca para decidir un **Stage**. Si no lo puede leer, avisa y la medición arranca de cero. Si el runtime no informa los tokens, quedan en `null` con un aviso. Si el comentario no se puede publicar, el **Driver** avisa y el **Run** sigue: la medición nunca es un **Gate**.
 
@@ -95,7 +188,7 @@ Elige el runtime de los **Atomic Agents**. Hoy el único válido es `claude`, qu
 
 ### `claude`
 
-Cada **Attempt** es una invocación headless de `claude -p` (adapter [`claudecli`](claudecli)) en el worktree del **Run**:
+Cada **Attempt** es una invocación headless de `claude -p` (adapter [`claudecli`](claudecli)) en el worktree del **Run**, o en el del ticket para la implementación y la integración de un ticket de un **Run** con **Breakdown**:
 
 - El **Brief** entero, con el prompt del **Role**, va por la entrada estándar.
 - El modelo y el effort del **Role** salen de la config (`--model`, `--effort`), y el schema del **Report** va en `--json-schema`.
@@ -114,25 +207,32 @@ Cada **Attempt** es una invocación headless de `claude -p` (adapter [`claudecli
 | `github.executable`, `github.repo` | El ejecutable de `gh` y el repo (`owner/name`) del adapter real de GitHub. |
 | `runtimes.<runtime>.executable` | El ejecutable de cada runtime. Una ruta sin `/` se busca en el `PATH`. Los tests apuntan acá a un `claude` falso. |
 | `roles.<role>.<runtime>` | `model`, `effort` y `timeout` (duración de Go, como `45m`) de cada **Role** (`implementer`, `reviewer`, `pr_writer`) en cada runtime declarado. |
-| `attempts.<stage>` | **Attempts** de cada **Stage** (`implementation`, `review`, `pr`). Si falta, son 2. |
+| `concurrency.implementers` | Cuántos tickets de un **Breakdown** corren a la vez, contando las correcciones de su integración. Al menos 1; si falta, son 3. La integración tiene un solo carril. |
+| `attempts.<stage>` | **Attempts** de cada **Stage** (`implementation`, `integration`, `review`, `pr`). Si falta, son 2. Al menos 1. Los de `integration` son los del **Implementer** de un ticket para resolver los conflictos del merge de la rama del **Run** o dejar su **Gate** en verde después del merge. |
 | `gate.targets` | Los targets de `make` que forman el **Gate** del ticket. La factory solo mira sus exit codes. |
 | `gate.failure_log_lines` | Cuántas líneas del final del log de un target en rojo viajan en la falla. |
 
 ## `.factory/`
 
-Carpeta local, ignorada por git, solo para auditoría: el **Driver** nunca la lee para decidir (salvo el **Breakdown** local, que hoy solo sirve para rechazar el issue). Se puede borrar en cualquier momento sin cambiar el resultado de un **Resume**. Cada arranque reemplaza los archivos de los **Attempts** con el mismo número.
+Carpeta local, ignorada por git, para auditoría. `tickets.json` es la única entrada que el **Driver** lee de ahí: junto con los sub-issues del issue, decide si corre con **Breakdown** y, mientras la publicación no termine, qué tickets publicar. Todo lo demás lo escribe el **Driver** y nunca lo lee para decidir. Fuera de una publicación cortada, se puede borrar en cualquier momento sin cambiar el resultado de un **Resume**. Cada arranque reemplaza los archivos de los **Attempts** con el mismo número.
 
 ```
 .factory/issue-<n>/
+├── tickets.json                    # el Breakdown local que escribe /to-tickets
 ├── preflight/<target>.log          # el Gate sobre la base
-├── worktrees/run/                  # el worktree del Run (se borra con el PR listo)
+├── worktrees/
+│   ├── run/                        # el worktree del Run (se borra con el PR listo)
+│   └── ticket-<t>/                 # el worktree de cada ticket (se borra al integrarlo)
 ├── pr/gate/<target>.log            # el Gate final
 └── attempts/
-    ├── implementation-<k>/         # cada Attempt del Implementer
+    ├── implementation-<k>/         # cada Attempt del Implementer de un Direct Run
     │   ├── brief.md                # el Brief del Attempt
     │   ├── report.json             # el Report crudo
     │   ├── tokens.json             # los tokens, o null
     │   └── gate/<target>.log       # el Gate del ticket
+    ├── ticket-<t>-<k>/             # cada Attempt del Implementer del ticket <t>
+    ├── ticket-<t>-merge/gate/      # el Gate del ticket <t> después del merge sin conflictos
+    ├── ticket-<t>-integration-<k>/ # cada Attempt de la integración del ticket <t>
     ├── review-reviewer-<k>/        # cada Attempt del Reviewer (sin Gate)
     ├── review-implementer-<k>/     # cada Attempt de la ronda de correcciones
     └── pr-pr_writer-<k>/           # cada Attempt del PR Writer (sin Gate)
