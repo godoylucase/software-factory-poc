@@ -16,9 +16,17 @@ import (
 // directory in cwd and its PID in pid. It writes first if it exists. If await
 // exists, it waits up to 10 seconds for go to exist, and exits with 1 without
 // writing anything else if it does not. If hang exists, it starts a child that
-// sleeps, records the PID of the child in childpid and waits for it. Then it
-// writes stdout and stderr if they exist and exits with the code in exit (0 if
-// absent). Called with the single argument warm, it only exits.
+// sleeps, records the PID of the child in childpid and its process group in
+// childpgid, and waits for it. If ownpgrp exists, the child runs in a process
+// group of its own, as claude runs the commands of its Bash tool: perl moves it
+// there, not set -m, because dash (/bin/sh on Linux) turns job control off
+// without a tty, as in CI. If signal holds ignore, the fake claude ignores
+// SIGTERM, SIGINT and SIGHUP; if it holds exit, on SIGTERM or SIGINT it waits
+// half a second, creates signaled, writes stdout and exits with 0 without
+// waiting for its child. If leave exists, it starts a child that sleeps in the
+// process group of the fake claude, records its PID in childpid and does not wait for it.
+// Then it writes stdout and stderr if they exist and exits with the code in
+// exit (0 if absent). Called with the single argument warm, it only exits.
 //
 // The wait of await uses the real clock: the fake claude is a separate
 // process, which does not advance with the fake clock of synctest.
@@ -39,9 +47,23 @@ if [ -f "$d/await" ]; then
   [ -f "$d/go" ] || exit 1
 fi
 if [ -f "$d/hang" ]; then
-  sleep 30 &
+  case "$(cat "$d/signal" 2>/dev/null)" in
+    ignore) trap '' TERM INT HUP ;;
+    exit) trap 'sleep 0.5; touch "$d/signaled"; [ -f "$d/stdout" ] && cat "$d/stdout"; exit 0' TERM INT ;;
+  esac
+  if [ -f "$d/ownpgrp" ]; then
+    perl -e 'setpgrp(0, 0); exec @ARGV' sleep 30 &
+    while [ "$(ps -o pgid= -p $! | tr -d ' ')" = "$$" ]; do sleep 0.05; done
+  else
+    sleep 30 &
+  fi
+  ps -o pgid= -p $! > "$d/childpgid"
   echo $! > "$d/childpid"
   wait
+fi
+if [ -f "$d/leave" ]; then
+  sleep 30 > /dev/null 2>&1 &
+  echo $! > "$d/childpid"
 fi
 [ -f "$d/stdout" ] && cat "$d/stdout"
 [ -f "$d/stderr" ] && cat "$d/stderr" >&2
@@ -85,6 +107,32 @@ func (f *fakeClaude) hang(t *testing.T) {
 	f.write(t, "hang", "")
 }
 
+// detach scripts the child of hang to run in a process group of its own.
+func (f *fakeClaude) detach(t *testing.T) {
+	t.Helper()
+	f.write(t, "ownpgrp", "")
+}
+
+// onSignal scripts what the fake claude does with the signal that cuts it:
+// ignore or exit.
+func (f *fakeClaude) onSignal(t *testing.T, action string) {
+	t.Helper()
+	f.write(t, "signal", action)
+}
+
+// leave scripts the fake claude to exit without waiting for a child that
+// sleeps 30 seconds.
+func (f *fakeClaude) leave(t *testing.T) {
+	t.Helper()
+	f.write(t, "leave", "")
+}
+
+// signaled reports whether the fake claude handled the signal that cuts it.
+func (f *fakeClaude) signaled() bool {
+	_, err := os.Stat(filepath.Join(f.dir, "signaled"))
+	return err == nil
+}
+
 // started reports whether the fake claude already started its child.
 func (f *fakeClaude) started() bool {
 	_, err := os.Stat(filepath.Join(f.dir, "childpid"))
@@ -120,7 +168,7 @@ func (f *fakeClaude) cwd(t *testing.T) string {
 	return strings.TrimSpace(f.read(t, "cwd"))
 }
 
-// pid returns the PID recorded in name (pid or childpid).
+// pid returns the PID recorded in name (pid, childpid or childpgid).
 func (f *fakeClaude) pid(t *testing.T, name string) int {
 	t.Helper()
 	pid, err := strconv.Atoi(strings.TrimSpace(f.read(t, name)))

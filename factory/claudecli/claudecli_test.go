@@ -628,6 +628,84 @@ func TestRuntime_Invoke_CutsTheProcessWhenTheContextIsCanceled(t *testing.T) {
 		5*time.Second, 50*time.Millisecond, "the child of claude is still alive")
 }
 
+func TestRuntime_Invoke_CutsTheChildrenOfClaudeInAProcessGroupOfTheirOwn(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		// signal is what the fake claude does with the signal that cuts it;
+		// empty for the default action of the shell, which ends it.
+		signal string
+	}{
+		{name: "claude ends with the signal"},
+		{name: "claude exits with 0 and a result event", signal: "exit"},
+		{name: "claude ignores the signal", signal: "ignore"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeClaude(t)
+			f.respond(t, successOutput)
+			f.detach(t)
+			if tt.signal != "" {
+				f.onSignal(t, tt.signal)
+			}
+			f.hang(t)
+
+			// Real clock, as in TestRuntime_Invoke_CutsTheProcessWhenTheDeadlineOfTheContextExpires.
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			start := time.Now()
+			res, err := newRuntime(f).Invoke(ctx, invocation(t, driver.RoleImplementer))
+
+			require.ErrorIs(t, err, context.DeadlineExceeded, "a cut Attempt is a timeout however claude exits")
+			require.Equal(t, driver.Response{}, res)
+			require.Less(t, time.Since(start), 15*time.Second, "Invoke returns in a bounded time")
+			pid, child := f.pid(t, "pid"), f.pid(t, "childpid")
+			require.NotEqual(t, pid, f.pid(t, "childpgid"), "the child runs in a process group of its own")
+			for _, p := range []int{pid, child} {
+				require.ErrorIs(t, syscall.Kill(p, 0), syscall.ESRCH, "process %d is still alive when Invoke returns", p)
+			}
+			if tt.signal == "exit" {
+				// The fake claude takes half a second to handle the signal: an
+				// adapter that killed it outright would leave no trace.
+				require.True(t, f.signaled(), "claude gets a signal it can handle and time to end")
+			}
+		})
+	}
+}
+
+// exitedContext is a context whose deadline passes once the fake claude
+// started, while its Done channel never closes. It stands for a deadline that
+// expires as claude exits on its own, when Invoke may see claude exit before
+// it sees ctx end.
+type exitedContext struct {
+	context.Context
+	f *fakeClaude
+}
+
+func (c exitedContext) Done() <-chan struct{} { return nil }
+
+func (c exitedContext) Err() error {
+	if c.f.called() {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+func TestRuntime_Invoke_CutsWhenTheContextEndsAsClaudeExits(t *testing.T) {
+	t.Parallel()
+	f := newFakeClaude(t)
+	f.respond(t, successOutput)
+	f.leave(t)
+
+	res, err := newRuntime(f).Invoke(exitedContext{Context: t.Context(), f: f}, invocation(t, driver.RoleImplementer))
+
+	require.ErrorIs(t, err, context.DeadlineExceeded, "an Attempt whose context ended is a cut even if claude exits with 0")
+	require.Equal(t, driver.Response{}, res)
+	child := f.pid(t, "childpid")
+	require.ErrorIs(t, syscall.Kill(child, 0), syscall.ESRCH, "the child of claude is still alive when Invoke returns")
+}
+
 func TestRuntime_Invoke_PassesClaudeTheSchemaWithoutWhatItRefuses(t *testing.T) {
 	t.Parallel()
 	f := newFakeClaude(t)

@@ -218,7 +218,16 @@ Cada **Attempt** es una invocación headless de `claude -p` (adapter [`claudecli
   | Cualquier otro error con evento `result`: 408, 429, 5xx o sin `api_error_status` | Reintenta mientras queden **Attempts**. |
 
   Si el evento `result` con error trae `usage`, sus tokens cuentan igual; sin evento `result` quedan en `null`.
-- El timeout del **Role** lo aplica el **Driver** con el contexto de la invocación: cuando ese contexto termina, el adapter corta `claude` y todo lo que lanzó (corre en su propio grupo de procesos). El timeout cuenta como **Attempt** fallido con causa `timeout`, no `runtime`.
+- El timeout del **Role** lo aplica el **Driver** con el contexto de la invocación: cuando ese contexto termina (por timeout o porque el **Driver** se interrumpe), el adapter corta `claude` y todo lo que lanzó. `claude` corre en su propio grupo de procesos, pero lanza cada comando de su herramienta Bash en otro grupo, así que cortar solo su grupo dejaría vivos el shell, `make` o los tests. Por eso el corte va en dos pasos:
+  1. Le manda SIGTERM al grupo de `claude`, que así termina sus propios comandos, y le da hasta 5 segundos para salir.
+  2. Cuando `claude` sale, o al vencer ese plazo, manda SIGKILL a su grupo y a cada descendiente que vio mientras `claude` vivía (los busca con `ps`, en macOS y en Linux), estén en el grupo que estén, junto con los descendientes de esos.
+
+  Después espera a que no quede vivo ninguno de esos procesos, pero como mucho 5 segundos más: si alguno sigue vivo al vencer ese plazo, la invocación vuelve igual y no avisa. Así vuelve en unos segundos aunque `claude` ignore la señal. Hay casos que el corte no alcanza, y tampoco los avisa:
+  - Un proceso que se desligó a propósito del árbol de `claude` antes del corte.
+  - Si `ps` falla, el adapter no ve los descendientes y solo corta el grupo de `claude`.
+  - Si `claude` sale por su cuenta justo cuando termina el contexto, el adapter ya no puede buscar sus descendientes y solo corta su grupo.
+
+  Un **Attempt** cortado es un corte aunque `claude` salga con código 0 o alcance a emitir un evento `result`: el error envuelve el del contexto, y el timeout cuenta como **Attempt** fallido con causa `timeout`, no `runtime`.
 - Permisos, como defensa extra (el control es el **Gate** de efectos laterales): nadie pregunta (`--permission-prompts none`); todos los **Roles** pueden usar skills, subagentes, `make` y `git status`, `diff`, `log`, `show` y `merge-base`, y tienen prohibidos commit, checkout, switch, reset, stash, merge, rebase, push y `gh`. El **Implementer** además edita archivos (`acceptEdits`). El **Reviewer** y el **PR Writer** no editan (`dontAsk`, sin `Edit` ni `Write`).
 - La sesión no se guarda (`--no-session-persistence`): el registro de lo que hizo el **Atomic Agent** es el transcript del **Attempt**.
 

@@ -107,16 +107,17 @@ func claudeSchema(schema []byte) ([]byte, error) {
 	return out, nil
 }
 
-// waitDelay is how long Invoke waits for the output of claude after it cuts
-// the process.
+// waitDelay is how long Invoke waits for the output of claude once claude has
+// exited: a descendant that keeps the output open does not hold Invoke longer.
 const waitDelay = 5 * time.Second
 
 // Invoke implements driver.Runtime. The Brief goes whole on the standard input
 // and claude runs in inv.Worktree. The Driver applies the timeout through ctx,
-// so Invoke does not apply inv.Timeout: when ctx is done, it kills claude and
-// every process it started, and its error wraps the error of ctx
-// (context.DeadlineExceeded on a timeout). Otherwise it reads the output of
-// claude whatever its exit code, as parse says.
+// so Invoke does not apply inv.Timeout: when ctx is done, it ends claude and
+// every process it started, as cut says, and returns once none of them is
+// alive. Its error then wraps the error of ctx (context.DeadlineExceeded on a
+// timeout), even if claude exits with 0 or writes a result event. Otherwise it
+// reads the output of claude whatever its exit code, as parse says.
 func (r *Runtime) Invoke(ctx context.Context, inv driver.Invocation) (driver.Response, error) {
 	perms, ok := rolePermissions[inv.Role]
 	if !ok {
@@ -142,12 +143,14 @@ func (r *Runtime) Invoke(ctx context.Context, inv driver.Invocation) (driver.Res
 	args = append(args, "--disallowedTools")
 	args = append(args, perms.disallowed...)
 
-	cmd := exec.CommandContext(ctx, r.executable, args...) //nolint:gosec // the config chooses the executable and the Driver the arguments
+	if err := ctx.Err(); err != nil {
+		return driver.Response{}, fmt.Errorf("claude (%s): no se lanzó el proceso: %w", inv.Role, err)
+	}
+	cmd := exec.Command(r.executable, args...) //nolint:gosec,noctx // the config chooses the executable and the Driver the arguments; cut applies ctx
 	cmd.Dir = inv.Worktree
-	// claude runs in its own process group, so cutting it also cuts the tools
-	// it started (make, the tests, subagents).
+	// claude runs in its own process group, which receives the signal that
+	// cuts it.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = waitDelay
 	cmd.Stdin = strings.NewReader(inv.Brief)
 	stdout := &events{transcript: inv.Transcript}
@@ -157,12 +160,35 @@ func (r *Runtime) Invoke(ctx context.Context, inv driver.Invocation) (driver.Res
 	var stderr bytes.Buffer
 	cmd.Stdout = stdout
 	cmd.Stderr = &stderr
-	runErr := cmd.Run()
-	stdout.flush()
-	if ctxErr := ctx.Err(); runErr != nil && ctxErr != nil {
-		return driver.Response{}, fmt.Errorf("claude (%s): se cortó el proceso: %w", inv.Role, ctxErr)
+	if err := cmd.Start(); err != nil {
+		return parse(inv.Role, nil, err, "")
 	}
-	return parse(inv.Role, stdout.result, runErr, strings.TrimSpace(stderr.String()))
+	exited := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		err := cmd.Wait()
+		close(exited)
+		done <- err
+	}()
+	select {
+	case runErr := <-done:
+		// ctx may end as claude exits on its own, and select may then see
+		// claude exit first: the Attempt is still a cut.
+		if ctx.Err() == nil {
+			stdout.flush()
+			return parse(inv.Role, stdout.result, runErr, strings.TrimSpace(stderr.String()))
+		}
+		// The cut still kills what claude left in its process group.
+		cut(context.WithoutCancel(ctx), cmd.Process.Pid, exited)
+	case <-ctx.Done():
+		// The cut runs on a context that keeps the values of ctx but not its
+		// end. Invoke waits for Wait through exited and drops its error: the
+		// error of a cut claude says nothing the error of ctx does not.
+		cut(context.WithoutCancel(ctx), cmd.Process.Pid, exited)
+		<-exited
+	}
+	stdout.flush()
+	return driver.Response{}, fmt.Errorf("claude (%s): se cortó el proceso: %w", inv.Role, ctx.Err())
 }
 
 // resultType is the type of the event that ends the output of
