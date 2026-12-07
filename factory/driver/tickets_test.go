@@ -38,6 +38,14 @@ func ticketAttempt(ticket int, outcome string) map[string]any {
 	return a
 }
 
+// ticketFailed is the record of the first Attempt of the Implementer of
+// ticket, failed by cause.
+func ticketFailed(ticket int, cause string) map[string]any {
+	a := failedAttempt(1, cause)
+	a["ticket"] = float64(ticket)
+	return a
+}
+
 // ticketGateRed is the record of Attempt n of the Implementer of ticket with
 // the Gate red on test-integration.
 func ticketGateRed(ticket, n int) map[string]any {
@@ -249,6 +257,22 @@ func TestBreakdown_Scenarios(t *testing.T) {
 				ticketAttempt(101, "ok"), ticketGateRed(102, 1), ticketGateRed(102, 2), ticketGateRed(102, 3),
 			},
 			wantWorktree: 102,
+		},
+		{
+			name: "a failure of the runtime that every Attempt would repeat stops the Run in its first Attempt " +
+				"and leaves the worktree to audit",
+			// b depends on a; the Attempt after the failure would finish a if
+			// the Driver retried it.
+			tickets: ticketsJSON(ticket("a"), ticket("b", "a")),
+			impl:    []fakeAttempt{stoppingRuntimeError, ticketDone("a"), ticketDone("b")},
+			wantErr: []string{
+				"`runtime`", "--json-schema is not a valid JSON Schema", "config del Driver", "adapter", "ticket-101",
+			},
+			wantExit:     exit("implementation", "runtime"),
+			ids:          map[int]string{101: "a", 102: "b"},
+			wantLabels:   map[int][]string{101: ready, 102: ready},
+			wantAttempts: []map[string]any{ticketFailed(101, "runtime")},
+			wantWorktree: 101,
 		},
 		{
 			name:         "blocked stops the Run and leaves the worktree to audit",

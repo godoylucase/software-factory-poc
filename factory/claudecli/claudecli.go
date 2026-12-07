@@ -6,7 +6,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"os/exec"
 	"slices"
 	"strings"
@@ -112,7 +114,8 @@ const waitDelay = 5 * time.Second
 // and claude runs in inv.Worktree. The Driver applies the timeout through ctx,
 // so Invoke does not apply inv.Timeout: when ctx is done, it kills claude and
 // every process it started, and its error wraps the error of ctx
-// (context.DeadlineExceeded on a timeout).
+// (context.DeadlineExceeded on a timeout). Otherwise it reads the output of
+// claude whatever its exit code, as parse says.
 func (r *Runtime) Invoke(ctx context.Context, inv driver.Invocation) (driver.Response, error) {
 	perms, ok := rolePermissions[inv.Role]
 	if !ok {
@@ -149,20 +152,27 @@ func (r *Runtime) Invoke(ctx context.Context, inv driver.Invocation) (driver.Res
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return driver.Response{}, fmt.Errorf("claude (%s): se cortó el proceso: %w", inv.Role, ctxErr)
-		}
-		return driver.Response{}, fmt.Errorf("claude (%s): %w: %s", inv.Role, err, strings.TrimSpace(stderr.String()))
+	runErr := cmd.Run()
+	if ctxErr := ctx.Err(); runErr != nil && ctxErr != nil {
+		return driver.Response{}, fmt.Errorf("claude (%s): se cortó el proceso: %w", inv.Role, ctxErr)
 	}
-	return parse(stdout.Bytes())
+	return parse(inv.Role, stdout.Bytes(), runErr, strings.TrimSpace(stderr.String()))
 }
+
+// resultType is the type of the output of `claude -p --output-format json`.
+const resultType = "result"
 
 // output is the part of the output of `claude -p --output-format json` the
 // adapter reads.
 type output struct {
-	Subtype          string          `json:"subtype"`
-	IsError          bool            `json:"is_error"`
+	// Type is resultType in the output of a run of claude; any other output
+	// is unreadable.
+	Type    string `json:"type"`
+	Subtype string `json:"subtype"`
+	IsError bool   `json:"is_error"`
+	// APIErrorStatus is the HTTP status of the error of the API that ended
+	// claude; nil if there was none.
+	APIErrorStatus   *int            `json:"api_error_status"`
 	Result           string          `json:"result"`
 	StructuredOutput json.RawMessage `json:"structured_output"`
 	Usage            *struct {
@@ -173,27 +183,78 @@ type output struct {
 	} `json:"usage"`
 }
 
-func parse(stdout []byte) (driver.Response, error) {
+// parse reads the stdout of claude, which ended with runErr and stderr. An
+// output that is not a JSON object of type resultType (including null and {}),
+// or that is an error of the API with a status of
+// 4xx other than 408 and 429, is an error every Attempt would repeat; any
+// other error with a JSON output is a *driver.RetryableError. The Response of
+// an error carries the tokens of the output, if it has them.
+func parse(role driver.Role, stdout []byte, runErr error, stderr string) (driver.Response, error) {
 	var out output
-	if err := json.Unmarshal(stdout, &out); err != nil {
-		return driver.Response{}, fmt.Errorf("claude: salida ilegible: %w", err)
+	err := json.Unmarshal(stdout, &out)
+	if err == nil && out.Type != resultType {
+		err = fmt.Errorf("no es un resultado de claude (type %q)", out.Type)
 	}
-	if out.IsError {
-		return driver.Response{}, fmt.Errorf("claude terminó con error (%s): %s", out.Subtype, out.Result)
+	if err != nil {
+		if runErr != nil {
+			return driver.Response{}, fmt.Errorf("claude (%s): %w: %s (salida ilegible: %w)", role, runErr, stderr, err)
+		}
+		return driver.Response{}, fmt.Errorf("claude (%s): salida ilegible: %w", role, err)
+	}
+	var tokens *driver.Tokens
+	if u := out.Usage; u != nil && u.InputTokens != nil && u.OutputTokens != nil {
+		tokens = &driver.Tokens{
+			Input:  *u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens,
+			Output: *u.OutputTokens,
+		}
+	}
+	if out.IsError || runErr != nil {
+		err := outputErr(role, out, runErr, stderr)
+		if repeatsEveryAttempt(out.APIErrorStatus) {
+			return driver.Response{Tokens: tokens}, err
+		}
+		return driver.Response{Tokens: tokens}, &driver.RetryableError{Err: err}
 	}
 	// With --json-schema the Report is the structured output. Without it (or
 	// if claude did not produce one), the result is the Report as is: the
 	// Driver validates it against the schema and counts a Report out of schema
 	// as a failed Attempt, which is not an error of the adapter.
-	res := driver.Response{Report: []byte(out.Result)}
+	res := driver.Response{Report: []byte(out.Result), Tokens: tokens}
 	if len(out.StructuredOutput) > 0 && !bytes.Equal(out.StructuredOutput, []byte("null")) {
 		res.Report = out.StructuredOutput
 	}
-	if u := out.Usage; u != nil && u.InputTokens != nil && u.OutputTokens != nil {
-		res.Tokens = &driver.Tokens{
-			Input:  *u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens,
-			Output: *u.OutputTokens,
-		}
-	}
 	return res, nil
+}
+
+// repeatsEveryAttempt reports whether an error of the API with status would
+// repeat in every Attempt: a 4xx other than 408 and 429. Without a status, the
+// error might not repeat.
+func repeatsEveryAttempt(status *int) bool {
+	if status == nil {
+		return false
+	}
+	s := *status
+	return s >= http.StatusBadRequest && s < http.StatusInternalServerError &&
+		s != http.StatusRequestTimeout && s != http.StatusTooManyRequests
+}
+
+// outputErr is the error of an output of claude that is an error, or that
+// came with runErr: its subtype, its status, its result, the exit of claude
+// and its stderr.
+func outputErr(role driver.Role, out output, runErr error, stderr string) error {
+	msg := fmt.Sprintf("claude (%s) terminó con error (%s", role, out.Subtype)
+	if out.APIErrorStatus != nil {
+		msg += fmt.Sprintf(", status %d de la API", *out.APIErrorStatus)
+	}
+	msg += ")"
+	if out.Result != "" {
+		msg += ": " + out.Result
+	}
+	if runErr == nil {
+		return errors.New(msg)
+	}
+	if stderr != "" {
+		return fmt.Errorf("%s: %w: %s", msg, runErr, stderr)
+	}
+	return fmt.Errorf("%s: %w", msg, runErr)
 }

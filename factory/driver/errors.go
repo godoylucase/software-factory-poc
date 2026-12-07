@@ -9,9 +9,11 @@ import (
 type exitCause string
 
 // The causes of an exit besides the cause of the last failed Attempt of a
-// Stage that ran out of them (gate, schema, timeout or side_effect): the pull
-// request ready, a Report with blocked or with open_question (also tickets
-// in needs-info that hold the Run), and anything else that stops the Run.
+// Stage that ran out of them (gate, schema, runtime, timeout, side_effect or
+// conflict), which is also the cause of a failure of the runtime that stops
+// the Run: the pull request ready, a Report with blocked or with
+// open_question (also tickets in needs-info that hold the Run), and anything
+// else that stops the Run.
 const (
 	exitPRReady      exitCause = "pr_ready"
 	exitBlocked      exitCause = "blocked"

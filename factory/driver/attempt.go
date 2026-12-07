@@ -35,6 +35,9 @@ const (
 	causeSchema     failureCause = "schema"
 	causeTimeout    failureCause = "timeout"
 	causeSideEffect failureCause = "side_effect"
+	// causeRuntime is a runtime that ended without returning the Report,
+	// other than a timeout.
+	causeRuntime failureCause = "runtime"
 	// causeConflict is a merge of the integration branch in the branch of a
 	// ticket that left paths unresolved or conflict markers.
 	causeConflict failureCause = "conflict"
@@ -238,13 +241,17 @@ func (r *run) classify(ctx context.Context, a attempt, schema []byte) (*attemptF
 			brief:  fmt.Sprintf("Falla `timeout` del Attempt %d: %s sin que devolviera su **Report**.", n, detail),
 		}), nil
 	}
-	if a.invoked.runtimeErr != nil {
-		return r.fail(a, attemptFailure{
-			cause:  causeSchema,
-			detail: fmt.Sprintf("el runtime %s no devolvió el Report del %s: %v", r.runtimeName, role.title(), a.invoked.runtimeErr),
-			brief: fmt.Sprintf("Falla `schema` del Attempt %d: el runtime terminó sin devolver tu **Report** (%v).",
-				n, a.invoked.runtimeErr),
-		}), nil
+	if err := a.invoked.runtimeErr; err != nil {
+		failure := attemptFailure{
+			cause:  causeRuntime,
+			detail: fmt.Sprintf("el runtime %s no devolvió el Report del %s: %v", r.runtimeName, role.title(), err),
+			brief:  fmt.Sprintf("Falla `runtime` del Attempt %d: el runtime terminó sin devolver tu **Report** (%v).", n, err),
+		}
+		if _, retry := errors.AsType[*RetryableError](err); retry {
+			return r.fail(a, failure), nil
+		}
+		r.fail(a, failure)
+		return nil, r.runtimeFailed(stage, n, failure.detail, a.worktree)
 	}
 	if err := validateReport(schema, a.invoked.report, a.round.report); err != nil {
 		return r.fail(a, attemptFailure{
@@ -295,6 +302,17 @@ func (r *run) exhausted(stage Stage, role Role, maxAttempts int, failed attemptF
 		fmt.Sprintf("revisá el worktree %s, que queda para auditar, y la auditoría de cada Attempt en %s; "+
 			"destrabá la causa y volvé a correr `make factory ISSUE=%d` para retomar el Run",
 			worktree, filepath.Join(r.issueDir(), "attempts"), r.issue.Number)))
+}
+
+// runtimeFailed is the error of a Run that stops in Attempt n of stage
+// because the runtime failed without the Report in a way every Attempt would
+// repeat, as detail says.
+func (r *run) runtimeFailed(stage Stage, n int, detail, worktree string) error {
+	return withCause(exitCause(causeRuntime), stopErr(stage, n,
+		fmt.Sprintf("falla `runtime`, que otro Attempt repetiría: %s", detail),
+		fmt.Sprintf("revisá la config del Driver (el ejecutable, el modelo y el effort del runtime %s) y el adapter del runtime, "+
+			"que no llegó a devolver el Report (el worktree %s queda para auditar); corregí la causa y volvé a correr "+
+			"`make factory ISSUE=%d` para retomar el Run", r.runtimeName, worktree, r.issue.Number)))
 }
 
 // blocked is the error of a Run that stops because role returned blocked in

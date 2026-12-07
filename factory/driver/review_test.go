@@ -36,6 +36,10 @@ const fixReport = `{
   "open_questions": []
 }`
 
+// retryableSubagentsWithoutReport is an error of the runtime of the Reviewer
+// that another Attempt might not repeat.
+var retryableSubagentsWithoutReport = &driver.RetryableError{Err: errors.New("subagentes sin Report")}
+
 // fixEdits is the work of an Implementer that corrects the Findings.
 var fixEdits = map[string]string{"fix.go": "package feature\n"}
 
@@ -283,16 +287,23 @@ func TestReview_Scenarios(t *testing.T) {
 		},
 		{
 			name:                 "error of the runtime of the Reviewer and then done",
-			reviewer:             []fakeAttempt{{err: errors.New("claude terminó con error (error_during_execution)")}, {report: noFindingsReport}},
-			wantReviewerFailures: [][]string{{"Ninguna"}, {"`schema`", "error_during_execution"}},
-			wantAttempts:         []map[string]any{failedReview("reviewer", 1, "schema"), reviewedBy("reviewer", 2, "ok")},
+			reviewer:             []fakeAttempt{{err: &driver.RetryableError{Err: errors.New("claude terminó con error (error_during_execution)")}}, {report: noFindingsReport}},
+			wantReviewerFailures: [][]string{{"Ninguna"}, {"`runtime`", "error_during_execution"}},
+			wantAttempts:         []map[string]any{failedReview("reviewer", 1, "runtime"), reviewedBy("reviewer", 2, "ok")},
 		},
 		{
 			name:                 "error of the runtime of the Reviewer in every Attempt",
-			reviewer:             []fakeAttempt{{err: errors.New("subagentes sin Report")}, {err: errors.New("subagentes sin Report")}},
-			wantErr:              []string{"Stage review, Attempt 2", "se agotaron los 2 Attempts del Reviewer", "`schema`", "subagentes sin Report", "Qué hacer"},
-			wantReviewerFailures: [][]string{{"Ninguna"}, {"`schema`"}},
-			wantAttempts:         []map[string]any{failedReview("reviewer", 1, "schema"), failedReview("reviewer", 2, "schema")},
+			reviewer:             []fakeAttempt{{err: retryableSubagentsWithoutReport}, {err: retryableSubagentsWithoutReport}},
+			wantErr:              []string{"Stage review, Attempt 2", "se agotaron los 2 Attempts del Reviewer", "`runtime`", "subagentes sin Report", "Qué hacer"},
+			wantReviewerFailures: [][]string{{"Ninguna"}, {"`runtime`"}},
+			wantAttempts:         []map[string]any{failedReview("reviewer", 1, "runtime"), failedReview("reviewer", 2, "runtime")},
+		},
+		{
+			name:                 "failure of the runtime of the Reviewer that every Attempt would repeat",
+			reviewer:             []fakeAttempt{{err: errors.New("claude (reviewer): exit status 1: Error: model not found")}, {report: noFindingsReport}},
+			wantErr:              []string{"Stage review, Attempt 1", "`runtime`", "model not found", "config del Driver", "Qué hacer"},
+			wantReviewerFailures: [][]string{{"Ninguna"}},
+			wantAttempts:         []map[string]any{failedReview("reviewer", 1, "runtime")},
 		},
 		{
 			name:                 "timeout of the Reviewer and then done",

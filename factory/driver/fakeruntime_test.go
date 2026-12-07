@@ -35,7 +35,8 @@ type fakeAttempt struct {
 	// forbidden side effect.
 	checkout string
 	// err makes the runtime fail with this error, after the edits, as a
-	// runtime that does not return the Report.
+	// runtime that does not return the Report. The Response still carries
+	// tokens.
 	err error
 	// add makes the agent stage every change with git add after its edits,
 	// as an Implementer that marks the conflicts of a merge resolved.
@@ -230,7 +231,7 @@ func (r *fakeRuntime) Invoke(ctx context.Context, inv driver.Invocation) (driver
 		}
 	}
 	if scripted.err != nil {
-		return driver.Response{}, scripted.err
+		return driver.Response{Tokens: scripted.tokens}, scripted.err
 	}
 	if scripted.timeout {
 		<-ctx.Done()

@@ -31,9 +31,22 @@ var outOfSchema = fakeAttempt{edits: featureEdits, report: `{"status": "done"}`}
 // sideEffectCommit is an Attempt that commits its own work.
 var sideEffectCommit = fakeAttempt{edits: map[string]string{"agent.go": "package agent\n"}, commit: true, report: doneReport}
 
-// runtimeError is an Attempt whose runtime fails without returning the
-// Report, with an error that is not a timeout.
-var runtimeError = fakeAttempt{edits: featureEdits, err: errors.New("claude terminó con error (error_max_turns)")}
+// retryableRuntimeError is an Attempt whose runtime fails without returning
+// the Report, with an error that is not a timeout and that another Attempt
+// might not repeat.
+var retryableRuntimeError = fakeAttempt{
+	edits: featureEdits,
+	err:   &driver.RetryableError{Err: errors.New("claude terminó con error (error_max_turns)")},
+}
+
+// stoppingRuntimeError is an Attempt whose runtime fails without returning
+// the Report, with an error that every Attempt would repeat, and that still
+// reports its tokens.
+var stoppingRuntimeError = fakeAttempt{
+	edits:  featureEdits,
+	err:    errors.New("claude (implementer): exit status 1: Error: --json-schema is not a valid JSON Schema"),
+	tokens: &driver.Tokens{Input: 11, Output: 4},
+}
 
 // previousReport heads the Report of the previous Attempt in the Falla
 // section of a Brief.
@@ -150,17 +163,25 @@ func TestRun_AttemptsOfTheImplementer(t *testing.T) {
 		},
 		{
 			name:         "error of the runtime and then done",
-			attempts:     []fakeAttempt{runtimeError, {report: doneReport}},
+			attempts:     []fakeAttempt{retryableRuntimeError, {report: doneReport}},
 			wantFiles:    "feature.go",
-			wantFailures: [][]string{{"Ninguna"}, {"`schema`", "error_max_turns"}},
-			wantAttempts: []map[string]any{failedAttempt(1, "schema"), attemptWith(2, "ok")},
+			wantFailures: [][]string{{"Ninguna"}, {"`runtime`", "error_max_turns"}},
+			wantAttempts: []map[string]any{failedAttempt(1, "runtime"), attemptWith(2, "ok")},
 		},
 		{
 			name:           "error of the runtime in the last Attempt",
-			attempts:       []fakeAttempt{runtimeError, runtimeError, runtimeError},
-			wantErr:        []string{"Stage implementation, Attempt 3", "se agotaron", "`schema`", "error_max_turns", "Qué hacer"},
-			wantFailures:   [][]string{{"Ninguna"}, {"`schema`"}, {"`schema`"}},
-			wantAttempts:   []map[string]any{failedAttempt(1, "schema"), failedAttempt(2, "schema"), failedAttempt(3, "schema")},
+			attempts:       []fakeAttempt{retryableRuntimeError, retryableRuntimeError, retryableRuntimeError},
+			wantErr:        []string{"Stage implementation, Attempt 3", "se agotaron", "`runtime`", "error_max_turns", "Qué hacer"},
+			wantFailures:   [][]string{{"Ninguna"}, {"`runtime`"}, {"`runtime`"}},
+			wantAttempts:   []map[string]any{failedAttempt(1, "runtime"), failedAttempt(2, "runtime"), failedAttempt(3, "runtime")},
+			wantInWorktree: "feature.go",
+		},
+		{
+			name:           "failure of the runtime that every Attempt would repeat",
+			attempts:       []fakeAttempt{stoppingRuntimeError, {report: doneReport}},
+			wantErr:        []string{"Stage implementation, Attempt 1", "`runtime`", "--json-schema is not a valid JSON Schema", "config del Driver", "adapter", "Qué hacer", "make factory ISSUE=42"},
+			wantFailures:   [][]string{{"Ninguna"}},
+			wantAttempts:   []map[string]any{failedAttempt(1, "runtime")},
 			wantInWorktree: "feature.go",
 		},
 		{

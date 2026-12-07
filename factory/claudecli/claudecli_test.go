@@ -186,48 +186,165 @@ func TestRuntime_Invoke_ReturnsTheErrorsOfTheExecutable(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name    string
-		script  func(t *testing.T, f *fakeClaude)
+		name   string
+		stdout string
+		// exit is the exit code of claude, with stderr.
+		exit    int
+		stderr  string
 		wantMsg []string
+		// wantRetry says that another Attempt might return the Report.
+		wantRetry  bool
+		wantTokens *driver.Tokens
 	}{
 		{
-			name:    "a non-zero exit code",
-			script:  func(t *testing.T, f *fakeClaude) { t.Helper(); f.fail(t, 1, "Error: Invalid API key") },
-			wantMsg: []string{"exit status 1", "Error: Invalid API key"},
-		},
-		{
-			name: "a non-zero exit code with a JSON output",
-			script: func(t *testing.T, f *fakeClaude) {
-				t.Helper()
-				f.respond(t, successOutput)
-				f.fail(t, 2, "")
-			},
-			wantMsg: []string{"exit status 2"},
+			// claude 2.1.319 with an invalid --json-schema.
+			name:    "a non-zero exit code without output",
+			exit:    1,
+			stderr:  "Error: --json-schema is not a valid JSON Schema",
+			wantMsg: []string{"exit status 1", "Error: --json-schema is not a valid JSON Schema"},
 		},
 		{
 			name:    "an output that is not JSON",
-			script:  func(t *testing.T, f *fakeClaude) { t.Helper(); f.respond(t, "no soy JSON") },
+			stdout:  "no soy JSON",
 			wantMsg: []string{"salida ilegible"},
+		},
+		{
+			name:    "an output that is not JSON with a non-zero exit code",
+			stdout:  "no soy JSON",
+			exit:    3,
+			stderr:  "Error: algo",
+			wantMsg: []string{"salida ilegible", "exit status 3", "Error: algo"},
 		},
 		{
 			name:    "an empty output",
-			script:  func(*testing.T, *fakeClaude) {},
 			wantMsg: []string{"salida ilegible"},
 		},
 		{
-			name: "an output that says it is an error",
-			script: func(t *testing.T, f *fakeClaude) {
-				t.Helper()
-				f.respond(t, `{"type":"result","subtype":"error_max_turns","is_error":true,"result":"Reached max turns","usage":{"input_tokens":1,"output_tokens":2}}`)
-			},
-			wantMsg: []string{"error_max_turns", "Reached max turns"},
+			name:    "a JSON output that is not an object",
+			stdout:  `["no","soy","un","resultado"]`,
+			exit:    1,
+			stderr:  "Error: algo",
+			wantMsg: []string{"salida ilegible", "exit status 1", "Error: algo"},
+		},
+		{
+			name:    "a null output with a non-zero exit code",
+			stdout:  `null`,
+			exit:    1,
+			stderr:  "Error: algo",
+			wantMsg: []string{"salida ilegible", "exit status 1", "Error: algo"},
+		},
+		{
+			name:    "an empty object with a non-zero exit code",
+			stdout:  `{}`,
+			exit:    1,
+			stderr:  "Error: algo",
+			wantMsg: []string{"salida ilegible", "exit status 1", "Error: algo"},
+		},
+		{
+			name:    "an object that is not a result of claude",
+			stdout:  `{"type":"assistant","is_error":true,"result":"boom","usage":{"input_tokens":1,"output_tokens":2}}`,
+			exit:    1,
+			wantMsg: []string{"salida ilegible", "exit status 1"},
+		},
+		{
+			name:    "an empty object with a zero exit code",
+			stdout:  `{}`,
+			wantMsg: []string{"salida ilegible"},
+		},
+		{
+			// claude 2.1.319 with a model that does not exist.
+			name: "an API error 404",
+			stdout: `{"type":"result","subtype":"success","is_error":true,"api_error_status":404,"terminal_reason":"api_error",` +
+				`"result":"There's an issue with the selected model (claude-nope).","usage":{"input_tokens":0,"output_tokens":0}}`,
+			exit:       1,
+			wantMsg:    []string{"404", "There's an issue with the selected model (claude-nope).", "exit status 1"},
+			wantTokens: &driver.Tokens{},
+		},
+		{
+			name:       "an API error 400",
+			stdout:     `{"type":"result","subtype":"success","is_error":true,"api_error_status":400,"result":"Bad request","usage":{"input_tokens":1,"output_tokens":2}}`,
+			exit:       1,
+			wantMsg:    []string{"400", "Bad request", "exit status 1"},
+			wantTokens: &driver.Tokens{Input: 1, Output: 2},
+		},
+		{
+			name:       "an API error 499",
+			stdout:     `{"type":"result","subtype":"success","is_error":true,"api_error_status":499,"result":"Client closed","usage":{"input_tokens":2,"output_tokens":3}}`,
+			exit:       1,
+			wantMsg:    []string{"499", "Client closed", "exit status 1"},
+			wantTokens: &driver.Tokens{Input: 2, Output: 3},
+		},
+		{
+			name:       "an API error 500",
+			stdout:     `{"type":"result","subtype":"success","is_error":true,"api_error_status":500,"result":"Internal error","usage":{"input_tokens":4,"output_tokens":5}}`,
+			exit:       1,
+			wantMsg:    []string{"500", "Internal error", "exit status 1"},
+			wantRetry:  true,
+			wantTokens: &driver.Tokens{Input: 4, Output: 5},
+		},
+		{
+			name:       "an API error 401",
+			stdout:     `{"type":"result","subtype":"success","is_error":true,"api_error_status":401,"result":"Invalid API key","usage":{"input_tokens":1,"output_tokens":2}}`,
+			exit:       1,
+			wantMsg:    []string{"401", "Invalid API key"},
+			wantTokens: &driver.Tokens{Input: 1, Output: 2},
+		},
+		{
+			name:       "an API error 408",
+			stdout:     `{"type":"result","subtype":"success","is_error":true,"api_error_status":408,"result":"Request timeout","usage":{"input_tokens":1,"output_tokens":2}}`,
+			exit:       1,
+			wantMsg:    []string{"408", "Request timeout"},
+			wantRetry:  true,
+			wantTokens: &driver.Tokens{Input: 1, Output: 2},
+		},
+		{
+			name:       "an API error 429",
+			stdout:     `{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"Rate limited","usage":{"input_tokens":3,"output_tokens":4}}`,
+			exit:       1,
+			wantMsg:    []string{"429", "Rate limited"},
+			wantRetry:  true,
+			wantTokens: &driver.Tokens{Input: 3, Output: 4},
+		},
+		{
+			name:       "an API error 5xx",
+			stdout:     `{"type":"result","subtype":"success","is_error":true,"api_error_status":529,"result":"Overloaded","usage":{"input_tokens":5,"output_tokens":6}}`,
+			exit:       1,
+			wantMsg:    []string{"529", "Overloaded"},
+			wantRetry:  true,
+			wantTokens: &driver.Tokens{Input: 5, Output: 6},
+		},
+		{
+			name:       "an error without status",
+			stdout:     `{"type":"result","subtype":"error_max_turns","is_error":true,"result":"Reached max turns","usage":{"input_tokens":1,"output_tokens":2}}`,
+			wantMsg:    []string{"error_max_turns", "Reached max turns"},
+			wantRetry:  true,
+			wantTokens: &driver.Tokens{Input: 1, Output: 2},
+		},
+		{
+			name:       "a non-zero exit code with a JSON output",
+			stdout:     successOutput,
+			exit:       2,
+			wantMsg:    []string{"exit status 2"},
+			wantRetry:  true,
+			wantTokens: &driver.Tokens{Input: 1106, Output: 128},
+		},
+		{
+			name:      "an error without usage",
+			stdout:    `{"type":"result","subtype":"error_during_execution","is_error":true,"result":"boom"}`,
+			wantMsg:   []string{"error_during_execution", "boom"},
+			wantRetry: true,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFakeClaude(t)
-			tt.script(t, f)
+			if tt.stdout != "" {
+				f.respond(t, tt.stdout)
+			}
+			if tt.exit != 0 {
+				f.fail(t, tt.exit, tt.stderr)
+			}
 
 			res, err := newRuntime(f).Invoke(t.Context(), invocation(t, driver.RoleImplementer))
 
@@ -235,9 +352,23 @@ func TestRuntime_Invoke_ReturnsTheErrorsOfTheExecutable(t *testing.T) {
 			for _, msg := range tt.wantMsg {
 				require.ErrorContains(t, err, msg)
 			}
-			require.Equal(t, driver.Response{}, res, "an error of the adapter carries no Report")
+			_, retry := errors.AsType[*driver.RetryableError](err)
+			require.Equal(t, tt.wantRetry, retry, "another Attempt might return the Report")
+			require.Equal(t, driver.Response{Tokens: tt.wantTokens}, res, "an error of the adapter carries no Report, only its tokens")
 		})
 	}
+}
+
+func TestRuntime_Invoke_StopsWhenClaudeDoesNotStart(t *testing.T) {
+	t.Parallel()
+	rt := claudecli.New(driver.RuntimeConfig{Executable: filepath.Join(t.TempDir(), "claude")})
+
+	res, err := rt.Invoke(t.Context(), invocation(t, driver.RoleImplementer))
+
+	require.Error(t, err)
+	_, retry := errors.AsType[*driver.RetryableError](err)
+	require.False(t, retry, "every Attempt would repeat it")
+	require.Equal(t, driver.Response{}, res)
 }
 
 func TestRuntime_Invoke_RejectsAnUnknownRole(t *testing.T) {
@@ -248,6 +379,8 @@ func TestRuntime_Invoke_RejectsAnUnknownRole(t *testing.T) {
 	_, err := newRuntime(f).Invoke(t.Context(), invocation(t, driver.Role("tester")))
 
 	require.ErrorContains(t, err, `"tester"`)
+	_, retry := errors.AsType[*driver.RetryableError](err)
+	require.False(t, retry, "an error of the adapter before it launches claude stops the Run")
 	require.False(t, f.called(), "claude does not run for an unknown Role")
 }
 

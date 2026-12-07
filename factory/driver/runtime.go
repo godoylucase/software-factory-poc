@@ -12,7 +12,28 @@ type Runtime interface {
 	// Invoke runs the Atomic Agent of inv.Role on inv.Worktree with inv.Brief
 	// and returns its raw Report. The Driver validates the Report against
 	// inv.Schema by itself: Invoke does not have to.
+	//
+	// An error means the runtime returned no Report. Besides an error of ctx,
+	// it is a failed Attempt with cause runtime: a *RetryableError if another
+	// Attempt may return the Report, and any other error if every Attempt
+	// would repeat it, which stops the Run. The Response of an error carries
+	// no Report, but it carries the Tokens if the runtime reported them.
 	Invoke(ctx context.Context, inv Invocation) (Response, error)
+}
+
+// RetryableError is an error of Runtime.Invoke after which another Attempt
+// may return the Report, such as an outage of the API. The Runtime decides
+// it: the Driver does not read the output of any runtime.
+type RetryableError struct {
+	Err error
+}
+
+func (e *RetryableError) Error() string {
+	return e.Err.Error()
+}
+
+func (e *RetryableError) Unwrap() error {
+	return e.Err
 }
 
 // Invocation is what the Driver hands to a Runtime for one Attempt.

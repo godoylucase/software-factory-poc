@@ -83,7 +83,7 @@ Corren hasta `concurrency.implementers` tickets a la vez (3 si la config no lo d
 
 La integración tiene un solo carril: los tickets se integran de a uno, en el orden en que terminan. Un ticket ocupa su lugar hasta que se integra, así que los **Attempts** del **Implementer** en su integración cuentan dentro de `concurrency.implementers`: nunca hay más **Implementers** en vuelo que ese límite.
 
-Si un ticket devuelve `open_question`, el **Driver** comenta las preguntas en su sub-issue, le cambia `ready-for-agent` por `needs-info`, lo registra en el **Run Summary** y lo saltea junto con los que dependen de él; el resto sigue. Cualquier otro freno de un ticket (`blocked`, o **Attempts** agotados por `gate`, `conflict`, `schema`, timeout o efecto lateral) frena el **Run**: no arranca ningún ticket más, los que están corriendo terminan sus **Attempts** y se integran si quedan hechos, y el **Run** sale con todos los errores, el primero como causa. El worktree del ticket que frenó queda para auditar.
+Si un ticket devuelve `open_question`, el **Driver** comenta las preguntas en su sub-issue, le cambia `ready-for-agent` por `needs-info`, lo registra en el **Run Summary** y lo saltea junto con los que dependen de él; el resto sigue. Cualquier otro freno de un ticket (`blocked`, una falla `runtime` que frena sin reintentar, o **Attempts** agotados por `gate`, `conflict`, `schema`, `runtime`, timeout o efecto lateral) frena el **Run**: no arranca ningún ticket más, los que están corriendo terminan sus **Attempts** y se integran si quedan hechos, y el **Run** sale con todos los errores, el primero como causa. El worktree del ticket que frenó queda para auditar.
 
 ## Stage de integración
 
@@ -120,7 +120,16 @@ Después del preflight, el **Driver**:
 4. Valida el **Report** contra el schema por su cuenta. Si es `done`, corre el **Gate** del ticket en el worktree.
 5. Con el **Gate** verde, commitea todo el worktree con `Refs #<n>`, el trailer `Factory-Run: <n>` y un `Behavior-Change:` por cada **Behavior Change** (un `done` sin diff queda como commit vacío), pushea la rama y abre el PR en draft con `Closes #<n>`.
 
-Un **Report** fuera de schema, un `status` distinto de `done` o un **Gate** en rojo frenan el **Run** sin commitear.
+Un **Report** fuera de schema, una falla del runtime, un `status` distinto de `done` o un **Gate** en rojo frenan el **Run** sin commitear.
+
+### Falla `runtime`
+
+Un runtime que termina sin devolver el **Report**, sin que haya vencido el timeout del **Role** ni se haya cancelado el **Run**, es un **Attempt** fallido con causa `runtime`, distinta de `schema`, que queda solo para un **Report** que no cumple el schema de su **Role**. Quien decide si reintentar es el adapter del runtime, no el **Driver**:
+
+- Si otro **Attempt** puede devolver el **Report** (un corte transitorio de la API, por ejemplo), el **Driver** reintenta sin espera mientras le queden **Attempts** al **Stage**. Si se agotan, el **Run** sale con causa `runtime`.
+- Si no, porque todos los **Attempts** repetirían la falla (un error de la config o del adapter), el **Run** frena en ese **Attempt**, sin gastar los que quedan, con causa `runtime` y un mensaje que lleva el error del runtime, apunta a la config del **Driver** y al adapter, y dice cómo retomar. En un **Run** con **Breakdown** es un freno de un ticket como cualquier otro.
+
+Los tokens que el runtime informe junto con el error cuentan en el **Run Summary**.
 
 Los commits salen con la identidad de git del checkout (`user.name` y `user.email`).
 
@@ -168,7 +177,8 @@ En cada arranque el worktree se recrea desde la rama del remoto (`origin/factory
 
 Cómo retomar según la causa del freno:
 
-- **Gate** agotado, `blocked`, timeout, **Report** fuera de schema (incluido un runtime que termina con error sin devolverlo), `conflict` agotado o efecto lateral prohibido: revisá el worktree y la auditoría que dejó el **Run**, destrabá la causa y volvé a correr el comando. Los tickets ya hechos no se repiten.
+- Falla `runtime` que frena sin reintentar: corregí la config del **Driver** (`factory/config.json`: ejecutable, modelo, effort) o el adapter según el error del runtime que trae el mensaje y volvé a correr el comando.
+- **Gate** agotado, `blocked`, timeout, **Report** fuera de schema, `runtime` agotado, `conflict` agotado o efecto lateral prohibido: revisá el worktree y la auditoría que dejó el **Run**, destrabá la causa y volvé a correr el comando. Los tickets ya hechos no se repiten.
 - `open_question` en un **Direct Run** o en las correcciones del review: contestá la pregunta en el issue, cambiá `needs-info` por `ready-for-agent` y volvé a correr el comando.
 - Tickets en `needs-info`: contestá las preguntas comentadas en cada sub-issue (si ya hay PR en draft, también están en su sección «Preguntas abiertas»), volveles a poner `ready-for-agent` y volvé a correr el comando. El **Run** retoma desde los tickets que faltan.
 - Ticket sin `ready-for-agent` o bloqueado por un issue de afuera del **Run**: poné la etiqueta o cerrá el bloqueante y volvé a correr el comando.
@@ -178,7 +188,7 @@ Un **Resume** funciona igual con `.factory/` borrada, salvo una publicación cor
 
 ## Run Summary
 
-Un único comentario en el issue, con el marcador `<!-- factory:run-summary -->`, un bloque legible y un JSON embebido. Registra el modo (**Direct Run** o **Breakdown**, con los tickets publicados), cada **Attempt** con su resultado y su causa (y su ticket, en los **Attempts** de implementación e integración de un **Run** con **Breakdown**), las preguntas abiertas del **Implementer** de cada ticket, los **Findings** por eje, las rondas de corrección, los tokens de entrada y de salida por **Role**, con el modelo y el runtime, la cantidad de **Resumes**, cada salida con su **Stage** y su causa (`pr_ready`, `blocked`, `open_question`, la causa del último **Attempt** de un **Stage** agotado o `error`), con el target que falló cuando la causa es `gate`, y el tiempo de reloj desde el primer arranque hasta el PR listo (`null` hasta entonces).
+Un único comentario en el issue, con el marcador `<!-- factory:run-summary -->`, un bloque legible y un JSON embebido. Registra el modo (**Direct Run** o **Breakdown**, con los tickets publicados), cada **Attempt** con su resultado y su causa (y su ticket, en los **Attempts** de implementación e integración de un **Run** con **Breakdown**), las preguntas abiertas del **Implementer** de cada ticket, los **Findings** por eje, las rondas de corrección, los tokens de entrada y de salida por **Role**, con el modelo y el runtime, la cantidad de **Resumes**, cada salida con su **Stage** y su causa (`pr_ready`, `blocked`, `open_question`, `runtime` cuando una falla del runtime frena sin reintentar, la causa del último **Attempt** de un **Stage** agotado o `error`), con el target que falló cuando la causa es `gate`, y el tiempo de reloj desde el primer arranque hasta el PR listo (`null` hasta entonces).
 
 Se acumula entre **Resumes**: el **Driver** lee el comentario anterior solo para sumarle la medición, nunca para decidir un **Stage**. Si no lo puede leer, avisa y la medición arranca de cero. Si el runtime no informa los tokens, quedan en `null` con un aviso. Si el comentario no se puede publicar, el **Driver** avisa y el **Run** sigue: la medición nunca es un **Gate**.
 
@@ -193,8 +203,16 @@ Cada **Attempt** es una invocación headless de `claude -p` (adapter [`claudecli
 - El **Brief** entero, con el prompt del **Role**, va por la entrada estándar.
 - El modelo y el effort del **Role** salen de la config (`--model`, `--effort`), y el schema del **Report** va en `--json-schema`.
 - La salida es JSON (`--output-format json`). El **Report** es su `structured_output`, o su `result` si no lo trae; el **Driver** lo valida contra el schema por su cuenta. Los tokens de entrada suman los no cacheados, los de creación de caché y los leídos de caché. Si la salida no trae tokens, quedan en `null`.
-- Un exit code distinto de cero, una salida que no es JSON o una salida con `is_error` son errores del adapter, distintos de un **Report** fuera de schema.
-- El timeout del **Role** lo aplica el **Driver** con el contexto de la invocación: cuando ese contexto termina, el adapter corta `claude` y todo lo que lanzó (corre en su propio grupo de procesos). Un error de `claude` que no es el timeout cuenta como **Attempt** fallido con causa `schema`.
+- Un exit code distinto de cero, una salida que no es JSON o una salida con `is_error` son una [falla `runtime`](#falla-runtime), distinta de un **Report** fuera de schema. El adapter lee la salida aunque el exit code sea distinto de cero y decide si reintentar:
+
+  | Salida de `claude` | Qué hace el **Driver** |
+  | --- | --- |
+  | No es JSON (incluido un `claude` que no llega a arrancar o un error del adapter antes de lanzarlo), o es JSON pero no un objeto de resultado de `claude` (sin `"type": "result"`, como `null`, `{}` o `[]`) | Frena sin más **Attempts**, con el stderr de `claude`. |
+  | JSON con error y `api_error_status` 4xx distinto de 408 y 429 (por ejemplo, un modelo que no existe) | Frena sin más **Attempts**, con el `result` del JSON. |
+  | Cualquier otro error con JSON: 408, 429, 5xx o sin `api_error_status` | Reintenta mientras queden **Attempts**. |
+
+  Si la salida con error trae `usage`, sus tokens cuentan igual; sin salida JSON quedan en `null`.
+- El timeout del **Role** lo aplica el **Driver** con el contexto de la invocación: cuando ese contexto termina, el adapter corta `claude` y todo lo que lanzó (corre en su propio grupo de procesos). El timeout cuenta como **Attempt** fallido con causa `timeout`, no `runtime`.
 - Permisos, como defensa extra (el control es el **Gate** de efectos laterales): nadie pregunta (`--permission-prompts none`); todos los **Roles** pueden usar skills, subagentes, `make` y `git status`, `diff`, `log`, `show` y `merge-base`, y tienen prohibidos commit, checkout, switch, reset, stash, merge, rebase, push y `gh`. El **Implementer** además edita archivos (`acceptEdits`). El **Reviewer** y el **PR Writer** no editan (`dontAsk`, sin `Edit` ni `Write`).
 - La sesión no se guarda (`--no-session-persistence`).
 

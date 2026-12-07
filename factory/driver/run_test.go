@@ -69,6 +69,7 @@ type summaryJSON struct {
 	OpenQuestions int              `json:"open_questions"`
 	Blocked       int              `json:"blocked"`
 	Tokens        []map[string]any `json:"tokens"`
+	Exits         []map[string]any `json:"exits"`
 	Warnings      []string         `json:"warnings"`
 }
 
@@ -179,6 +180,58 @@ func TestRun_RunSummaryRecordsNullWhenTheRuntimeReportsNoTokens(t *testing.T) {
 	require.Len(t, data.Warnings, 1)
 	require.Contains(t, data.Warnings[0], "tokens")
 	require.False(t, runPullRequest(t, env).Draft, "the Run still reaches the pull request ready")
+}
+
+func TestRun_RunSummaryRecordsAFailureOfTheRuntime(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		attempts []fakeAttempt
+		// wantInvocations is the count of invocations of the Implementer.
+		wantInvocations int
+		wantAttempts    []map[string]any
+		wantTokens      map[string]any
+	}{
+		{
+			name:            "that every Attempt would repeat stops the Run in the first one",
+			attempts:        []fakeAttempt{stoppingRuntimeError, {edits: featureEdits, report: doneReport}},
+			wantInvocations: 1,
+			wantAttempts:    []map[string]any{failedAttempt(1, "runtime")},
+			wantTokens:      map[string]any{"input": float64(11), "output": float64(4)},
+		},
+		{
+			name: "that might not repeat uses up the Attempts",
+			attempts: []fakeAttempt{
+				{err: &driver.RetryableError{Err: errors.New("API Error: 529 Overloaded")}, tokens: &driver.Tokens{Input: 3, Output: 1}},
+				{err: &driver.RetryableError{Err: errors.New("API Error: 529 Overloaded")}, tokens: &driver.Tokens{Input: 5, Output: 2}},
+				{err: &driver.RetryableError{Err: errors.New("API Error: 529 Overloaded")}, tokens: &driver.Tokens{Input: 7, Output: 3}},
+			},
+			wantInvocations: 3,
+			wantAttempts:    []map[string]any{failedAttempt(1, "runtime"), failedAttempt(2, "runtime"), failedAttempt(3, "runtime")},
+			wantTokens:      map[string]any{"input": float64(15), "output": float64(6)},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			env := newPreflightEnv(t)
+			env.runtime.script(driver.RoleImplementer, tt.attempts...)
+
+			err := driver.Run(t.Context(), env.opts)
+
+			require.Error(t, err)
+			require.ErrorContains(t, err, "`runtime`")
+			require.Len(t, env.runtime.received(driver.RoleImplementer), tt.wantInvocations, "invocations of the Implementer")
+			data := runSummaryJSON(t, env)
+			require.Equal(t, tt.wantAttempts, data.Attempts)
+			require.Equal(t, []map[string]any{{"stage": "implementation", "cause": "runtime"}}, data.Exits)
+			require.Equal(t, map[string]any{
+				"role": "implementer", "runtime": "claude", "model": "claude-opus-5-5",
+				"input": tt.wantTokens["input"], "output": tt.wantTokens["output"],
+			}, data.Tokens[0], "the tokens of an Attempt that failed in the runtime count")
+		})
+	}
 }
 
 func TestRun_GoesOnIfTheRunSummaryCannotBePublished(t *testing.T) {
