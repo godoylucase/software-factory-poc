@@ -13,10 +13,15 @@ import (
 
 // fakeClaudeScript is the fake claude of the contract tests. It records its
 // arguments (NUL-separated) in args, its standard input in stdin, its working
-// directory in cwd and its PID in pid. If hang exists, it starts a child that
+// directory in cwd and its PID in pid. It writes first if it exists. If await
+// exists, it waits up to 10 seconds for go to exist, and exits with 1 without
+// writing anything else if it does not. If hang exists, it starts a child that
 // sleeps, records the PID of the child in childpid and waits for it. Then it
 // writes stdout and stderr if they exist and exits with the code in exit (0 if
 // absent). Called with the single argument warm, it only exits.
+//
+// The wait of await uses the real clock: the fake claude is a separate
+// process, which does not advance with the fake clock of synctest.
 const fakeClaudeScript = `#!/bin/sh
 [ "$*" = warm ] && exit 0
 d=$(dirname "$0")
@@ -24,6 +29,15 @@ printf '%s\0' "$@" > "$d/args"
 cat > "$d/stdin"
 pwd -P > "$d/cwd"
 echo $$ > "$d/pid"
+[ -f "$d/first" ] && cat "$d/first"
+if [ -f "$d/await" ]; then
+  i=0
+  while [ ! -f "$d/go" ] && [ $i -lt 100 ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  [ -f "$d/go" ] || exit 1
+fi
 if [ -f "$d/hang" ]; then
   sleep 30 &
   echo $! > "$d/childpid"

@@ -1,10 +1,14 @@
 package claudecli_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -17,11 +21,49 @@ import (
 
 const schema = `{"type":"object","required":["status"]}`
 
-// successOutput is what claude -p --output-format json prints for a Report
-// with structured output and usage.
-const successOutput = `{"type":"result","subtype":"success","is_error":false,` +
+// successResult is the result event of claude -p --output-format stream-json
+// for a Report with structured output and usage.
+const successResult = `{"type":"result","subtype":"success","is_error":false,` +
 	`"result":"{\"status\": \"done\"}","structured_output":{"status":"done","summary":"listo"},` +
 	`"usage":{"input_tokens":6,"cache_creation_input_tokens":100,"cache_read_input_tokens":1000,"output_tokens":128}}`
+
+// successOutput is what claude -p --output-format stream-json --verbose prints
+// for successResult: its events, one per line, with system events after the
+// result, as claude 2.1.319 does.
+const successOutput = `{"type":"system","subtype":"init","session_id":"s"}` + "\n" +
+	`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"git status"}}]}}` + "\n" +
+	`{"type":"user","message":{"content":[{"type":"tool_result","content":"nothing to commit"}]}}` + "\n" +
+	successResult + "\n" +
+	`{"type":"system","subtype":"hook_response"}` + "\n"
+
+// lines is a transcript that records what it receives.
+type lines struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+	// onLine, if set, runs after every write with what the transcript holds.
+	onLine func(got string)
+}
+
+func (l *lines) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.buf.Write(p)
+	if l.onLine != nil {
+		l.onLine(l.buf.String())
+	}
+	return len(p), nil
+}
+
+func (l *lines) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.String()
+}
+
+// failingWriter is a transcript that cannot be written.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("disco lleno") }
 
 func newRuntime(f *fakeClaude) *claudecli.Runtime {
 	return claudecli.New(driver.RuntimeConfig{Executable: f.path})
@@ -52,7 +94,7 @@ func TestRuntime_Invoke_TranslatesTheInvocationOfTheImplementer(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{
 		"-p",
-		"--output-format", "json",
+		"--output-format", "stream-json", "--verbose",
 		"--no-session-persistence",
 		"--model", "claude-opus-5-5",
 		"--effort", "medium",
@@ -89,7 +131,7 @@ func TestRuntime_Invoke_TheReviewerAndThePRWriterRunMakeButCannotEditFiles(t *te
 			require.NoError(t, err)
 			require.Equal(t, []string{
 				"-p",
-				"--output-format", "json",
+				"--output-format", "stream-json", "--verbose",
 				"--no-session-persistence",
 				"--model", "claude-sonnet-5-5",
 				"--effort", "high",
@@ -119,6 +161,132 @@ func TestRuntime_Invoke_ReadsTheReportAndTheTokens(t *testing.T) {
 	require.JSONEq(t, `{"status":"done","summary":"listo"}`, string(res.Report), "the structured output is the Report")
 	require.Equal(t, &driver.Tokens{Input: 1106, Output: 128}, res.Tokens,
 		"the input tokens add up the uncached, cache creation and cache read tokens")
+}
+
+func TestRuntime_Invoke_WritesEveryEventInTheTranscript(t *testing.T) {
+	t.Parallel()
+	f := newFakeClaude(t)
+	f.respond(t, successOutput)
+	inv := invocation(t, driver.RoleImplementer)
+	transcript := &lines{}
+	inv.Transcript = transcript
+
+	res, err := newRuntime(f).Invoke(t.Context(), inv)
+
+	require.NoError(t, err)
+	require.Equal(t, successOutput, transcript.String(), "every line, in order")
+	require.JSONEq(t, `{"status":"done","summary":"listo"}`, string(res.Report), "the result event is not the last line")
+}
+
+func TestRuntime_Invoke_WritesEachEventInTheTranscriptAsItArrives(t *testing.T) {
+	t.Parallel()
+	f := newFakeClaude(t)
+	first := `{"type":"system","subtype":"init"}` + "\n"
+	// The fake claude prints first and does not go on until the transcript
+	// receives it. It waits on the real clock: it is a separate process, which
+	// does not advance with the fake clock of synctest.
+	f.write(t, "first", first)
+	f.write(t, "await", "")
+	f.respond(t, successResult+"\n")
+	inv := invocation(t, driver.RoleImplementer)
+	// onLine runs in the goroutine that copies the standard output of claude,
+	// where require cannot stop the test, so it hands its error to the test.
+	goErr := make(chan error, 1)
+	transcript := &lines{onLine: func(got string) {
+		if got == first {
+			goErr <- os.WriteFile(filepath.Join(f.dir, "go"), nil, 0o600)
+		}
+	}}
+	inv.Transcript = transcript
+
+	res, err := newRuntime(f).Invoke(t.Context(), inv)
+
+	select {
+	case err := <-goErr:
+		require.NoError(t, err, "the transcript lets claude go on")
+	default:
+		require.Fail(t, "the transcript did not receive the first event alone")
+	}
+	require.NoError(t, err, "claude went on because the transcript received its first event before it ended")
+	require.Equal(t, first+successResult+"\n", transcript.String())
+	require.JSONEq(t, `{"status":"done","summary":"listo"}`, string(res.Report))
+}
+
+func TestRuntime_Invoke_TheLastResultEventCounts(t *testing.T) {
+	t.Parallel()
+	f := newFakeClaude(t)
+	f.respond(t, `{"type":"result","is_error":false,"result":"","structured_output":{"status":"blocked"},"usage":{"input_tokens":1,"output_tokens":1}}`+"\n"+
+		`{"type":"assistant"}`+"\n"+successOutput)
+
+	res, err := newRuntime(f).Invoke(t.Context(), invocation(t, driver.RoleImplementer))
+
+	require.NoError(t, err)
+	require.JSONEq(t, `{"status":"done","summary":"listo"}`, string(res.Report))
+	require.Equal(t, &driver.Tokens{Input: 1106, Output: 128}, res.Tokens)
+}
+
+func TestRuntime_Invoke_ATranscriptThatFailsDoesNotChangeTheResponse(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		stdout string
+		// exit is the exit code of claude.
+		exit      int
+		wantErr   bool
+		wantRetry bool
+	}{
+		{name: "a Report", stdout: successOutput},
+		{
+			name:      "a retryable error",
+			stdout:    `{"type":"result","subtype":"success","is_error":true,"api_error_status":529,"result":"Overloaded","usage":{"input_tokens":5,"output_tokens":6}}` + "\n",
+			exit:      1,
+			wantErr:   true,
+			wantRetry: true,
+		},
+		{name: "an output without a result", stdout: `{"type":"assistant"}` + "\n", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeClaude(t)
+			f.respond(t, tt.stdout)
+			if tt.exit != 0 {
+				f.fail(t, tt.exit, "")
+			}
+			inv := invocation(t, driver.RoleImplementer)
+			want, errWithoutTranscript := newRuntime(f).Invoke(t.Context(), inv)
+			inv.Transcript = failingWriter{}
+
+			got, err := newRuntime(f).Invoke(t.Context(), inv)
+
+			require.Equal(t, want, got)
+			require.Equal(t, tt.wantErr, err != nil, "error: %v", err)
+			require.Equal(t, fmt.Sprint(errWithoutTranscript), fmt.Sprint(err))
+			_, retry := errors.AsType[*driver.RetryableError](err)
+			require.Equal(t, tt.wantRetry, retry)
+		})
+	}
+}
+
+func TestRuntime_Invoke_KeepsTheTranscriptWhenTheProcessIsCut(t *testing.T) {
+	t.Parallel()
+	f := newFakeClaude(t)
+	first := `{"type":"assistant","message":{"content":[{"type":"text","text":"Leo el código."}]}}` + "\n"
+	f.write(t, "first", first)
+	f.respond(t, successOutput)
+	f.hang(t)
+	inv := invocation(t, driver.RoleImplementer)
+	transcript := &lines{}
+	inv.Transcript = transcript
+
+	// Real clock, as in TestRuntime_Invoke_CutsTheProcessWhenTheDeadlineOfTheContextExpires.
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	_, err := newRuntime(f).Invoke(ctx, inv)
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Equal(t, first, transcript.String(), "what claude wrote before the timeout")
 }
 
 func TestRuntime_Invoke_ReturnsTheAbsenceOfTokens(t *testing.T) {
@@ -245,6 +413,12 @@ func TestRuntime_Invoke_ReturnsTheErrorsOfTheExecutable(t *testing.T) {
 			stdout:  `{"type":"assistant","is_error":true,"result":"boom","usage":{"input_tokens":1,"output_tokens":2}}`,
 			exit:    1,
 			wantMsg: []string{"salida ilegible", "exit status 1"},
+		},
+		{
+			name: "a stream of events without a result",
+			stdout: `{"type":"system","subtype":"init"}` + "\n" +
+				`{"type":"assistant","message":{"content":[]}}` + "\n",
+			wantMsg: []string{"salida ilegible", "result"},
 		},
 		{
 			name:    "an empty object with a zero exit code",

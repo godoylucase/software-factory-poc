@@ -2,7 +2,9 @@ package driver_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -49,6 +51,9 @@ type fakeAttempt struct {
 	// test closes it, so a test fixes the order in which parallel tickets
 	// finish without depending on the clock.
 	hold chan struct{}
+	// before runs at the start of the Attempt, as something the agent does
+	// outside its worktree.
+	before func() error
 }
 
 // fakeRuntime is the runtime of the tests. It answers each invocation of a
@@ -186,6 +191,14 @@ func (r *fakeRuntime) Invoke(ctx context.Context, inv driver.Invocation) (driver
 	if err != nil {
 		return driver.Response{}, err
 	}
+	if inv.Transcript != nil {
+		_, _ = io.WriteString(inv.Transcript, fakeTranscript(inv.Brief))
+	}
+	if scripted.before != nil {
+		if err := scripted.before(); err != nil {
+			return driver.Response{}, err
+		}
+	}
 	if scripted.hold != nil {
 		select {
 		case <-scripted.hold:
@@ -238,6 +251,12 @@ func (r *fakeRuntime) Invoke(ctx context.Context, inv driver.Invocation) (driver
 		return driver.Response{}, ctx.Err()
 	}
 	return driver.Response{Report: []byte(scripted.report), Tokens: scripted.tokens}, nil
+}
+
+// fakeTranscript is what the fake runtime writes in the transcript of the
+// Attempt with brief: two events that tell the Attempt from the others.
+func fakeTranscript(brief string) string {
+	return fmt.Sprintf("{\"type\":\"system\",\"brief\":\"%x\"}\n{\"type\":\"assistant\"}\n", sha256.Sum256([]byte(brief)))
 }
 
 // agentGit runs git in dir as a misbehaving agent would, with a fixed

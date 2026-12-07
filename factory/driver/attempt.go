@@ -355,18 +355,25 @@ func (r *run) invoke(ctx context.Context, stage Stage, role Role, n int, dir, wo
 		return invoked{}, attemptErr(stage, n, "%v", err)
 	}
 	settings := r.cfg.Role(role, r.runtimeName)
+	tr := openTranscript(filepath.Join(dir, transcriptFile))
 	attemptCtx, cancel := context.WithTimeout(ctx, settings.Timeout)
 	res, invokeErr := r.runtime.Invoke(attemptCtx, Invocation{
-		Role:     role,
-		Brief:    brief,
-		Schema:   schema,
-		Model:    settings.Model,
-		Effort:   settings.Effort,
-		Timeout:  settings.Timeout,
-		Worktree: worktree,
+		Role:       role,
+		Brief:      brief,
+		Schema:     schema,
+		Model:      settings.Model,
+		Effort:     settings.Effort,
+		Timeout:    settings.Timeout,
+		Worktree:   worktree,
+		Transcript: tr,
 	})
 	timedOut := errors.Is(attemptCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
 	cancel()
+	if err := tr.close(); err != nil {
+		warning := fmt.Sprintf("no se pudo escribir el transcript del Attempt %d del Resume %d del %s (%v): el Attempt sigue igual",
+			n, r.resume, role, err)
+		r.measure(func(s *runSummary) { s.Warnings = append(s.Warnings, warning) })
+	}
 	if ctx.Err() != nil {
 		return invoked{}, stopErr(stage, n,
 			fmt.Sprintf("se canceló el Run mientras corría el %s: %v", role.title(), ctx.Err()),

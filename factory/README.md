@@ -208,19 +208,31 @@ Cada **Attempt** es una invocación headless de `claude -p` (adapter [`claudecli
 
 - El **Brief** entero, con el prompt del **Role**, va por la entrada estándar.
 - El modelo y el effort del **Role** salen de la config (`--model`, `--effort`), y el schema del **Report** va en `--json-schema`.
-- La salida es JSON (`--output-format json`). El **Report** es su `structured_output`, o su `result` si no lo trae; el **Driver** lo valida contra el schema por su cuenta. Los tokens de entrada suman los no cacheados, los de creación de caché y los leídos de caché. Si la salida no trae tokens, quedan en `null`.
-- Un exit code distinto de cero, una salida que no es JSON o una salida con `is_error` son una [falla `runtime`](#falla-runtime), distinta de un **Report** fuera de schema. El adapter lee la salida aunque el exit code sea distinto de cero y decide si reintentar:
+- La salida es un evento JSON por línea (`--output-format stream-json --verbose`): mensajes, tool calls y sus resultados. Cada línea va al [transcript del **Attempt**](#seguir-un-attempt-en-vivo) a medida que llega. El evento `"type": "result"` trae el **Report**, los tokens y el error; no siempre es la última línea (después pueden llegar eventos `system`) y, si llega más de uno, vale el último. El **Report** es su `structured_output`, o su `result` si no lo trae; el **Driver** lo valida contra el schema por su cuenta. Los tokens de entrada suman los no cacheados, los de creación de caché y los leídos de caché. Si el evento no trae tokens, quedan en `null`.
+- Un exit code distinto de cero, una salida sin evento `result` o un evento `result` con `is_error` son una [falla `runtime`](#falla-runtime), distinta de un **Report** fuera de schema. El adapter lee la salida aunque el exit code sea distinto de cero y decide si reintentar:
 
   | Salida de `claude` | Qué hace el **Driver** |
   | --- | --- |
-  | No es JSON (incluido un `claude` que no llega a arrancar o un error del adapter antes de lanzarlo), o es JSON pero no un objeto de resultado de `claude` (sin `"type": "result"`, como `null`, `{}` o `[]`) | Frena sin más **Attempts**, con el stderr de `claude`. |
-  | JSON con error y `api_error_status` 4xx distinto de 408 y 429 (por ejemplo, un modelo que no existe) | Frena sin más **Attempts**, con el `result` del JSON. |
-  | Cualquier otro error con JSON: 408, 429, 5xx o sin `api_error_status` | Reintenta mientras queden **Attempts**. |
+  | Sin un evento `result` legible (incluido un `claude` que no llega a arrancar, un error del adapter antes de lanzarlo o una salida que no es JSON) | Frena sin más **Attempts**, con el stderr de `claude`. |
+  | Evento `result` con error y `api_error_status` 4xx distinto de 408 y 429 (por ejemplo, un modelo que no existe) | Frena sin más **Attempts**, con el `result` del evento. |
+  | Cualquier otro error con evento `result`: 408, 429, 5xx o sin `api_error_status` | Reintenta mientras queden **Attempts**. |
 
-  Si la salida con error trae `usage`, sus tokens cuentan igual; sin salida JSON quedan en `null`.
+  Si el evento `result` con error trae `usage`, sus tokens cuentan igual; sin evento `result` quedan en `null`.
 - El timeout del **Role** lo aplica el **Driver** con el contexto de la invocación: cuando ese contexto termina, el adapter corta `claude` y todo lo que lanzó (corre en su propio grupo de procesos). El timeout cuenta como **Attempt** fallido con causa `timeout`, no `runtime`.
 - Permisos, como defensa extra (el control es el **Gate** de efectos laterales): nadie pregunta (`--permission-prompts none`); todos los **Roles** pueden usar skills, subagentes, `make` y `git status`, `diff`, `log`, `show` y `merge-base`, y tienen prohibidos commit, checkout, switch, reset, stash, merge, rebase, push y `gh`. El **Implementer** además edita archivos (`acceptEdits`). El **Reviewer** y el **PR Writer** no editan (`dontAsk`, sin `Edit` ni `Write`).
-- La sesión no se guarda (`--no-session-persistence`).
+- La sesión no se guarda (`--no-session-persistence`): el registro de lo que hizo el **Atomic Agent** es el transcript del **Attempt**.
+
+### Seguir un Attempt en vivo
+
+Cada **Attempt** escribe sus eventos (mensajes, tool calls y sus resultados) en `events.jsonl`, en su carpeta de [`.factory/`](#factory), a medida que ocurren. El **Driver** le pasa el destino al runtime: solo él conoce las carpetas de `.factory/`. Para seguir el **Attempt** que corre:
+
+```sh
+tail -f .factory/issue-<n>/attempts/resume-<r>/<attempt>/events.jsonl | jq .
+```
+
+Lo escrito queda en el archivo aunque el **Attempt** falle, se corte por timeout o termine sin evento `result`, así que sirve también para auditarlo después. Si el transcript no se puede crear o escribir, el **Driver** avisa en el **Run Summary** y el **Attempt** da el mismo resultado: el transcript nunca es un **Gate**. Solo el runtime `claude` escribe eventos.
+
+Decisión acordada (#105): el aviso de un transcript que falla va solo como warning del **Run Summary**, una vez por **Attempt** y al terminar ese **Attempt**; no hay aviso en vivo, porque cambiar los mensajes o el logging del **Driver** quedó fuera del alcance del #105. Quien sigue un **Attempt** en vivo nota la falla porque `events.jsonl` deja de crecer, o no existe; desde la primera escritura que falla, el **Driver** descarta el resto de los eventos de ese **Attempt**.
 
 ## Config
 
@@ -258,6 +270,7 @@ Para elegir la carpeta, el **Driver** solo mira qué carpetas existen, nunca lo 
     └── resume-<r>/                     # los Attempts de la invocación del Resume <r> (0 la primera)
         ├── implementation-<k>/         # cada Attempt del Implementer de un Direct Run
         │   ├── brief.md                # el Brief del Attempt
+        │   ├── events.jsonl            # el transcript en vivo del Attempt
         │   ├── report.json             # el Report crudo
         │   ├── tokens.json             # los tokens, o null
         │   └── gate/<target>.log       # el Gate del ticket

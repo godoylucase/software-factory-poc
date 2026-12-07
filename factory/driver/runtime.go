@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"io"
 	"time"
 )
 
@@ -50,6 +51,11 @@ type Invocation struct {
 	// context of Invoke, so a Runtime does not have to.
 	Timeout  time.Duration
 	Worktree string
+	// Transcript receives the events of the Attempt (messages, tool calls and
+	// their results) as they occur, one JSON object per line. Only the Driver
+	// knows where it goes. Its Write never fails: a transcript that cannot be
+	// written does not change the Attempt. nil discards the events.
+	Transcript io.Writer
 }
 
 // Response is what a Runtime returns for one Attempt.

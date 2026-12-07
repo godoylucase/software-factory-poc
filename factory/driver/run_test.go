@@ -297,6 +297,66 @@ func TestRun_InvokesTheImplementerInTheWorktreeOfTheRun(t *testing.T) {
 	require.Contains(t, string(inv.Schema), "behavior_changes")
 }
 
+func TestRun_KeepsTheTranscriptOfEachAttemptOfEveryRole(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.runtime.script(driver.RoleImplementer,
+		fakeAttempt{edits: featureEdits, report: `{"status":"done"}`},
+		fakeAttempt{edits: featureEdits, report: doneReport})
+
+	err := driver.Run(t.Context(), env.opts)
+
+	require.NoError(t, err)
+	attempts := filepath.Join(env.repo.dir, ".factory", "issue-42", "attempts", "resume-0")
+	entries, err := os.ReadDir(attempts)
+	require.NoError(t, err)
+	var dirs []string
+	for _, e := range entries {
+		// Only the folders of the Attempts keep a Brief.
+		if _, err := os.Stat(filepath.Join(attempts, e.Name(), "brief.md")); err == nil {
+			dirs = append(dirs, e.Name())
+		}
+	}
+	require.ElementsMatch(t, []string{"implementation-1", "implementation-2", "review-reviewer-1", "pr-pr_writer-1"}, dirs)
+	for _, dir := range dirs {
+		data, err := os.ReadFile(filepath.Join(attempts, dir, "events.jsonl")) //nolint:gosec // the test reads the audit it just made
+		require.NoError(t, err, dir)
+		brief, err := os.ReadFile(filepath.Join(attempts, dir, "brief.md")) //nolint:gosec // the test reads the audit it just made
+		require.NoError(t, err, dir)
+		require.Equal(t, fakeTranscript(string(brief)), string(data), "the events the runtime wrote in the Attempt %s", dir)
+	}
+}
+
+func TestRun_ATranscriptThatCannotBeWrittenDoesNotChangeTheAttempt(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	attempts := filepath.Join(env.repo.dir, ".factory", "issue-42", "attempts", "resume-0")
+	env.runtime.script(driver.RoleImplementer, fakeAttempt{
+		edits:  featureEdits,
+		report: doneReport,
+		// A folder where the transcript of the Reviewer goes makes it
+		// impossible to create.
+		before: func() error {
+			return os.MkdirAll(filepath.Join(attempts, "review-reviewer-1", "events.jsonl"), 0o750)
+		},
+	})
+
+	err := driver.Run(t.Context(), env.opts)
+
+	require.NoError(t, err)
+	require.False(t, runPullRequest(t, env).Draft, "the Run still reaches the pull request ready")
+	data := runSummaryJSON(t, env)
+	require.Contains(t, data.Attempts, reviewedBy("reviewer", 1, "ok"), "the Attempt of the Reviewer ends as it would with its transcript")
+	var warnings []string
+	for _, w := range data.Warnings {
+		if strings.Contains(w, "transcript") {
+			warnings = append(warnings, w)
+		}
+	}
+	require.Len(t, warnings, 1, "warns about the transcript of the Reviewer only: %v", data.Warnings)
+	require.Contains(t, warnings[0], filepath.Join("review-reviewer-1", "events.jsonl"))
+}
+
 // resolved returns path with its symbolic links resolved, as git lists it.
 func resolved(t *testing.T, path string) string {
 	t.Helper()

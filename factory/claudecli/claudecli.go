@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os/exec"
 	"slices"
@@ -125,10 +126,10 @@ func (r *Runtime) Invoke(ctx context.Context, inv driver.Invocation) (driver.Res
 	if err != nil {
 		return driver.Response{}, fmt.Errorf("claude (%s): %w", inv.Role, err)
 	}
-	args := make([]string, 0, 16+len(perms.allowed)+len(perms.disallowed))
+	args := make([]string, 0, 17+len(perms.allowed)+len(perms.disallowed))
 	args = append(args,
 		"-p",
-		"--output-format", "json",
+		"--output-format", "stream-json", "--verbose",
 		"--no-session-persistence",
 		"--model", inv.Model,
 		"--effort", inv.Effort,
@@ -149,25 +150,74 @@ func (r *Runtime) Invoke(ctx context.Context, inv driver.Invocation) (driver.Res
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = waitDelay
 	cmd.Stdin = strings.NewReader(inv.Brief)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
+	stdout := &events{transcript: inv.Transcript}
+	if stdout.transcript == nil {
+		stdout.transcript = io.Discard
+	}
+	var stderr bytes.Buffer
+	cmd.Stdout = stdout
 	cmd.Stderr = &stderr
 	runErr := cmd.Run()
+	stdout.flush()
 	if ctxErr := ctx.Err(); runErr != nil && ctxErr != nil {
 		return driver.Response{}, fmt.Errorf("claude (%s): se cortó el proceso: %w", inv.Role, ctxErr)
 	}
-	return parse(inv.Role, stdout.Bytes(), runErr, strings.TrimSpace(stderr.String()))
+	return parse(inv.Role, stdout.result, runErr, strings.TrimSpace(stderr.String()))
 }
 
-// resultType is the type of the output of `claude -p --output-format json`.
+// resultType is the type of the event that ends the output of
+// `claude -p --output-format stream-json`: the Report, the usage and the error.
 const resultType = "result"
 
-// output is the part of the output of `claude -p --output-format json` the
-// adapter reads.
+// events is the stdout of `claude -p --output-format stream-json`: one event
+// per line. It writes each line in the transcript as it arrives and keeps the
+// last result event, which is not always the last line.
+type events struct {
+	// transcript receives every line. Its errors are ignored: a transcript
+	// that cannot be written does not change the Attempt.
+	transcript io.Writer
+	// partial is the start of a line that has not ended yet.
+	partial []byte
+	// result is the last line whose type is resultType; nil if none came.
+	result []byte
+}
+
+func (e *events) Write(p []byte) (int, error) {
+	n := len(p)
+	for {
+		i := bytes.IndexByte(p, '\n')
+		if i < 0 {
+			e.partial = append(e.partial, p...)
+			return n, nil
+		}
+		e.partial = append(e.partial, p[:i+1]...)
+		e.line(e.partial)
+		e.partial = nil
+		p = p[i+1:]
+	}
+}
+
+// flush handles the last line of the output if it did not end with a newline.
+func (e *events) flush() {
+	if len(e.partial) > 0 {
+		e.line(e.partial)
+		e.partial = nil
+	}
+}
+
+func (e *events) line(line []byte) {
+	_, _ = e.transcript.Write(line)
+	var ev struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(line, &ev) == nil && ev.Type == resultType {
+		e.result = line
+	}
+}
+
+// output is the part of the result event of `claude -p --output-format
+// stream-json` the adapter reads.
 type output struct {
-	// Type is resultType in the output of a run of claude; any other output
-	// is unreadable.
-	Type    string `json:"type"`
 	Subtype string `json:"subtype"`
 	IsError bool   `json:"is_error"`
 	// APIErrorStatus is the HTTP status of the error of the API that ended
@@ -183,17 +233,17 @@ type output struct {
 	} `json:"usage"`
 }
 
-// parse reads the stdout of claude, which ended with runErr and stderr. An
-// output that is not a JSON object of type resultType (including null and {}),
-// or that is an error of the API with a status of
-// 4xx other than 408 and 429, is an error every Attempt would repeat; any
-// other error with a JSON output is a *driver.RetryableError. The Response of
-// an error carries the tokens of the output, if it has them.
-func parse(role driver.Role, stdout []byte, runErr error, stderr string) (driver.Response, error) {
+// parse reads result, the last result event of claude, which ended with runErr
+// and stderr. An output without a readable result event, or a result that is
+// an error of the API with a status of 4xx other than 408 and 429, is an error
+// every Attempt would repeat; any other error with a result event is a
+// *driver.RetryableError. The Response of an error carries the tokens of the
+// result, if it has them.
+func parse(role driver.Role, result []byte, runErr error, stderr string) (driver.Response, error) {
 	var out output
-	err := json.Unmarshal(stdout, &out)
-	if err == nil && out.Type != resultType {
-		err = fmt.Errorf("no es un resultado de claude (type %q)", out.Type)
+	err := errors.New("no trae un evento de tipo result")
+	if result != nil {
+		err = json.Unmarshal(result, &out)
 	}
 	if err != nil {
 		if runErr != nil {
