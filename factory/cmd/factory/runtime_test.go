@@ -40,8 +40,9 @@ func runFactory(t *testing.T, runtime string) string {
 	cmd := exec.CommandContext(t.Context(), "go", "run", ".", "-issue", "42", "-repo", dir, "-config", config) //nolint:gosec // the test chooses the arguments
 	// The environment of the child only: the test does not touch the one of
 	// its own process.
-	cmd.Env = make([]string, 0, len(os.Environ())+1)
-	for _, kv := range os.Environ() {
+	env := withoutRunMark(os.Environ())
+	cmd.Env = make([]string, 0, len(env)+1)
+	for _, kv := range env {
 		if !strings.HasPrefix(kv, "FACTORY_RUNTIME=") {
 			cmd.Env = append(cmd.Env, kv)
 		}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 
 	"github.com/godoylucase/event-handlers/factory/claudecli"
@@ -21,6 +22,12 @@ const usage = "uso: make factory ISSUE=<número de issue>"
 // among them: make exports every variable set on its command line. The Driver
 // removes them from its environment before it launches anything.
 var makeVars = []string{"MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES", "ISSUE"}
+
+// runMark is the variable the Driver leaves in its environment, with the issue
+// of the Run, so every process it launches inherits it. A Driver that finds it
+// was launched from inside a Run, by its Gate or one of its Atomic Agents, and
+// refuses to start.
+const runMark = "FACTORY_RUN"
 
 func main() {
 	os.Exit(run())
@@ -37,6 +44,14 @@ func newRuntime(name driver.RuntimeName, cfg driver.RuntimeConfig) (driver.Runti
 }
 
 func run() int {
+	// Before anything else: a Driver inside a Run would run its own Gate,
+	// whose tests may launch another Driver, and so on.
+	if mark := os.Getenv(runMark); mark != "" {
+		fmt.Fprintf(os.Stderr, "factory: ya hay un Driver corriendo para el issue #%s (%s=%s en el entorno) y un Run no puede lanzar otro. "+
+			"Si la variable quedó por error, borrala con `unset %s` y volvé a correr\n", mark, runMark, mark, runMark)
+		return 1
+	}
+
 	fs := flag.NewFlagSet("factory", flag.ContinueOnError)
 	issue := fs.Int("issue", 0, "número del issue del Run")
 	repo := fs.String("repo", ".", "checkout del repo sobre el que corre el Run")
@@ -60,6 +75,10 @@ func run() int {
 			fmt.Fprintf(os.Stderr, "factory: no se pudo borrar %s del entorno: %v\n", name, err)
 			return 1
 		}
+	}
+	if err := os.Setenv(runMark, strconv.Itoa(*issue)); err != nil {
+		fmt.Fprintf(os.Stderr, "factory: no se pudo poner %s en el entorno: %v\n", runMark, err)
+		return 1
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

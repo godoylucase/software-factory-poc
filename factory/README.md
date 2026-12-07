@@ -16,6 +16,12 @@ make factory ISSUE=<n>
 
 Compila y corre el **Driver** desde el código fuente sobre el issue `<n>`. Sin `ISSUE` (o con un valor que no es un número de issue) falla con un mensaje de uso. No forma parte de `make check`.
 
+### Un Run no lanza otro
+
+El **Driver** pone `FACTORY_RUN=<n>` en su entorno, así que la heredan todos los procesos que lanza: el **Gate**, los **Atomic Agents**, `git` y `gh`. Si al arrancar ya encuentra `FACTORY_RUN` con un valor, falla en el acto, antes de leer la config, tocar el repo o hablar con GitHub: dice que ya hay un **Driver** corriendo para el issue de la marca y que un **Run** no puede lanzar otro. Si la variable quedó en tu shell por error, borrala (`unset FACTORY_RUN`) y volvé a correr.
+
+Además borra de su entorno las variables que le pasa make (`MAKEFLAGS`, `MFLAGS`, `MAKELEVEL`, `MAKEOVERRIDES` e `ISSUE`), para que un `make` dentro del **Gate** no herede el `ISSUE` del **Run**.
+
 El exit code es 0 solo cuando el PR queda listo para review (o ya lo estaba). Si el **Run** frena, el mensaje dice la causa, el **Stage**, el **Attempt** y qué tenés que hacer.
 
 ## Preflight
