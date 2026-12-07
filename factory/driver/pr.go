@@ -41,7 +41,7 @@ func (r *run) finishPullRequest(ctx context.Context, worktree string, pr PullReq
 	if err := r.github.EditPullRequest(ctx, pr.Number, oneLine(report.Title), r.pullRequestBody(report)); err != nil {
 		return stageErr(StagePR, "no se pudo escribir el título y el cuerpo del PR %s: %v", pr.URL, err)
 	}
-	gate, err := runGate(ctx, worktree, r.cfg.Gate, filepath.Join(r.issueDir(), "pr", "gate"))
+	gate, err := runGate(ctx, worktree, r.cfg.Gate, filepath.Join(r.attemptsDir(), "pr", "gate"))
 	if err != nil {
 		return stageErr(StagePR, "%v", err)
 	}

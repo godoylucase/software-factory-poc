@@ -457,7 +457,7 @@ func TestBrief_TheImplementerOfATicketGetsTheSubIssueAndTheParent(t *testing.T) 
 	for _, other := range []string{"Ticket a", "Cuerpo de a.", "Ticket c", "Cuerpo de c.", "#101", "#103"} {
 		require.NotContains(t, brief, other, "no other ticket")
 	}
-	require.FileExists(t, filepath.Join(env.repo.dir, ".factory", "issue-42", "attempts", "ticket-102-1", "brief.md"), "keeps the audit of the Attempt")
+	require.FileExists(t, filepath.Join(env.repo.dir, ".factory", "issue-42", "attempts", "resume-0", "ticket-102-1", "brief.md"), "keeps the audit of the Attempt")
 }
 
 func TestBreakdown_TheTicketStartsFromTheTopOfTheIntegrationBranch(t *testing.T) {

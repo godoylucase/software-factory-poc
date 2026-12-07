@@ -121,7 +121,7 @@ type attempt struct {
 // record adds the Attempt to the Run Summary with outcome and, if it failed,
 // its failure.
 func (r *run) record(a attempt, outcome attemptOutcome, failure *attemptFailure) {
-	rec := attemptRecord{Stage: a.round.stage, Attempt: a.n, Role: a.round.role, Outcome: outcome}
+	rec := attemptRecord{Stage: a.round.stage, Resume: r.resume, Attempt: a.n, Role: a.round.role, Outcome: outcome}
 	if a.round.ticket != nil {
 		rec.Ticket = a.round.ticket.Number
 	}
@@ -208,7 +208,7 @@ func (r *run) runAttempt(ctx context.Context, round attemptRound, worktree strin
 	if err != nil {
 		return nil, stageErr(round.stage, "%v", err)
 	}
-	dir := filepath.Join(r.issueDir(), "attempts", fmt.Sprintf("%s-%d", round.audit, n))
+	dir := filepath.Join(r.attemptsDir(), fmt.Sprintf("%s-%d", round.audit, n))
 	inv, err := r.invoke(ctx, round.stage, round.role, n, dir, worktree, brief, def.Schema)
 	if err != nil {
 		return nil, err
@@ -301,7 +301,7 @@ func (r *run) exhausted(stage Stage, role Role, maxAttempts int, failed attemptF
 		fmt.Sprintf("se agotaron los %d Attempts del %s; el último falló por `%s`: %s", maxAttempts, role.title(), failed.cause, failed.detail),
 		fmt.Sprintf("revisá el worktree %s, que queda para auditar, y la auditoría de cada Attempt en %s; "+
 			"destrabá la causa y volvé a correr `make factory ISSUE=%d` para retomar el Run",
-			worktree, filepath.Join(r.issueDir(), "attempts"), r.issue.Number)))
+			worktree, r.attemptsDir(), r.issue.Number)))
 }
 
 // runtimeFailed is the error of a Run that stops in Attempt n of stage
@@ -372,7 +372,7 @@ func (r *run) invoke(ctx context.Context, stage Stage, role Role, n int, dir, wo
 			fmt.Sprintf("se canceló el Run mientras corría el %s: %v", role.title(), ctx.Err()),
 			fmt.Sprintf("volvé a correr `make factory ISSUE=%d` para retomar el Run", r.issue.Number))
 	}
-	r.measure(func(s *runSummary) { s.addTokens(role, r.runtimeName, settings.Model, n, res.Tokens) })
+	r.measure(func(s *runSummary) { s.addTokens(role, r.runtimeName, settings.Model, r.resume, n, res.Tokens) })
 	tokens, err := json.Marshal(res.Tokens)
 	if err != nil {
 		return invoked{}, err

@@ -3,6 +3,8 @@ package driver_test
 import (
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -65,7 +67,7 @@ var fixesGate = fakeAttempt{edits: map[string]string{"Makefile": scriptedMakefil
 // integrationAttempt is the record of Attempt n of the Implementer of #101,
 // ticket a, in the integration with outcome and, if it failed, cause.
 func integrationAttempt(n int, outcome, cause string) map[string]any {
-	a := map[string]any{"stage": "integration", "ticket": float64(101), "attempt": float64(n), "role": "implementer", "outcome": outcome}
+	a := map[string]any{"stage": "integration", "ticket": float64(101), "resume": float64(0), "attempt": float64(n), "role": "implementer", "outcome": outcome}
 	if cause != "" {
 		a["cause"] = cause
 	}
@@ -753,30 +755,57 @@ func TestBrief_TheFailureConflictCarriesTheFilesAndTheSHAsOfBothSides(t *testing
 
 func TestBrief_TheFailureGateAfterTheMergeCarriesTheLog(t *testing.T) {
 	t.Parallel()
-	var brief string
-	synctest.Test(t, func(t *testing.T) {
-		env := newPreflightEnv(t)
-		env.setConcurrency(t, 2)
-		writeTickets(t, env, ticketsJSON(ticket("a"), ticket("b")))
-		a, b := make(chan struct{}), make(chan struct{})
-		env.runtime.scriptTicket(101,
-			held(ticketDoneWith("a", map[string]string{"Makefile": gateRedWithB}), a),
-			fixesGate)
-		env.runtime.scriptTicket(102, held(ticketDone("b"), b))
 
-		require.NoError(t, runBThenA(t, env, a, b))
+	tests := []struct {
+		name string
+		// taken are the folders of attempts/ of earlier invocations that the
+		// Run Summary does not know about.
+		taken []string
+		// wantResume is the folder of attempts/ of this invocation.
+		wantResume string
+	}{
+		{name: "in the first invocation", wantResume: "resume-0"},
+		{name: "in a Resume", taken: []string{"resume-0"}, wantResume: "resume-1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var brief, log, logPath string
+			synctest.Test(t, func(t *testing.T) {
+				env := newPreflightEnv(t)
+				env.setConcurrency(t, 2)
+				writeTickets(t, env, ticketsJSON(ticket("a"), ticket("b")))
+				attempts := filepath.Join(env.repo.dir, ".factory", "issue-42", "attempts")
+				for _, dir := range tt.taken {
+					require.NoError(t, os.MkdirAll(filepath.Join(attempts, dir), 0o750))
+				}
+				a, b := make(chan struct{}), make(chan struct{})
+				env.runtime.scriptTicket(101,
+					held(ticketDoneWith("a", map[string]string{"Makefile": gateRedWithB}), a),
+					fixesGate)
+				env.runtime.scriptTicket(102, held(ticketDone("b"), b))
 
-		invs := env.runtime.received(driver.RoleImplementer)
-		require.Len(t, invs, 3)
-		brief = invs[2].Brief
-	})
+				require.NoError(t, runBThenA(t, env, a, b))
 
-	require.Contains(t, section(t, brief, "Attempt"), "1 de 2")
-	failure := section(t, brief, "Falla")
-	require.Contains(t, failure, "Falla `gate`")
-	require.Contains(t, failure, "`make check`")
-	require.Contains(t, failure, "check: algo salió mal", "the end of the log")
-	require.Contains(t, failure, "Hace el ticket a.", "the previous Report")
+				invs := env.runtime.received(driver.RoleImplementer)
+				require.Len(t, invs, 3)
+				brief = invs[2].Brief
+				logPath = filepath.Join(attempts, tt.wantResume, "ticket-101-merge", "gate", "check.log")
+				data, err := os.ReadFile(logPath) //nolint:gosec // the test reads the audit the Driver made
+				require.NoError(t, err, "keeps the log of the Gate after the merge in the folder of the invocation")
+				log = string(data)
+			})
+
+			require.Contains(t, log, "check: algo salió mal")
+			require.Contains(t, section(t, brief, "Attempt"), "1 de 2")
+			failure := section(t, brief, "Falla")
+			require.Contains(t, failure, "Falla `gate`")
+			require.Contains(t, failure, "`make check`")
+			require.Contains(t, failure, "Log completo: `"+logPath+"`", "points to the log in the folder of the invocation")
+			require.Contains(t, failure, "check: algo salió mal", "the end of the log")
+			require.Contains(t, failure, "Hace el ticket a.", "the previous Report")
+		})
+	}
 }
 
 func TestBrief_PromptOfTheImplementerExplainsTheFailureConflict(t *testing.T) {

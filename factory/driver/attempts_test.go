@@ -72,14 +72,14 @@ func gateFailure(attempt int) []string {
 		"`gate`",
 		"make test-integration",
 		"test-integration: algo salió mal",
-		filepath.Join(".factory", "issue-42", "attempts", fmt.Sprintf("implementation-%d", attempt), "gate", "test-integration.log"),
+		filepath.Join(".factory", "issue-42", "attempts", "resume-0", fmt.Sprintf("implementation-%d", attempt), "gate", "test-integration.log"),
 		`"summary": "Agrega feature.go con su test."`,
 	}
 }
 
 // failedAttempt is the record of a failed Attempt of the Implementer.
 func failedAttempt(n int, cause string) map[string]any {
-	return map[string]any{"stage": "implementation", "attempt": float64(n), "role": "implementer", "outcome": "failed", "cause": cause}
+	return map[string]any{"stage": "implementation", "resume": float64(0), "attempt": float64(n), "role": "implementer", "outcome": "failed", "cause": cause}
 }
 
 // failedGate is the record of an Attempt of the Implementer with the Gate red
@@ -92,7 +92,7 @@ func failedGate(n int) map[string]any {
 
 // attemptWith is the record of an Attempt of the Implementer with outcome.
 func attemptWith(n int, outcome string) map[string]any {
-	return map[string]any{"stage": "implementation", "attempt": float64(n), "role": "implementer", "outcome": outcome}
+	return map[string]any{"stage": "implementation", "resume": float64(0), "attempt": float64(n), "role": "implementer", "outcome": outcome}
 }
 
 // TestRun_AttemptsOfTheImplementer is the table of scenarios of the Attempts

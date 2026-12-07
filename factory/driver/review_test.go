@@ -49,11 +49,11 @@ var implementationDone = fakeAttempt{edits: featureEdits, report: doneReport}
 
 // prWritten is the record of the Attempt of the PR Writer that writes the
 // pull request.
-var prWritten = map[string]any{"stage": "pr", "attempt": float64(1), "role": "pr_writer", "outcome": "ok"}
+var prWritten = map[string]any{"stage": "pr", "resume": float64(0), "attempt": float64(1), "role": "pr_writer", "outcome": "ok"}
 
 // reviewedBy returns the record of Attempt n of role in the Stage of review.
 func reviewedBy(role string, n int, outcome string) map[string]any {
-	return map[string]any{"stage": "review", "attempt": float64(n), "role": role, "outcome": outcome}
+	return map[string]any{"stage": "review", "resume": float64(0), "attempt": float64(n), "role": role, "outcome": outcome}
 }
 
 // failedReview returns the record of Attempt n of role in the Stage of
@@ -149,7 +149,7 @@ func TestReview_InvokesTheReviewerWithTheFixedPointAndTheIssue(t *testing.T) {
 	require.Contains(t, section(t, inv.Brief, "Falla"), "Ninguna")
 	pointers := section(t, inv.Brief, "Context pointers")
 	require.Less(t, strings.Index(pointers, "`AGENTS.md`"), strings.Index(pointers, "`CODING_STANDARDS.md`"))
-	dir := filepath.Join(env.repo.dir, ".factory", "issue-42", "attempts", "review-reviewer-1")
+	dir := filepath.Join(env.repo.dir, ".factory", "issue-42", "attempts", "resume-0", "review-reviewer-1")
 	brief, err := os.ReadFile(filepath.Join(dir, "brief.md")) //nolint:gosec // the test reads the audit it just made
 	require.NoError(t, err)
 	require.Equal(t, inv.Brief, string(brief), "keeps the audit of the Reviewer")

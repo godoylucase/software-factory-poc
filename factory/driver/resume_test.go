@@ -2,6 +2,7 @@ package driver_test
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -271,7 +272,7 @@ func TestResume_RecreatesTheWorktreeFromTheBranch(t *testing.T) {
 	err := driver.Run(t.Context(), env.opts)
 
 	require.NoError(t, err)
-	require.Equal(t, []map[string]any{reviewedBy("reviewer", 1, "ok")},
+	require.Equal(t, []map[string]any{withResume(reviewedBy("reviewer", 1, "ok"), 1)},
 		slices.DeleteFunc(resumeSummaryOf(t, env).Attempts, func(a map[string]any) bool {
 			return a["role"] != "reviewer" || a["outcome"] == "blocked"
 		}), "the Reviewer finds a clean worktree: the untracked file is gone")
@@ -319,4 +320,159 @@ func TestResume_RunSummaryStartsOverIfThePreviousOneCannotBeRead(t *testing.T) {
 		return strings.Contains(w, "Run Summary anterior")
 	}), "warns: %v", summary.Warnings)
 	require.Equal(t, 0, resumeSummaryOf(t, env).Resumes)
+}
+
+// auditFiles returns the content of every file the Driver wrote under the
+// folder of the issue, by path relative to it: all of it but the worktrees,
+// which are not audit.
+func auditFiles(t *testing.T, env *preflightEnv) map[string]string {
+	t.Helper()
+	root := filepath.Join(env.repo.dir, ".factory", "issue-42")
+	files := map[string]string{}
+	require.NoError(t, filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if rel == "worktrees" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		data, err := os.ReadFile(path) //nolint:gosec // the test reads the audit the Driver made
+		if err != nil {
+			return err
+		}
+		files[rel] = string(data)
+		return nil
+	}))
+	return files
+}
+
+// TestResume_KeepsTheAuditOfEveryInvocation runs an Implementer that uses up
+// its Attempts with the Gate red and reports no tokens, and then a Resume in
+// which it is done and the Reviewer reports no tokens: the Resume writes its
+// own audit, the preflight and the final Gate included, and the Run Summary
+// says which invocation each Attempt belongs to.
+func TestResume_KeepsTheAuditOfEveryInvocation(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// unreadable replaces the Run Summary of the first invocation with
+		// one the Resume cannot read.
+		unreadable bool
+		// wantFirst are the Attempts of the first invocation the Resume keeps
+		// in the Run Summary.
+		wantFirst []map[string]any
+	}{
+		{
+			name: "with the previous Run Summary",
+			wantFirst: []map[string]any{
+				withResume(failedGate(1), 0), withResume(failedGate(2), 0), withResume(failedGate(3), 0),
+			},
+		},
+		{name: "when the previous Run Summary cannot be read", unreadable: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			env := newPreflightEnv(t)
+			env.runtime.script(driver.RoleImplementer, gateRed, gateRed, gateRed)
+			require.Error(t, driver.Run(t.Context(), env.opts), "the first invocation uses up the Attempts")
+			first := auditFiles(t, env)
+			require.Contains(t, first, filepath.Join("attempts", "resume-0", "implementation-1", "brief.md"))
+			require.Contains(t, first, filepath.Join("preflight", "1", "check.log"))
+			require.Contains(t, runSummaries(env)[0], "| 0 | implementation | #42 | 1 | implementer | failed |",
+				"the readable block says the Resume of each Attempt")
+			if tt.unreadable {
+				require.NoError(t, env.github.UpsertComment(t.Context(), issueNumber, summaryMarker, summaryMarker+"\nroto, sin JSON"))
+			}
+			freshRuntime(env).script(driver.RoleImplementer,
+				fakeAttempt{edits: featureEdits, report: doneReport, tokens: &driver.Tokens{Input: 7, Output: 1}})
+
+			require.NoError(t, driver.Run(t.Context(), env.opts))
+
+			second := auditFiles(t, env)
+			for path, content := range first {
+				require.Equal(t, content, second[path], "the Resume keeps %s of the first invocation", path)
+			}
+			resumed := filepath.Join("attempts", "resume-1", "implementation-1")
+			require.JSONEq(t, `{"input": 7, "output": 1}`, second[filepath.Join(resumed, "tokens.json")],
+				"the Resume writes its Attempt in a folder of its own")
+			require.Equal(t, doneReport, second[filepath.Join(resumed, "report.json")])
+			require.Contains(t, second, filepath.Join("preflight", "2", "check.log"), "the preflight of the Resume has a folder of its own")
+			require.Contains(t, second, filepath.Join("attempts", "resume-1", "pr", "gate", "check.log"),
+				"the final Gate of the Resume goes to the folder of the Resume")
+
+			summary := runSummaryJSON(t, env)
+			require.Equal(t, append(tt.wantFirst,
+				withResume(attemptWith(1, "ok"), 1),
+				withResume(reviewedBy("reviewer", 1, "ok"), 1),
+				withResume(prWritten, 1),
+			), summary.Attempts, "the Run Summary tells the Attempts of each invocation apart")
+			require.Contains(t, runSummaries(env)[0], "| 1 | implementation | #42 | 1 | implementer | ok |")
+			require.Equal(t, 1, resumeSummaryOf(t, env).Resumes)
+			require.Contains(t, summary.Warnings,
+				"el runtime claude no informó los tokens del Attempt 1 del Resume 1 del reviewer: sus tokens quedan en null",
+				"the warning says the Resume of the Attempt of the Resume")
+			if tt.unreadable {
+				require.True(t, slices.ContainsFunc(summary.Warnings, func(w string) bool {
+					return strings.HasSuffix(w, "la medición arranca de cero, salvo el número de Resume, que sigue al de las carpetas de attempts/")
+				}), "the warning says the Resume does not start over: %v", summary.Warnings)
+			} else {
+				require.Contains(t, summary.Warnings,
+					"el runtime claude no informó los tokens del Attempt 1 del Resume 0 del implementer: sus tokens quedan en null",
+					"the warning says the Resume of the Attempt")
+			}
+		})
+	}
+}
+
+// withResume is record with the number of the Resume of its invocation.
+func withResume(record map[string]any, resume int) map[string]any {
+	out := maps.Clone(record)
+	out["resume"] = float64(resume)
+	return out
+}
+
+func TestResume_PointsToTheAuditOfItsInvocation(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.runtime.script(driver.RoleImplementer, gateRed, gateRed, gateRed)
+	attempts := filepath.Join(env.repo.dir, ".factory", "issue-42", "attempts")
+	require.ErrorContains(t, driver.Run(t.Context(), env.opts), filepath.Join(attempts, "resume-0"))
+	rt := freshRuntime(env)
+	rt.script(driver.RoleImplementer, gateRed, gateRed, gateRed)
+
+	err := driver.Run(t.Context(), env.opts)
+
+	require.ErrorContains(t, err, filepath.Join(attempts, "resume-1"), "the exit message points to the audit of the Resume")
+	require.Contains(t, rt.received(driver.RoleImplementer)[1].Brief,
+		filepath.Join(attempts, "resume-1", "implementation-1", "gate", "test-integration.log"),
+		"the Falla points to the log of the Attempt of the Resume")
+}
+
+func TestResume_ReadsARunSummaryWithoutTheResumeOfItsAttempts(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.runtime.script(driver.RoleImplementer, gateRed, gateRed, gateRed)
+	require.Error(t, driver.Run(t.Context(), env.opts))
+	// The Run Summary of a Driver that did not record the Resume of each
+	// Attempt.
+	legacy := strings.ReplaceAll(runSummaries(env)[0], `"resume": 0,`, "")
+	require.NotContains(t, legacy, `"resume"`)
+	require.NoError(t, env.github.UpsertComment(t.Context(), issueNumber, summaryMarker, legacy))
+	freshRuntime(env).script(driver.RoleImplementer, implementationDone)
+
+	require.NoError(t, driver.Run(t.Context(), env.opts))
+
+	summary := resumeSummaryOf(t, env)
+	require.Equal(t, 1, summary.Resumes, "accumulates the previous Run Summary")
+	require.Len(t, summary.Attempts, 6)
+	require.Equal(t, withResume(attemptWith(1, "ok"), 1), summary.Attempts[3])
 }

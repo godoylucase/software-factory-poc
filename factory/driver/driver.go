@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"sync"
 )
@@ -45,6 +46,9 @@ type run struct {
 	// parallel: see measure.
 	summaryMu sync.Mutex
 	summary   *runSummary
+	// resume is the number of the Resume of this invocation, 0 for the first
+	// one: its Attempts keep their audit under attemptsDir.
+	resume int
 	// worktreesMu serializes the git commands that create and remove
 	// worktrees and branches in repoDir, which the tickets in parallel share.
 	worktreesMu sync.Mutex
@@ -56,6 +60,29 @@ type run struct {
 
 func (r *run) issueDir() string {
 	return filepath.Join(r.repoDir, ".factory", fmt.Sprintf("issue-%d", r.issue.Number))
+}
+
+// attemptsDir is the folder of the audit of the Attempts of this invocation.
+func (r *run) attemptsDir() string {
+	return resumeDir(r.issueDir(), r.resume)
+}
+
+func resumeDir(issueDir string, resume int) string {
+	return filepath.Join(issueDir, "attempts", fmt.Sprintf("resume-%d", resume))
+}
+
+// firstFree returns the first number from from on whose folder dir does not
+// exist yet. It only looks at which folders exist, never at what they hold.
+func firstFree(from int, dir func(int) string) int {
+	n := from
+	// Any other error of Stat also ends the search: the folder cannot be told
+	// apart, and writing the audit there fails the Run anyway.
+	for {
+		if _, err := os.Stat(dir(n)); err != nil {
+			return n
+		}
+		n++
+	}
 }
 
 func (r *run) branch() string {

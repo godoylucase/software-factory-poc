@@ -150,8 +150,8 @@ func TestRun_RunSummary(t *testing.T) {
 	require.Equal(t, "direct", data.Mode)
 	require.Equal(t, []int{42}, data.Tickets)
 	require.Equal(t, []map[string]any{
-		{"stage": "implementation", "attempt": float64(1), "role": "implementer", "outcome": "ok"},
-		{"stage": "review", "attempt": float64(1), "role": "reviewer", "outcome": "ok"},
+		{"stage": "implementation", "resume": float64(0), "attempt": float64(1), "role": "implementer", "outcome": "ok"},
+		{"stage": "review", "resume": float64(0), "attempt": float64(1), "role": "reviewer", "outcome": "ok"},
 		prWritten,
 	}, data.Attempts)
 	require.Equal(t, map[string]any{
@@ -257,7 +257,7 @@ func TestRun_KeepsTheAuditOfEachAttempt(t *testing.T) {
 	err := driver.Run(t.Context(), env.opts)
 
 	require.NoError(t, err)
-	dir := filepath.Join(env.repo.dir, ".factory", "issue-42", "attempts", "implementation-1")
+	dir := filepath.Join(env.repo.dir, ".factory", "issue-42", "attempts", "resume-0", "implementation-1")
 	read := func(name string) string {
 		t.Helper()
 		data, err := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // the test reads the audit it just made

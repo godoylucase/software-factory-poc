@@ -144,7 +144,11 @@ func checkGateOnBase(ctx context.Context, repoDir string, issue int, gate GateCo
 	}
 	defer func() { _ = removeWorktree(context.WithoutCancel(ctx), repoDir, worktree) }()
 
-	failure, err := runGate(ctx, worktree, gate, filepath.Join(issueDir, "preflight"))
+	// The preflight runs before the Run Summary says the Resume of this
+	// invocation: its logs go to the first folder of preflight/ no other
+	// start took.
+	logDir := func(n int) string { return filepath.Join(issueDir, "preflight", strconv.Itoa(n)) }
+	failure, err := runGate(ctx, worktree, gate, logDir(firstFree(1, logDir)))
 	if err != nil {
 		return "", preflightErr("%v", err)
 	}

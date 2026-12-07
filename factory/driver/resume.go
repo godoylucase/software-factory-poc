@@ -101,12 +101,21 @@ func (r *run) driverCommits(ctx context.Context) ([]driverCommit, error) {
 	return out, nil
 }
 
-// loadSummary returns the Run Summary of this start: the previous one of the
-// issue with one more Resume, or fresh. It reads the previous comment only
-// to accumulate the measurement; if it cannot, it warns and starts over,
-// because the measurement is never a Gate. The mode and the tickets are the
-// ones of fresh.
+// loadSummary returns the Run Summary of this start, from previousSummary,
+// and sets the Resume of this invocation with claimAudit.
 func (r *run) loadSummary(ctx context.Context, out io.Writer, fresh *runSummary) *runSummary {
+	s := r.previousSummary(ctx, out, fresh)
+	r.claimAudit(s)
+	return s
+}
+
+// previousSummary returns the previous Run Summary of the issue with one
+// more Resume, or fresh if there is none. It reads the previous comment only
+// to accumulate the measurement; if it cannot, it warns and starts over from
+// fresh, because the measurement is never a Gate: only the Resume follows
+// the folders of attempts/ (see claimAudit). The mode and the tickets are the
+// ones of fresh.
+func (r *run) previousSummary(ctx context.Context, out io.Writer, fresh *runSummary) *runSummary {
 	body, ok, err := r.github.FindComment(ctx, r.issue.Number, summaryMarker)
 	if err == nil && !ok {
 		return fresh
@@ -116,7 +125,8 @@ func (r *run) loadSummary(ctx context.Context, out io.Writer, fresh *runSummary)
 		prev, err = parseSummary(body)
 	}
 	if err != nil {
-		warning := fmt.Sprintf("no se pudo leer el Run Summary anterior (%v): la medición arranca de cero", err)
+		warning := fmt.Sprintf("no se pudo leer el Run Summary anterior (%v): la medición arranca de cero, "+
+			"salvo el número de Resume, que sigue al de las carpetas de attempts/", err)
 		fresh.Warnings = append(fresh.Warnings, warning)
 		_, _ = fmt.Fprintf(out, "aviso: %s\n", warning)
 		return fresh
@@ -124,4 +134,14 @@ func (r *run) loadSummary(ctx context.Context, out io.Writer, fresh *runSummary)
 	prev.Resumes++
 	prev.Mode, prev.Tickets = fresh.Mode, fresh.Tickets
 	return prev
+}
+
+// claimAudit sets the Resume of this invocation: the Resumes of s, or the
+// first one after it whose audit folder does not exist yet, so an invocation
+// never writes over the audit of another one even when the previous Run
+// Summary could not be read. It only looks at which folders exist, never at
+// what they hold, and the Resumes of s follow it.
+func (r *run) claimAudit(s *runSummary) {
+	resume := firstFree(s.Resumes, func(n int) string { return resumeDir(r.issueDir(), n) })
+	r.resume, s.Resumes = resume, resume
 }

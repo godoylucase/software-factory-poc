@@ -75,6 +75,11 @@ type ticketQuestions struct {
 // attemptRecord is one Attempt of a Stage.
 type attemptRecord struct {
 	Stage Stage `json:"stage"`
+	// Resume is the number of the Resume of the invocation of the Driver that
+	// ran the Attempt, 0 for the first one: its audit is under
+	// attempts/resume-<Resume>/. A Run Summary of a Driver that did not record
+	// it reads as 0.
+	Resume int `json:"resume"`
 	// Ticket is the sub-issue of the Attempt in a Run with a Breakdown; it is
 	// left out in a Direct Run and in the review and PR Stages.
 	Ticket  int            `json:"ticket,omitempty"`
@@ -176,9 +181,9 @@ func (s *runSummary) exit(err error) {
 	s.Exits = append(s.Exits, record)
 }
 
-// addTokens adds the tokens of one Attempt of role. nil tokens make the totals
-// of role unknown (null), with a warning.
-func (s *runSummary) addTokens(role Role, runtime RuntimeName, model string, attempt int, tokens *Tokens) {
+// addTokens adds the tokens of Attempt attempt of role in the Resume resume.
+// nil tokens make the totals of role unknown (null), with a warning.
+func (s *runSummary) addTokens(role Role, runtime RuntimeName, model string, resume, attempt int, tokens *Tokens) {
 	i := -1
 	for k, rt := range s.Tokens {
 		if rt.Role == role && rt.Runtime == runtime && rt.Model == model {
@@ -194,7 +199,8 @@ func (s *runSummary) addTokens(role Role, runtime RuntimeName, model string, att
 	if tokens == nil {
 		if rt.Input != nil {
 			s.Warnings = append(s.Warnings, fmt.Sprintf(
-				"el runtime %s no informó los tokens del Attempt %d del %s: sus tokens quedan en null", runtime, attempt, role))
+				"el runtime %s no informó los tokens del Attempt %d del Resume %d del %s: sus tokens quedan en null",
+				runtime, attempt, resume, role))
 		}
 		rt.Input, rt.Output = nil, nil
 		return
@@ -228,7 +234,7 @@ func (s *runSummary) render() (string, error) {
 	if len(s.Attempts) == 0 {
 		b.WriteString("Todavía ninguno.\n\n")
 	} else {
-		b.WriteString("| Stage | Ticket | Attempt | Role | Resultado | Causa |\n| --- | --- | --- | --- | --- | --- |\n")
+		b.WriteString("| Resume | Stage | Ticket | Attempt | Role | Resultado | Causa |\n| --- | --- | --- | --- | --- | --- | --- |\n")
 		for _, a := range s.Attempts {
 			cause := string(a.Cause)
 			if a.Target != "" {
@@ -238,7 +244,7 @@ func (s *runSummary) render() (string, error) {
 			if a.Ticket != 0 {
 				ticket = a.Ticket
 			}
-			fmt.Fprintf(&b, "| %s | #%d | %d | %s | %s | %s |\n", a.Stage, ticket, a.Attempt, a.Role, a.Outcome, cause)
+			fmt.Fprintf(&b, "| %d | %s | #%d | %d | %s | %s | %s |\n", a.Resume, a.Stage, ticket, a.Attempt, a.Role, a.Outcome, cause)
 		}
 		b.WriteString("\n")
 	}

@@ -75,7 +75,7 @@ func TestPR_TheDriverWritesThePullRequestAndMarksItReady(t *testing.T) {
 	require.GreaterOrEqual(t, edit, 0, writes)
 	require.Less(t, edit, ready, "edits the pull request before marking it ready")
 
-	gateLog := filepath.Join(env.repo.dir, ".factory", "issue-42", "pr", "gate", "check.log")
+	gateLog := filepath.Join(env.repo.dir, ".factory", "issue-42", "attempts", "resume-0", "pr", "gate", "check.log")
 	log, err := os.ReadFile(gateLog) //nolint:gosec // the test reads the audit the Driver made
 	require.NoError(t, err, "runs the Gate one last time")
 	require.Contains(t, string(log), "check: verde")
@@ -108,7 +108,7 @@ func TestPR_InvokesThePRWriterWithTheIssueTheFixedPointAndTheBehaviorChanges(t *
 	pointers := section(t, inv.Brief, "Context pointers")
 	require.Less(t, strings.Index(pointers, "`AGENTS.md`"), strings.Index(pointers, "`CODING_STANDARDS.md`"))
 
-	dir := filepath.Join(env.repo.dir, ".factory", "issue-42", "attempts", "pr-pr_writer-1")
+	dir := filepath.Join(env.repo.dir, ".factory", "issue-42", "attempts", "resume-0", "pr-pr_writer-1")
 	brief, err := os.ReadFile(filepath.Join(dir, "brief.md")) //nolint:gosec // the test reads the audit it just made
 	require.NoError(t, err)
 	require.Equal(t, inv.Brief, string(brief), "keeps the audit of the PR Writer")
@@ -140,7 +140,7 @@ func TestBrief_PromptOfThePRWriter(t *testing.T) {
 // prAttempt is the record of Attempt n of the PR Writer with outcome and, if
 // it failed, cause.
 func prAttempt(n int, outcome, cause string) map[string]any {
-	a := map[string]any{"stage": "pr", "attempt": float64(n), "role": "pr_writer", "outcome": outcome}
+	a := map[string]any{"stage": "pr", "resume": float64(0), "attempt": float64(n), "role": "pr_writer", "outcome": outcome}
 	if cause != "" {
 		a["cause"] = cause
 	}

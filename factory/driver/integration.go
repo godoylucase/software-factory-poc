@@ -104,7 +104,7 @@ func (r *run) mergeTip(ctx context.Context, in *integration, report implementerR
 	if err := in.readHead(ctx); err != nil {
 		return "", err
 	}
-	logDir := filepath.Join(r.issueDir(), "attempts", fmt.Sprintf("ticket-%d-merge", in.ticket.Number), "gate")
+	logDir := filepath.Join(r.attemptsDir(), fmt.Sprintf("ticket-%d-merge", in.ticket.Number), "gate")
 	gate, err := runGate(ctx, in.worktree, r.cfg.Gate, logDir)
 	if err != nil {
 		return "", stageErr(StageIntegration, "%v", err)
