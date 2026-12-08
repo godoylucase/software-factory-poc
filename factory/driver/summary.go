@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
 	"time"
 )
@@ -314,15 +313,15 @@ func countOrNull(n *int) string {
 	return fmt.Sprint(*n)
 }
 
-// publish creates or updates the Run Summary comment of the issue. The
-// measurement is never a Gate: if it cannot publish, it warns on out and the
-// Run goes on.
-func (s *runSummary) publish(ctx context.Context, gh GitHub, out io.Writer) {
-	body, err := s.render()
+// publishSummary creates or updates the Run Summary comment of the issue.
+// The measurement is never a Gate: if it cannot publish, it warns on the log
+// and the Run goes on.
+func (r *run) publishSummary(ctx context.Context) {
+	body, err := r.summary.render()
 	if err == nil {
-		err = gh.UpsertComment(ctx, s.Issue, summaryMarker, body)
+		err = r.github.UpsertComment(ctx, r.summary.Issue, summaryMarker, body)
 	}
 	if err != nil {
-		_, _ = fmt.Fprintf(out, "aviso: no se pudo publicar el Run Summary en el issue #%d (%v); el Run sigue\n", s.Issue, err)
+		r.log.WarnContext(ctx, fmt.Sprintf("no se pudo publicar el Run Summary en el issue #%d (%v); el Run sigue", r.summary.Issue, err))
 	}
 }

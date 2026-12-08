@@ -34,7 +34,8 @@ type Options struct {
 	// runtime of the Run and its validated config. An error fails the
 	// preflight.
 	NewRuntime func(name RuntimeName, cfg RuntimeConfig) (Runtime, error)
-	// Out receives the progress messages of the Run; nil discards them.
+	// Out is the terminal: it receives the log of the Run, which also goes
+	// to .factory/issue-<n>/driver.log; nil discards it.
 	Out io.Writer
 }
 
@@ -42,6 +43,7 @@ type Options struct {
 type run struct {
 	runSetup
 	repoDir string
+	log     *runLog
 	// summaryMu guards summary while the tickets of a Breakdown run in
 	// parallel: see measure.
 	summaryMu sync.Mutex
@@ -59,7 +61,12 @@ type run struct {
 }
 
 func (r *run) issueDir() string {
-	return filepath.Join(r.repoDir, ".factory", fmt.Sprintf("issue-%d", r.issue.Number))
+	return issueDir(r.repoDir, r.issue.Number)
+}
+
+// issueDir is the folder of the audit of issue in the checkout repoDir.
+func issueDir(repoDir string, issue int) string {
+	return filepath.Join(repoDir, ".factory", fmt.Sprintf("issue-%d", issue))
 }
 
 // attemptsDir is the folder of the audit of the Attempts of this invocation.
@@ -90,43 +97,52 @@ func (r *run) branch() string {
 }
 
 // Run runs the Run of opts.Issue. It returns an error that says why the Run
-// stopped and what the HumanEngineer has to do.
+// stopped and what the HumanEngineer has to do, and logs it with level error.
 func Run(ctx context.Context, opts Options) error {
 	out := opts.Out
 	if out == nil {
 		out = io.Discard
 	}
+	log := openLog(ctx, out, issueDir(opts.RepoDir, opts.Issue))
+	defer log.close()
+	err := runIssue(ctx, opts, log)
+	if err != nil {
+		log.ErrorContext(ctx, fmt.Sprintf("el Run del issue #%d frenó: %v", opts.Issue, err))
+	}
+	return err
+}
+
+// runIssue is Run on log.
+func runIssue(ctx context.Context, opts Options, log *runLog) error {
 	st, err := preflight(ctx, opts)
 	if err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(out, "preflight del issue #%d en verde (base %s).\n", opts.Issue, st.base); err != nil {
-		return err
-	}
+	log.InfoContext(ctx, fmt.Sprintf("preflight del issue #%d en verde (base %s).", opts.Issue, st.base))
 
-	r := &run{runSetup: st, repoDir: opts.RepoDir}
+	r := &run{runSetup: st, repoDir: opts.RepoDir, log: log}
 	done, err := r.recompute(ctx)
 	if err != nil {
 		return fmt.Errorf("no se pudo recalcular el Run desde GitHub y git: %w", err)
 	}
 	if done.ready() {
-		_, err := fmt.Fprintf(out, "El PR del Run ya está listo para review: %s. No hay nada que hacer.\n", done.pr.URL)
-		return err
+		log.InfoContext(ctx, fmt.Sprintf("El PR del Run ya está listo para review: %s. No hay nada que hacer.", done.pr.URL))
+		return nil
 	}
 	if st.breakdown != nil {
-		return r.runBreakdown(ctx, out)
+		return r.runBreakdown(ctx)
 	}
 
-	r.summary = r.loadSummary(ctx, out, newRunSummary(modeDirect, r.issue.Number, []int{r.issue.Number}))
-	r.summary.publish(ctx, r.github, out)
+	r.loadSummary(ctx, newRunSummary(modeDirect, r.issue.Number, []int{r.issue.Number}))
+	r.publishSummary(ctx)
 	pr, err := r.advance(ctx, done)
 	r.summary.exit(err)
-	r.summary.publish(ctx, r.github, out)
+	r.publishSummary(ctx)
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(out, "PR listo para review: %s\n", pr.URL)
-	return err
+	log.InfoContext(ctx, "PR listo para review: "+pr.URL)
+	return nil
 }
 
 // advance runs the Stages the Run has not done yet, on a worktree recreated

@@ -116,6 +116,7 @@ func TestFactory_RefusesToStartInsideAnotherRun(t *testing.T) {
 	require.Contains(t, string(out), "un Run no puede lanzar otro", "the message says a Run cannot launch another")
 	require.Contains(t, string(out), "unset "+runMark, "the message says how to clear a stale mark")
 	require.NoFileExists(t, called, "the Driver must not run gh or claude")
+	require.NoDirExists(t, filepath.Join(dir, ".factory"), "the error goes to the terminal only")
 }
 
 // runMark is the variable the Driver leaves in the environment of every

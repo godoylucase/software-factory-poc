@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -121,24 +120,24 @@ func (ts *tickets) setLabels(number int, labels []string) {
 // the integration branch in the order they finish, and,
 // with all of them done, runs the review and the Stage of PR as a Direct Run.
 // The Run Summary records the mode, the tickets and the exit.
-func (r *run) runBreakdown(ctx context.Context, out io.Writer) error {
-	r.summary = r.loadSummary(ctx, out, newRunSummary(modeBreakdown, r.issue.Number, r.ticketNumbers()))
-	r.summary.publish(ctx, r.github, out)
-	pr, err := r.advanceBreakdown(ctx, out)
+func (r *run) runBreakdown(ctx context.Context) error {
+	r.loadSummary(ctx, newRunSummary(modeBreakdown, r.issue.Number, r.ticketNumbers()))
+	r.publishSummary(ctx)
+	pr, err := r.advanceBreakdown(ctx)
 	r.summary.Tickets = r.ticketNumbers()
 	r.summary.exit(err)
-	r.summary.publish(ctx, r.github, out)
+	r.publishSummary(ctx)
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(out, "PR listo para review: %s\n", pr.URL)
-	return err
+	r.log.InfoContext(ctx, "PR listo para review: "+pr.URL)
+	return nil
 }
 
 // advanceBreakdown publishes the Breakdown if it is not yet, runs the
 // tickets of the frontier and, with all of them done, the review and the
 // Stage of PR. It returns the pull request ready.
-func (r *run) advanceBreakdown(ctx context.Context, out io.Writer) (PullRequest, error) {
+func (r *run) advanceBreakdown(ctx context.Context) (PullRequest, error) {
 	if err := r.publishTickets(ctx); err != nil {
 		return PullRequest{}, err
 	}
@@ -146,7 +145,7 @@ func (r *run) advanceBreakdown(ctx context.Context, out io.Writer) (PullRequest,
 	if err != nil {
 		return PullRequest{}, err
 	}
-	if err := r.runTickets(ctx, out, ts); err != nil {
+	if err := r.runTickets(ctx, ts); err != nil {
 		return PullRequest{}, err
 	}
 	if !ts.allDone() {
@@ -245,7 +244,7 @@ type implemented struct {
 // the ones running finish their Attempts and are integrated if they are
 // done, and then it returns every error that stopped a ticket, the first one
 // first, so its cause is the exit of the Run Summary.
-func (r *run) runTickets(ctx context.Context, out io.Writer, ts *tickets) error {
+func (r *run) runTickets(ctx context.Context, ts *tickets) error {
 	limit := r.cfg.Concurrency.Implementers
 	running := map[int]bool{}
 	results := make(chan implemented)
@@ -256,7 +255,7 @@ func (r *run) runTickets(ctx context.Context, out io.Writer, ts *tickets) error 
 			if !ok {
 				break
 			}
-			ticket, worktree, err := r.startTicket(ctx, out, ts, s)
+			ticket, worktree, err := r.startTicket(ctx, ts, s)
 			if err != nil {
 				errs = append(errs, err)
 				break
@@ -278,14 +277,12 @@ func (r *run) runTickets(ctx context.Context, out io.Writer, ts *tickets) error 
 
 // startTicket reads ticket s and creates its branch and its worktree from the
 // top of the integration branch.
-func (r *run) startTicket(ctx context.Context, out io.Writer, ts *tickets, s SubIssue) (Issue, string, error) {
+func (r *run) startTicket(ctx context.Context, ts *tickets, s SubIssue) (Issue, string, error) {
 	issue, err := r.github.Issue(ctx, s.Number)
 	if err != nil {
 		return Issue{}, "", stageErr(StageImplementation, "no se pudo leer el ticket #%d: %v", s.Number, err)
 	}
-	if _, err := fmt.Fprintf(out, "ticket #%d: %s\n", issue.Number, oneLine(issue.Title)); err != nil {
-		return Issue{}, "", err
-	}
+	r.log.InfoContext(ctx, fmt.Sprintf("ticket #%d: %s", issue.Number, oneLine(issue.Title)))
 	worktree, err := r.prepareTicketWorktree(ctx, StageImplementation, issue.Number, ts.tip)
 	if err != nil {
 		return Issue{}, "", err

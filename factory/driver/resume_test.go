@@ -399,6 +399,11 @@ func TestResume_KeepsTheAuditOfEveryInvocation(t *testing.T) {
 
 			second := auditFiles(t, env)
 			for path, content := range first {
+				if path == "driver.log" {
+					// The one file of the audit every start appends to.
+					require.True(t, strings.HasPrefix(second[path], content), "the Resume appends to driver.log")
+					continue
+				}
 				require.Equal(t, content, second[path], "the Resume keeps %s of the first invocation", path)
 			}
 			resumed := filepath.Join("attempts", "resume-1", "implementation-1")

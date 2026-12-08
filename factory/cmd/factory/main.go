@@ -84,6 +84,8 @@ func run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	// From here on the issue is known: the Driver logs everything it says,
+	// the cause of a Run that stops included, on Out and in driver.log.
 	err := driver.Run(ctx, driver.Options{
 		Issue:      *issue,
 		Runtime:    driver.RuntimeName(os.Getenv("FACTORY_RUNTIME")),
@@ -94,7 +96,6 @@ func run() int {
 		Out:        os.Stdout,
 	})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "factory: el Run del issue #%d frenó: %v\n", *issue, err)
 		return 1
 	}
 	return 0

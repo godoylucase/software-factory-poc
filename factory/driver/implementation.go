@@ -44,31 +44,29 @@ func (r *run) implementerRound(stage Stage, audit, start, findings string, repor
 // otherwise before, if set, can fail the Attempt, and then the Gate of the
 // ticket has to be green.
 func (r *run) acceptImplementer(stage Stage, report *implementerReport,
-	before func(ctx context.Context, a attempt) (*attemptFailure, error),
-) func(ctx context.Context, a attempt) (*attemptFailure, error) {
-	return func(ctx context.Context, a attempt) (*attemptFailure, error) {
+	before func(ctx context.Context, a attempt) (attemptResult, error),
+) func(ctx context.Context, a attempt) (attemptResult, error) {
+	return func(ctx context.Context, a attempt) (attemptResult, error) {
 		if report.Status == statusOpenQuestion {
-			r.record(a, outcomeOpenQuestion, nil)
 			r.measure(func(s *runSummary) { s.OpenQuestions++ })
 			if a.round.ticket != nil {
-				return nil, r.askTicketQuestions(ctx, stage, *a.round.ticket, a.n, *report)
+				return endedWith(outcomeOpenQuestion), r.askTicketQuestions(ctx, stage, *a.round.ticket, a.n, *report)
 			}
-			return nil, r.askOpenQuestions(ctx, stage, a.n, *report)
+			return endedWith(outcomeOpenQuestion), r.askOpenQuestions(ctx, stage, a.n, *report)
 		}
 		if before != nil {
-			if failure, err := before(ctx, a); failure != nil || err != nil {
-				return failure, err
+			if res, err := before(ctx, a); res.outcome != "" || err != nil {
+				return res, err
 			}
 		}
 		gate, err := runGate(ctx, a.worktree, r.cfg.Gate, filepath.Join(a.dir, "gate"))
 		if err != nil {
-			return nil, attemptErr(stage, a.n, "%v", err)
+			return attemptResult{}, attemptErr(stage, a.n, "%v", err)
 		}
 		if gate != nil {
-			return r.fail(a, gateAttemptFailure(gate, gateFailureBrief(a.n, gate))), nil
+			return a.fail(gateAttemptFailure(gate, gateFailureBrief(a.n, gate))), nil
 		}
-		r.record(a, outcomeOK, nil)
-		return nil, nil
+		return endedWith(outcomeOK), nil
 	}
 }
 

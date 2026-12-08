@@ -29,7 +29,12 @@ const runtimeConfig = `{
 // to gh built its runtime. It returns the combined output.
 func runFactory(t *testing.T, runtime string) string {
 	t.Helper()
-	dir := t.TempDir()
+	return runFactoryIn(t, t.TempDir(), runtime)
+}
+
+// runFactoryIn is runFactory with dir as the checkout of the Run.
+func runFactoryIn(t *testing.T, dir, runtime string) string {
+	t.Helper()
 	gh := filepath.Join(dir, "gh")
 	require.NoError(t, os.WriteFile(gh, []byte("#!/bin/sh\necho 'You are not logged into any GitHub hosts.' >&2\nexit 1\n"), 0o700)) //nolint:gosec // the fake gh must be executable
 	claude := filepath.Join(dir, "claude")
@@ -73,11 +78,41 @@ func TestFactory_BuildsTheClaudeRuntime(t *testing.T) {
 	require.Contains(t, out, "gh no está autenticado", "the preflight built the claude runtime and went on to gh")
 }
 
+func TestFactory_LogsAFailedPreflightOnTheTerminalAndInDriverLog(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+
+	out := runFactoryIn(t, dir, "")
+
+	log, err := os.ReadFile(filepath.Join(dir, ".factory", "issue-42", "driver.log")) //nolint:gosec // the test chooses the path
+	require.NoError(t, err)
+	for name, text := range map[string]string{"terminal": out, "driver.log": string(log)} {
+		require.Equal(t, 1, strings.Count(text, "gh no está autenticado"), "%s says it once:\n%s", name, text)
+		require.Contains(t, text, "level=ERROR", name)
+	}
+}
+
+func TestFactory_AnInvalidIssueCreatesNoFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+
+	cmd := exec.CommandContext(t.Context(), "go", "run", ".", "-issue", "0", "-repo", dir) //nolint:gosec // the test chooses the arguments
+	cmd.Env = withoutRunMark(os.Environ())
+	out, err := cmd.CombinedOutput()
+
+	require.Error(t, err)
+	require.Contains(t, string(out), "ISSUE debe ser un número de issue positivo")
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Empty(t, entries, "the error goes to the terminal only")
+}
+
 func TestFactory_StopsOnAnyOtherRuntime(t *testing.T) {
 	t.Parallel()
 
 	out := runFactory(t, "codex")
 
-	require.Contains(t, out, `FACTORY_RUNTIME="codex"`)
+	// The log quotes the message, so the quotes around the runtime come escaped.
+	require.Contains(t, out, `FACTORY_RUNTIME=\"codex\"`)
 	require.NotContains(t, out, "gh no está autenticado", "the preflight stops before gh")
 }

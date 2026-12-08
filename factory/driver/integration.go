@@ -133,7 +133,7 @@ func (r *run) fixIntegration(ctx context.Context, in *integration, first string)
 		recreate: func(ctx context.Context) (string, error) {
 			return r.recreateIntegration(ctx, in)
 		},
-		accept: r.acceptImplementer(StageIntegration, &fix, func(ctx context.Context, a attempt) (*attemptFailure, error) {
+		accept: r.acceptImplementer(StageIntegration, &fix, func(ctx context.Context, a attempt) (attemptResult, error) {
 			return r.resolveMerge(ctx, in, a, fix)
 		}),
 	}
@@ -159,31 +159,32 @@ func (r *run) fixIntegration(ctx context.Context, in *integration, first string)
 // while the merge is in progress, it has to stay in progress, and no path can
 // be left unresolved nor with conflict markers. Then it commits the merge.
 // An Implementer that aborted the merge had a forbidden side effect: the next
-// Attempt starts from the merge recreated, with its conflicts.
-func (r *run) resolveMerge(ctx context.Context, in *integration, a attempt, fix implementerReport) (*attemptFailure, error) {
+// Attempt starts from the merge recreated, with its conflicts. A result
+// without outcome lets the Attempt go on to the Gate of the ticket.
+func (r *run) resolveMerge(ctx context.Context, in *integration, a attempt, fix implementerReport) (attemptResult, error) {
 	if !in.merging {
-		return nil, nil
+		return attemptResult{}, nil
 	}
 	if !mergeInProgress(ctx, a.worktree, in) {
-		return r.fail(a, a.sideEffect(fmt.Sprintf("el %s abortó el merge de %s en la rama del ticket #%d, que el **Driver** dejó a medias",
+		return a.fail(a.sideEffect(fmt.Sprintf("el %s abortó el merge de %s en la rama del ticket #%d, que el **Driver** dejó a medias",
 			a.round.role.title(), r.branch(), in.ticket.Number))), nil
 	}
 	problems, err := unresolved(ctx, a.worktree, in.conflicts)
 	if err != nil {
-		return nil, attemptErr(StageIntegration, a.n, "%v", err)
+		return attemptResult{}, attemptErr(StageIntegration, a.n, "%v", err)
 	}
 	if len(problems) > 0 {
-		return r.fail(a, attemptFailure{
+		return a.fail(attemptFailure{
 			cause:  causeConflict,
 			detail: fmt.Sprintf("el merge de %s en la rama del ticket #%d sigue sin resolver: %s", r.branch(), in.ticket.Number, strings.Join(problems, "; ")),
 			brief:  r.conflictAttemptBrief(a.n, in, problems),
 		}), nil
 	}
 	if err := r.commit(ctx, StageIntegration, a.worktree, r.mergeCommitMessage(in, &fix)); err != nil {
-		return nil, err
+		return attemptResult{}, err
 	}
 	in.merging = false
-	return nil, in.readHead(ctx)
+	return attemptResult{}, in.readHead(ctx)
 }
 
 // recreateIntegration recreates the worktree of the ticket from the last

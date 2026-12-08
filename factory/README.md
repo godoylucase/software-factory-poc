@@ -24,6 +24,18 @@ Además borra de su entorno las variables que le pasa make (`MAKEFLAGS`, `MFLAGS
 
 El exit code es 0 solo cuando el PR queda listo para review (o ya lo estaba). Si el **Run** frena, el mensaje dice la causa, el **Stage**, el **Attempt** y qué tenés que hacer.
 
+### Log
+
+Todo lo que el **Driver** informa sale por un único logger (`log/slog`, formato texto): cada línea lleva su hora (`time=`), su nivel (`level=INFO`, `WARN` o `ERROR`) y el mensaje en español. El log se ve en la terminal y además se agrega al final de `.factory/issue-<n>/driver.log`, un archivo por issue que acumula todos los arranques: ninguno borra lo que escribió otro, y el **Driver** no lo rota ni lo borra.
+
+- Con nivel `INFO`: el preflight en verde, el PR listo, cada ticket que arranca en un **Run** con **Breakdown**, y el comienzo y el final de cada **Attempt**. Las dos líneas de un **Attempt** llevan su **Stage**, su **Role**, su ticket (el propio issue en un **Direct Run** y en los **Stages** de review y PR), su número y su **Resume**, y la del final suma su resultado (`outcome`) y, si falló, su causa (`cause`) y el target que falló (`target`). Un **Attempt** cortado antes de tener resultado, por ejemplo porque se canceló el **Run**, termina con `outcome=error` y el error.
+- Con nivel `WARN`: cada aviso que entra en el [**Run Summary**](#run-summary) y el aviso de un **Run Summary** que no se pudo publicar.
+- Con nivel `ERROR`: la causa por la que frena el **Run**, incluida una falla del preflight.
+
+Los errores anteriores a conocer el issue (argumentos inválidos o el [guard de un **Run** dentro de otro](#un-run-no-lanza-otro)) van solo a la terminal, sin formato de log, y no crean ningún archivo.
+
+El log nunca es un **Gate**: si `driver.log` no se puede abrir o escribir, el **Driver** avisa en la terminal, sigue solo con ella y el **Run** da el mismo resultado. El **Driver** nunca lee `driver.log` para decidir. El transcript de cada **Attempt** (`events.jsonl`) y los logs del **Gate** van aparte, en sus carpetas de [`.factory/`](#factory).
+
 ## Preflight
 
 Falla cerrado: no crea ramas ni publica nada en GitHub. Rechaza el issue si:
@@ -196,7 +208,7 @@ Un **Resume** funciona igual con `.factory/` borrada, salvo una publicación cor
 
 Un único comentario en el issue, con el marcador `<!-- factory:run-summary -->`, un bloque legible y un JSON embebido. Registra el modo (**Direct Run** o **Breakdown**, con los tickets publicados), cada **Attempt** con su número de **Resume** (0 en la primera invocación, el de su carpeta `attempts/resume-<r>/`), su resultado y su causa (y su ticket, en los **Attempts** de implementación e integración de un **Run** con **Breakdown**), las preguntas abiertas del **Implementer** de cada ticket, los **Findings** por eje, las rondas de corrección, los tokens de entrada y de salida por **Role**, con el modelo y el runtime, la cantidad de **Resumes**, cada salida con su **Stage** y su causa (`pr_ready`, `blocked`, `open_question`, `runtime` cuando una falla del runtime frena sin reintentar, la causa del último **Attempt** de un **Stage** agotado o `error`), con el target que falló cuando la causa es `gate`, y el tiempo de reloj desde el primer arranque hasta el PR listo (`null` hasta entonces).
 
-Se acumula entre **Resumes**: el **Driver** lee el comentario anterior solo para sumarle la medición, nunca para decidir un **Stage**. Si no lo puede leer, avisa y la medición arranca de cero, salvo el número de **Resume**, que sigue al de las carpetas de `attempts/`. Un **Run Summary** de un **Driver** anterior, sin el número de **Resume** de cada **Attempt**, se lee igual y esos **Attempts** quedan con 0. Si el runtime no informa los tokens, quedan en `null` con un aviso que dice el **Attempt** y su **Resume**. Si el comentario no se puede publicar, el **Driver** avisa y el **Run** sigue: la medición nunca es un **Gate**.
+Se acumula entre **Resumes**: el **Driver** lee el comentario anterior solo para sumarle la medición, nunca para decidir un **Stage**. Si no lo puede leer, avisa y la medición arranca de cero, salvo el número de **Resume**, que sigue al de las carpetas de `attempts/`. Un **Run Summary** de un **Driver** anterior, sin el número de **Resume** de cada **Attempt**, se lee igual y esos **Attempts** quedan con 0. Si el runtime no informa los tokens, quedan en `null` con un aviso que dice el **Attempt** y su **Resume**. Si el comentario no se puede publicar, el **Driver** avisa y el **Run** sigue: la medición nunca es un **Gate**. Cada aviso del **Run Summary** sale además en el [log](#log) con nivel `WARN`.
 
 ## `FACTORY_RUNTIME`
 
@@ -242,7 +254,7 @@ tail -f .factory/issue-<n>/attempts/resume-<r>/<attempt>/events.jsonl | jq .
 
 Lo escrito queda en el archivo aunque el **Attempt** falle, se corte por timeout o termine sin evento `result`, así que sirve también para auditarlo después. Si el transcript no se puede crear o escribir, el **Driver** avisa en el **Run Summary** y el **Attempt** da el mismo resultado: el transcript nunca es un **Gate**. Solo el runtime `claude` escribe eventos.
 
-Decisión acordada (#105): el aviso de un transcript que falla va solo como warning del **Run Summary**, una vez por **Attempt** y al terminar ese **Attempt**; no hay aviso en vivo, porque cambiar los mensajes o el logging del **Driver** quedó fuera del alcance del #105. Quien sigue un **Attempt** en vivo nota la falla porque `events.jsonl` deja de crecer, o no existe; desde la primera escritura que falla, el **Driver** descarta el resto de los eventos de ese **Attempt**.
+Decisión acordada (#105): el aviso de un transcript que falla va como warning del **Run Summary**, una vez por **Attempt** y al terminar ese **Attempt**; no hay aviso en vivo. Desde el #110 ese warning sale además en el [log](#log), también al terminar el **Attempt**. Quien sigue un **Attempt** en vivo nota la falla porque `events.jsonl` deja de crecer, o no existe; desde la primera escritura que falla, el **Driver** descarta el resto de los eventos de ese **Attempt**.
 
 ## Config
 
@@ -262,7 +274,7 @@ Decisión acordada (#105): el aviso de un transcript que falla va solo como warn
 
 Carpeta local, ignorada por git, para auditoría. `tickets.json` es la única entrada que el **Driver** lee de ahí: junto con los sub-issues del issue, decide si corre con **Breakdown** y, mientras la publicación no termine, qué tickets publicar. Todo lo demás lo escribe el **Driver** y nunca lo lee para decidir. Fuera de una publicación cortada, se puede borrar en cualquier momento sin cambiar el resultado de un **Resume**.
 
-Cada invocación del **Driver** escribe su auditoría en carpetas propias: ninguna pisa la de otra.
+Cada invocación del **Driver** escribe su auditoría en carpetas propias: ninguna pisa la de otra. La excepción es `driver.log`, el [log](#log) del issue, al que cada invocación agrega sus líneas al final sin borrar las anteriores.
 
 - Los **Attempts**, el **Gate** después del merge y el **Gate** final van a `attempts/resume-<r>/`, donde `<r>` es el número de **Resume** de la invocación. El número es el siguiente a la cantidad de **Resumes** del **Run Summary** anterior, o 0 si no hay uno; si esa carpeta ya existe (por ejemplo, porque el **Run Summary** anterior no se pudo leer), el **Driver** toma el primer número siguiente cuya carpeta no exista. El **Run Summary** registra ese número en cada **Attempt**. La numeración de los **Attempts** vuelve a 1 en cada **Resume**: la carpeta es lo que separa los de cada invocación.
 - El preflight corre antes de leer el **Run Summary**, así que no sabe su número de **Resume**: sus logs van a `preflight/<k>/`, con `<k>` el primer número desde 1 cuya carpeta no exista. Cuenta todos los arranques, también los que frenan en el preflight, así que no coincide con el número de **Resume**.
@@ -272,6 +284,7 @@ Para elegir la carpeta, el **Driver** solo mira qué carpetas existen, nunca lo 
 ```
 .factory/issue-<n>/
 ├── tickets.json                    # el Breakdown local que escribe /to-tickets
+├── driver.log                      # el log del Driver, acumulado entre arranques
 ├── preflight/<k>/<target>.log      # el Gate sobre la base de cada arranque (1 el primero)
 ├── worktrees/
 │   ├── run/                        # el worktree del Run (se borra con el PR listo)

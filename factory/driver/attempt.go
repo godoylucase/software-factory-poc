@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,10 +76,10 @@ type attemptRound struct {
 	readOnly bool
 	// report receives the Report of the Attempt, once validated.
 	report any
-	// accept decides on a valid Report that is not blocked: it records the
-	// Attempt and returns its failure, or the error that stops the Run. nil
-	// accepts every such Report.
-	accept func(ctx context.Context, a attempt) (*attemptFailure, error)
+	// accept decides on a valid Report that is not blocked: it returns how
+	// the Attempt ended, or the error that stops the Run. nil accepts every
+	// such Report.
+	accept func(ctx context.Context, a attempt) (attemptResult, error)
 }
 
 // failure is the Falla section of the Brief of an Attempt of the round after
@@ -109,6 +110,20 @@ type attemptFailure struct {
 	recreate bool
 }
 
+// attemptResult is how an Attempt ended: its outcome and, if it failed, its
+// failure. The zero value is an Attempt without outcome, because the Run
+// stopped before it got one, or one whose decision is not over yet.
+type attemptResult struct {
+	outcome attemptOutcome
+	failure *attemptFailure
+}
+
+// endedWith is the result of an Attempt that ended with outcome, without a
+// failure.
+func endedWith(outcome attemptOutcome) attemptResult {
+	return attemptResult{outcome: outcome}
+}
+
 // attempt is one Attempt of a round, once its Atomic Agent returned.
 type attempt struct {
 	round    attemptRound
@@ -118,34 +133,66 @@ type attempt struct {
 	invoked  invoked
 }
 
-// record adds the Attempt to the Run Summary with outcome and, if it failed,
-// its failure.
-func (r *run) record(a attempt, outcome attemptOutcome, failure *attemptFailure) {
-	rec := attemptRecord{Stage: a.round.stage, Resume: r.resume, Attempt: a.n, Role: a.round.role, Outcome: outcome}
-	if a.round.ticket != nil {
-		rec.Ticket = a.round.ticket.Number
+// end records the end of Attempt n of round: its result in the Run Summary
+// and in the log or, if it got no outcome, err, the error that stopped the
+// Run, in the log only.
+func (r *run) end(ctx context.Context, round attemptRound, n int, res attemptResult, err error) {
+	attrs := r.attemptAttrs(round, n)
+	if res.outcome == "" {
+		attrs = append(attrs, slog.String("outcome", "error"), slog.String("error", err.Error()))
+		r.log.InfoContext(ctx, "termina el Attempt", attrs...)
+		return
 	}
-	if failure != nil {
-		rec.Cause, rec.Target = failure.cause, failure.target
+	rec := attemptRecord{Stage: round.stage, Resume: r.resume, Attempt: n, Role: round.role, Outcome: res.outcome}
+	if round.ticket != nil {
+		rec.Ticket = round.ticket.Number
+	}
+	attrs = append(attrs, slog.String("outcome", string(res.outcome)))
+	if f := res.failure; f != nil {
+		rec.Cause, rec.Target = f.cause, f.target
+		attrs = append(attrs, slog.String("cause", string(f.cause)))
+		if f.target != "" {
+			attrs = append(attrs, slog.String("target", f.target))
+		}
 	}
 	r.measure(func(s *runSummary) { s.Attempts = append(s.Attempts, rec) })
+	r.log.InfoContext(ctx, "termina el Attempt", attrs...)
 }
 
-// measure applies f to the Run Summary. The tickets of a Breakdown run in
-// parallel, so every change of the Run Summary while they run goes through
-// it.
+// attemptAttrs are the attributes of the lines of the log of Attempt n of
+// round: its Stage, its Role, its ticket and its Resume.
+func (r *run) attemptAttrs(round attemptRound, n int) []any {
+	ticket := r.issue.Number
+	if round.ticket != nil {
+		ticket = round.ticket.Number
+	}
+	return []any{
+		slog.String("stage", string(round.stage)),
+		slog.String("role", string(round.role)),
+		slog.Int("ticket", ticket),
+		slog.Int("attempt", n),
+		slog.Int("resume", r.resume),
+	}
+}
+
+// measure applies f to the Run Summary and logs, with level warn, each
+// warning f adds to it. The tickets of a Breakdown run in parallel, so every
+// change of the Run Summary while they run goes through it.
 func (r *run) measure(f func(s *runSummary)) {
 	r.summaryMu.Lock()
 	defer r.summaryMu.Unlock()
+	before := len(r.summary.Warnings)
 	f(r.summary)
+	for _, w := range r.summary.Warnings[before:] {
+		r.log.Warn(w)
+	}
 }
 
-// fail records the Attempt as failed with failure and returns it. The brief
-// of failure carries the Report of the Attempt, if there was one.
-func (r *run) fail(a attempt, failure attemptFailure) *attemptFailure {
+// fail is the result of Attempt a, failed with failure. The brief of failure
+// carries the Report of the Attempt, if there was one.
+func (a attempt) fail(failure attemptFailure) attemptResult {
 	failure.brief += previousReportBrief(a.invoked.report)
-	r.record(a, outcomeFailed, &failure)
-	return &failure
+	return attemptResult{outcome: outcomeFailed, failure: &failure}
 }
 
 // runAttempts runs the Attempts of round, within the Attempts of the config
@@ -209,33 +256,40 @@ func (r *run) runAttempt(ctx context.Context, round attemptRound, worktree strin
 		return nil, stageErr(round.stage, "%v", err)
 	}
 	dir := filepath.Join(r.attemptsDir(), fmt.Sprintf("%s-%d", round.audit, n))
+	r.log.InfoContext(ctx, "empieza el Attempt", r.attemptAttrs(round, n)...)
 	inv, err := r.invoke(ctx, round.stage, round.role, n, dir, worktree, brief, def.Schema)
+	var res attemptResult
+	if err == nil {
+		res, err = r.classify(ctx, attempt{round: round, n: n, dir: dir, worktree: worktree, invoked: inv}, def.Schema)
+	}
+	r.end(ctx, round, n, res, err)
 	if err != nil {
 		return nil, err
 	}
-	return r.classify(ctx, attempt{round: round, n: n, dir: dir, worktree: worktree, invoked: inv}, def.Schema)
+	return res.failure, nil
 }
 
 // classify decides how Attempt a ended: a forbidden side effect, a timeout, a
 // Report the runtime did not return or that is out of schema, blocked, or
-// what round.accept says.
-func (r *run) classify(ctx context.Context, a attempt, schema []byte) (*attemptFailure, error) {
+// what round.accept says. An error stops the Run, with the result of the
+// Attempt if it got one.
+func (r *run) classify(ctx context.Context, a attempt, schema []byte) (attemptResult, error) {
 	stage, role, n := a.round.stage, a.round.role, a.n
 	if a.invoked.moved != "" {
-		return r.fail(a, a.sideEffect(a.invoked.moved)), nil
+		return a.fail(a.sideEffect(a.invoked.moved)), nil
 	}
 	if a.round.readOnly {
 		status, err := gitOutput(ctx, a.worktree, "status", "--porcelain", "--untracked-files=all")
 		if err != nil {
-			return nil, attemptErr(stage, n, "%v", err)
+			return attemptResult{}, attemptErr(stage, n, "%v", err)
 		}
 		if status != "" {
-			return r.fail(a, a.sideEffect(fmt.Sprintf("el %s dejó cambios en el worktree: %s", role.title(), oneLine(status)))), nil
+			return a.fail(a.sideEffect(fmt.Sprintf("el %s dejó cambios en el worktree: %s", role.title(), oneLine(status)))), nil
 		}
 	}
 	if a.invoked.timedOut {
 		detail := fmt.Sprintf("venció el timeout de %s del %s", a.invoked.timeout, role.title())
-		return r.fail(a, attemptFailure{
+		return a.fail(attemptFailure{
 			cause:  causeTimeout,
 			detail: detail,
 			brief:  fmt.Sprintf("Falla `timeout` del Attempt %d: %s sin que devolviera su **Report**.", n, detail),
@@ -248,13 +302,12 @@ func (r *run) classify(ctx context.Context, a attempt, schema []byte) (*attemptF
 			brief:  fmt.Sprintf("Falla `runtime` del Attempt %d: el runtime terminó sin devolver tu **Report** (%v).", n, err),
 		}
 		if _, retry := errors.AsType[*RetryableError](err); retry {
-			return r.fail(a, failure), nil
+			return a.fail(failure), nil
 		}
-		r.fail(a, failure)
-		return nil, r.runtimeFailed(stage, n, failure.detail, a.worktree)
+		return a.fail(failure), r.runtimeFailed(stage, n, failure.detail, a.worktree)
 	}
 	if err := validateReport(schema, a.invoked.report, a.round.report); err != nil {
-		return r.fail(a, attemptFailure{
+		return a.fail(attemptFailure{
 			cause: causeSchema,
 			detail: fmt.Sprintf("el Report del %s está fuera de schema (%v); Report completo: %s",
 				role.title(), err, filepath.Join(a.dir, "report.json")),
@@ -263,18 +316,16 @@ func (r *run) classify(ctx context.Context, a attempt, schema []byte) (*attemptF
 	}
 	var env envelope
 	if err := json.Unmarshal(a.invoked.report, &env); err != nil {
-		return nil, attemptErr(stage, n, "el Report no se pudo leer: %v", err)
+		return attemptResult{}, attemptErr(stage, n, "el Report no se pudo leer: %v", err)
 	}
 	if env.Status == statusBlocked {
-		r.record(a, outcomeBlocked, nil)
 		r.measure(func(s *runSummary) { s.Blocked++ })
-		return nil, r.blocked(stage, role, n, env.BlockedReason, a.worktree)
+		return endedWith(outcomeBlocked), r.blocked(stage, role, n, env.BlockedReason, a.worktree)
 	}
 	if a.round.accept != nil {
 		return a.round.accept(ctx, a)
 	}
-	r.record(a, outcomeOK, nil)
-	return nil, nil
+	return endedWith(outcomeOK), nil
 }
 
 // sideEffect is the failure of Attempt a for a forbidden side effect: the

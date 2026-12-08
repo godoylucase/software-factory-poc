@@ -3,7 +3,6 @@ package driver
 import (
 	"context"
 	"fmt"
-	"io"
 	"regexp"
 	"strconv"
 	"strings"
@@ -101,39 +100,41 @@ func (r *run) driverCommits(ctx context.Context) ([]driverCommit, error) {
 	return out, nil
 }
 
-// loadSummary returns the Run Summary of this start, from previousSummary,
-// and sets the Resume of this invocation with claimAudit.
-func (r *run) loadSummary(ctx context.Context, out io.Writer, fresh *runSummary) *runSummary {
-	s := r.previousSummary(ctx, out, fresh)
+// loadSummary sets the Run Summary of this start, from previousSummary, and
+// the Resume of this invocation with claimAudit. The warning of a previous
+// Run Summary that cannot be read goes through measure, like every other
+// warning of the Run Summary.
+func (r *run) loadSummary(ctx context.Context, fresh *runSummary) {
+	s, warning := r.previousSummary(ctx, fresh)
 	r.claimAudit(s)
-	return s
+	r.summary = s
+	if warning != "" {
+		r.measure(func(s *runSummary) { s.Warnings = append(s.Warnings, warning) })
+	}
 }
 
 // previousSummary returns the previous Run Summary of the issue with one
 // more Resume, or fresh if there is none. It reads the previous comment only
-// to accumulate the measurement; if it cannot, it warns and starts over from
-// fresh, because the measurement is never a Gate: only the Resume follows
-// the folders of attempts/ (see claimAudit). The mode and the tickets are the
-// ones of fresh.
-func (r *run) previousSummary(ctx context.Context, out io.Writer, fresh *runSummary) *runSummary {
+// to accumulate the measurement; if it cannot, it starts over from fresh and
+// returns the warning, because the measurement is never a Gate: only the
+// Resume follows the folders of attempts/ (see claimAudit). The mode and the
+// tickets are the ones of fresh.
+func (r *run) previousSummary(ctx context.Context, fresh *runSummary) (*runSummary, string) {
 	body, ok, err := r.github.FindComment(ctx, r.issue.Number, summaryMarker)
 	if err == nil && !ok {
-		return fresh
+		return fresh, ""
 	}
 	var prev *runSummary
 	if err == nil {
 		prev, err = parseSummary(body)
 	}
 	if err != nil {
-		warning := fmt.Sprintf("no se pudo leer el Run Summary anterior (%v): la medición arranca de cero, "+
+		return fresh, fmt.Sprintf("no se pudo leer el Run Summary anterior (%v): la medición arranca de cero, "+
 			"salvo el número de Resume, que sigue al de las carpetas de attempts/", err)
-		fresh.Warnings = append(fresh.Warnings, warning)
-		_, _ = fmt.Fprintf(out, "aviso: %s\n", warning)
-		return fresh
 	}
 	prev.Resumes++
 	prev.Mode, prev.Tickets = fresh.Mode, fresh.Tickets
-	return prev
+	return prev, ""
 }
 
 // claimAudit sets the Resume of this invocation: the Resumes of s, or the
