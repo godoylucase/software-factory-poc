@@ -1,0 +1,6 @@
+# Herramientas instaladas por el Makefile
+/bin/
+
+# Artefactos de cobertura
+coverage.out
+*.coverprofile

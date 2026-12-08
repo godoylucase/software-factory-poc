@@ -1,0 +1,73 @@
+# Config de golangci-lint v2 de la factory. Es la del repo que la aloja sin las
+# reglas de depguard de su motor, para que la factory se verifique sola
+# (docs/adr/0002-factory-boundary.md). La base de lint queda en cero: no se usa
+# issues.new-from-rev ni exclusiones globales. Las excepciones puntuales van en
+# la línea con //nolint:<linter> // motivo.
+version: "2"
+
+run:
+  timeout: 5m
+  build-tags:
+    - integration
+
+issues:
+  # Reportar todos los hallazgos, sin recortes por linter ni por repetición.
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - contextcheck
+    - copyloopvar
+    - errorlint
+    - exhaustive
+    - fatcontext
+    - gocritic
+    - gosec
+    - intrange
+    - misspell
+    - modernize
+    - noctx
+    - nolintlint
+    - paralleltest
+    - prealloc
+    - revive
+    - sloglint
+    - thelper
+    - tparallel
+    - unconvert
+    - unparam
+  settings:
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment
+        - shadow
+    errcheck:
+      check-type-assertions: true
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    sloglint:
+      kv-only: false
+      attr-only: false
+      context: scope
+    exhaustive:
+      default-signifies-exhaustive: true
+  exclusions:
+    generated: strict
+
+formatters:
+  enable:
+    - gofumpt
+    - gci
+  settings:
+    gci:
+      sections:
+        - standard
+        - default
+        - localmodule
+  exclusions:
+    generated: strict

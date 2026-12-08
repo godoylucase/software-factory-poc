@@ -465,7 +465,6 @@ func TestBrief_PromptOfTheReviewer(t *testing.T) {
 	role := section(t, env.runtime.received(driver.RoleReviewer)[0].Brief, "Role")
 
 	require.Contains(t, role, "**Reviewer**")
-	require.Contains(t, role, "«Reglas para los Roles»", "names the rules of the Roles in AGENTS.md")
 	agents := strings.Index(role, "`AGENTS.md`")
 	require.GreaterOrEqual(t, agents, 0, "names AGENTS.md")
 	for _, later := range []string{"`CODING_STANDARDS.md`", "`mattpocock-skills:code-review`"} {
@@ -473,8 +472,8 @@ func TestBrief_PromptOfTheReviewer(t *testing.T) {
 	}
 	require.Contains(t, role, "punto fijo")
 	require.Contains(t, role, "issue como spec")
-	require.Contains(t, role, "un test que falle si ese comportamiento falta", "rule of #59")
-	require.Contains(t, role, "test que pasaría con una implementación vacía no cuenta", "rule of #59")
+	require.Contains(t, role, "un test que falle si ese comportamiento falta", "every behavior of the spec has a test")
+	require.Contains(t, role, "test que pasaría con una implementación vacía no cuenta", "every behavior of the spec has a test")
 	require.Contains(t, role, "ambigüedad del spec")
 	require.Contains(t, role, "No editás código")
 	for _, forbidden := range []string{"git commit", "git checkout", "git push", "gh", "etiquetas"} {

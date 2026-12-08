@@ -116,3 +116,19 @@ func TestFactory_StopsOnAnyOtherRuntime(t *testing.T) {
 	require.Contains(t, out, `FACTORY_RUNTIME=\"codex\"`)
 	require.NotContains(t, out, "gh no está autenticado", "the preflight stops before gh")
 }
+
+// TestFactory_ReadsFactoryJSONByDefault runs the factory command without
+// -config from a directory without factory.json, and checks that the Driver
+// looked for the config there: the config belongs to the client, at the root
+// of its repo.
+func TestFactory_ReadsFactoryJSONByDefault(t *testing.T) {
+	t.Parallel()
+
+	cmd := exec.CommandContext(t.Context(), "go", "run", ".", "-issue", "42", "-repo", t.TempDir()) //nolint:gosec // the test chooses the arguments
+	cmd.Env = withoutRunMark(os.Environ())
+
+	out, err := cmd.CombinedOutput()
+
+	require.Error(t, err, "there is no factory.json in the directory of the command")
+	require.Contains(t, string(out), "open factory.json", "the default config is factory.json")
+}

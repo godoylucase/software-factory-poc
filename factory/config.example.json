@@ -1,7 +1,7 @@
 {
   "github": {
     "executable": "gh",
-    "repo": "godoylucase/event-handlers"
+    "repo": "owner/name"
   },
   "runtimes": {
     "claude": {

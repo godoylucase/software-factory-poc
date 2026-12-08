@@ -1,8 +1,6 @@
 package driver_test
 
 import (
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -105,36 +103,56 @@ func TestBrief_DoesNotCopyTheRepoNorCarryOtherTicketsOrTheStateOfTheRun(t *testi
 	require.NotContains(t, brief, "Run Summary")
 }
 
-// The prompts of the Roles point at a section of AGENTS.md by its name.
-func TestAgentsMDOfThisRepo_HasTheRulesOfTheRoles(t *testing.T) {
-	t.Parallel()
-
-	agents, err := os.ReadFile(filepath.Join("..", "..", "AGENTS.md"))
-	require.NoError(t, err)
-
-	_, rules, found := strings.Cut(string(agents), "# Reglas para los Roles\n")
-	require.True(t, found, "the section the prompts name")
-	rules, _, _ = strings.Cut(rules, "\n**Regla de")
-	require.Contains(t, rules, "dos tickets se contradicen")
-	require.Contains(t, rules, "`open_question`")
-}
-
 func TestBrief_PromptOfTheImplementer(t *testing.T) {
 	t.Parallel()
 
 	role := section(t, implementerBrief(t, func(*preflightEnv) {}), "Role")
 
 	require.Contains(t, role, "**Implementer**")
-	require.Contains(t, role, "«Reglas para los Roles»", "names the rules of the Roles in AGENTS.md")
 	agents := strings.Index(role, "`AGENTS.md`")
 	require.GreaterOrEqual(t, agents, 0, "names AGENTS.md")
 	require.Less(t, agents, strings.Index(role, "`CODING_STANDARDS.md`"), "names AGENTS.md first")
 	require.Contains(t, role, "`tdd`")
-	require.Contains(t, role, "un test que falla si ese comportamiento falta", "rule of #59")
-	require.Contains(t, role, "test que pasaría con una implementación vacía no cuenta", "rule of #59")
+	require.Contains(t, role, "un test que falla si ese comportamiento falta", "every behavior of the spec has a test")
+	require.Contains(t, role, "test que pasaría con una implementación vacía no cuenta", "every behavior of the spec has a test")
 	require.Contains(t, role, "Si un estándar pide preguntar")
 	require.Contains(t, role, "`open_question`")
 	for _, forbidden := range []string{"git commit", "git checkout", "git reset", "git stash", "git merge", "git push", "gh", "etiquetas"} {
 		require.Contains(t, role, forbidden, "lists the forbidden side effect %s", forbidden)
+	}
+}
+
+// The rules every Implementer follows travel in its prompt, once each.
+func TestBrief_PromptOfTheImplementer_CarriesTheRulesOfTheRole(t *testing.T) {
+	t.Parallel()
+
+	role := section(t, implementerBrief(t, func(*preflightEnv) {}), "Role")
+
+	for rule, text := range map[string]string{
+		"seams already agreed":      "Los seams de las *Testing Decisions* del issue ya están acordados",
+		"only what the ticket asks": "Cambiá solo lo que pide tu ticket: lo que corresponde a otro ticket del **Breakdown** queda para ese ticket.",
+		"ticket already covered":    "Si tu ticket ya está cubierto, no cambies nada y decilo en el **Report**.",
+		"contradicting tickets":     "Cuando dos tickets se contradicen, o tu ticket",
+		"contradicting integrated":  "lo ya integrado, devolvé `open_question` con las dos ", // the two versions; the word trips misspell
+	} {
+		require.Equal(t, 1, strings.Count(role, text), "carries the rule %q once", rule)
+	}
+}
+
+// The prompts of the Roles serve any project: they name nothing of this one.
+func TestBrief_PromptsOfTheRolesDoNotDependOnThisProject(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.runtime.script(driver.RoleImplementer, implementationDone)
+	env.runtime.script(driver.RolePRWriter, fakeAttempt{report: prWriterReport})
+	require.NoError(t, driver.Run(t.Context(), env.opts))
+
+	for _, role := range []driver.Role{driver.RoleImplementer, driver.RoleReviewer, driver.RolePRWriter} {
+		received := env.runtime.received(role)
+		require.NotEmpty(t, received, "the %s ran", role)
+		prompt := section(t, received[0].Brief, "Role")
+		for _, local := range []string{"Reglas para los Roles", "reintento", "rehidratación", "pr-title", "release-please", "#59"} {
+			require.NotContains(t, prompt, local, "the prompt of the %s names %q", role, local)
+		}
 	}
 }

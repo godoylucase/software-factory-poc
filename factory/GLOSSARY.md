@@ -1,0 +1,97 @@
+# Software Factory
+
+Proceso que lleva un issue `ready-for-agent` hasta un PR listo para review, combinando código determinista con invocaciones de modelo de responsabilidad acotada.
+
+## Lenguaje
+
+**Run**:
+Ejecución completa de la factory para un issue `ready-for-agent`, desde el preflight hasta el PR listo para review.
+_Evitar_: Execution, corrida, ejecución
+
+**Driver**:
+Programa determinista que maneja un **Run**: recorre los tickets, ejecuta los **Stages** y lanza los **Atomic Agents**.
+_Evitar_: Orquestador, coordinator
+
+**Breakdown**:
+Lista de tickets de un issue padre, con sus dependencias, que el HumanEngineer aprueba antes de que arranque el **Run**. Es opcional: un issue sin Breakdown corre como **Direct Run**.
+_Evitar_: Plan, tickets file
+
+**Direct Run**:
+**Run** sin **Breakdown**, cuyo único ticket es el propio issue.
+_Evitar_: Camino corto, quick mode, single-ticket mode
+
+**Resume**:
+Invocación del **Driver** que retoma un **Run** ya empezado; el **Run** sigue siendo uno solo hasta que su PR queda listo para review.
+_Evitar_: Re-run, reintento, nueva corrida
+
+**Stage**:
+Unidad de trabajo de un **Run** con entrada y salida definidas.
+_Evitar_: Step, paso, task, phase
+
+**Deterministic Stage**:
+**Stage** que resuelve código sin modelo, porque no tiene ninguna decisión abierta.
+_Evitar_: Mechanical stage, automatic stage
+
+**Inferred Stage**:
+**Stage** que requiere el juicio de un modelo sobre una intención o sobre código, y que resuelve un **Atomic Agent**.
+_Evitar_: AI stage, smart stage
+
+**Mixed Stage**:
+**Stage** determinista en el camino feliz que, ante una falla, invoca un **Atomic Agent** y vuelve a verificar el resultado con un **Gate**.
+_Evitar_: Hybrid stage
+
+**Atomic Agent**:
+Invocación de modelo con una sola responsabilidad de inferencia, que recibe un **Brief** y devuelve un **Report**, sin otro efecto lateral que editar archivos de su worktree.
+_Evitar_: Worker, subagent, agente (a secas)
+
+**Role**:
+Responsabilidad de inferencia que cumple un **Atomic Agent**: **Implementer**, **Reviewer** o **PR Writer**.
+_Evitar_: Persona, tipo de agente
+
+**Implementer**:
+**Role** que deja el worktree de un ticket cumpliendo el ticket y con su **Gate** en verde, incluidos los conflictos y las correcciones del review.
+_Evitar_: Merger, resolver, fixer
+
+**Reviewer**:
+**Role** que revisa los cambios del **Run** contra un punto fijo y devuelve hallazgos, sin editar código.
+_Evitar_: Judge, auditor
+
+**PR Writer**:
+**Role** que redacta el Summary, la Evidence y el Merge Danger del PR del **Run**.
+_Evitar_: Redactor, describer
+
+**Brief**:
+Entrada de un **Atomic Agent** que arma el **Driver**: el **Role**, el ticket, el issue padre, la falla a corregir y context pointers al repo.
+_Evitar_: Prompt, contexto, input
+
+**Report**:
+Salida estructurada de un **Atomic Agent**, validada contra el schema de su **Role**, con solo lo que el **Driver** no puede averiguar por su cuenta.
+_Evitar_: Outcome, resultado, respuesta
+
+**Attempt**:
+Una invocación de un **Atomic Agent** dentro de un **Stage**, seguida del **Gate** que la verifica.
+_Evitar_: Retry, intento, iteración
+
+**Gate**:
+Control computacional cuyo exit code decide si el **Run** sigue, sin que un modelo lo interprete.
+_Evitar_: Check en prosa, validation
+
+**Behavior Change**:
+Cambio que declara un **Implementer** y que quien usa la librería nota distinto (firma, error o semántica); alimenta el Merge Danger del PR y el eje Spec del review.
+_Evitar_: Breaking change, side effect
+
+**Finding**:
+Observación de un **Reviewer** sobre el eje Standards o el eje Spec, que un **Implementer** corrige.
+_Evitar_: Issue, comentario, hallazgo menor
+
+**Intervention**:
+Acción del HumanEngineer que un **Run** necesitó para llegar al merge: un **Resume** después de que el **Run** frenó, una pregunta abierta contestada, un commit propio en la rama del PR o el cierre del PR sin mergear. Aprobar el **Breakdown** y mergear no son Interventions.
+_Evitar_: Ayuda, override, toque humano
+
+**Run Summary**:
+Registro de un **Run** que el **Driver** publica en su issue y actualiza en cada salida, con lo que pasó en los **Attempts** y lo que gastó.
+_Evitar_: Métricas, reporte del Run, log
+
+**Retro**:
+Revisión que hace el HumanEngineer de un **Run** no autónomo, o de un lote de **Runs**, para proponer cambios al entorno de la factory o del cliente, nunca al código que produjo el **Run**.
+_Evitar_: Postmortem, retrospectiva, review del Run

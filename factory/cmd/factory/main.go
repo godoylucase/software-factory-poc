@@ -55,7 +55,7 @@ func run() int {
 	fs := flag.NewFlagSet("factory", flag.ContinueOnError)
 	issue := fs.Int("issue", 0, "número del issue del Run")
 	repo := fs.String("repo", ".", "checkout del repo sobre el que corre el Run")
-	config := fs.String("config", "factory/config.json", "config versionada del Driver")
+	config := fs.String("config", "factory.json", "config del Driver, versionada en la raíz del repo cliente")
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, usage)
 		return 2

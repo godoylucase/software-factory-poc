@@ -98,21 +98,14 @@ func TestLoadConfig_ReadsTheAttemptsOfTheIntegration(t *testing.T) {
 	require.Equal(t, 4, cfg.Attempts(driver.StageIntegration))
 }
 
-func TestLoadConfig_VersionedConfigOfThisRepo(t *testing.T) {
+// TestLoadConfig_AcceptsTheExample checks that the example config the factory
+// ships is valid. The config of a client lives in its repo and the Driver
+// validates it when it starts: no test of the factory reads it.
+func TestLoadConfig_AcceptsTheExample(t *testing.T) {
 	t.Parallel()
 
-	cfg, err := driver.LoadConfig(filepath.Join("..", "config.json"))
+	_, err := driver.LoadConfig(filepath.Join("..", "config.example.json"))
 	require.NoError(t, err)
-
-	require.Equal(t, []string{"check", "test-integration"}, cfg.Gate.Targets)
-	impl := cfg.Role(driver.RoleImplementer, "claude")
-	require.Equal(t, "claude-opus-5-5", impl.Model)
-	require.Equal(t, "medium", impl.Effort)
-	require.Equal(t, "godoylucase/event-handlers", cfg.GitHub.Repo)
-	require.Equal(t, 3, cfg.Concurrency.Implementers)
-	for _, stage := range []driver.Stage{driver.StageImplementation, driver.StageIntegration, driver.StageReview, driver.StagePR} {
-		require.Equal(t, 2, cfg.Attempts(stage), "stage %s", stage)
-	}
 }
 
 func TestLoadConfig_RejectsInvalidConfig(t *testing.T) {

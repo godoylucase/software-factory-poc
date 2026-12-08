@@ -1,65 +1,55 @@
 package main_test
 
 import (
-	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"syscall"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 )
 
-// repoRoot is the root of the repo, where the Makefile is.
-var repoRoot = filepath.Join("..", "..", "..")
+// usage is the message the factory command prints when its issue is missing
+// or invalid.
+const usage = "uso: make factory ISSUE=<número de issue>"
 
-// makeFactoryDeadline bounds each `make factory` of these tests: a regression
-// that starts a real Driver fails in seconds, with a clear message, instead of
-// at the timeout of go test.
-const makeFactoryDeadline = 30 * time.Second
-
-// makeFactoryWaitDelay is how long a `make factory` cut by its deadline has to
-// close its output before the test stops reading it.
-const makeFactoryWaitDelay = 5 * time.Second
-
-func TestMakeFactory_RejectsAMissingOrInvalidIssue(t *testing.T) {
+func TestFactory_RejectsAMissingOrInvalidIssue(t *testing.T) {
 	t.Parallel()
+	// Built once: go run would hide the exit code of the command.
+	bin := filepath.Join(t.TempDir(), "factory")
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", bin, ".") //nolint:gosec // the test chooses the output path
+	out, err := build.CombinedOutput()
+	require.NoError(t, err, "go build: %s", out)
 
 	tests := []struct {
 		name string
 		args []string
 	}{
-		{"without ISSUE", nil},
-		{"with an empty ISSUE", []string{"ISSUE="}},
-		{"with a non-numeric ISSUE", []string{"ISSUE=abc"}},
-		{"with a non-positive ISSUE", []string{"ISSUE=0"}},
+		{"without -issue", nil},
+		{"with an empty -issue", []string{"-issue", ""}},
+		{"with a non-numeric -issue", []string{"-issue", "abc"}},
+		{"with a zero -issue", []string{"-issue", "0"}},
+		{"with a negative -issue", []string{"-issue", "-1"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			ctx, cancel := context.WithTimeout(t.Context(), makeFactoryDeadline)
-			defer cancel()
-			args := append([]string{"--no-print-directory", "-C", repoRoot, "factory"}, tt.args...)
-			cmd := exec.CommandContext(ctx, "make", args...) //nolint:gosec // the test cases choose the make arguments
-			// Run under `make ... ISSUE=<n>`, MAKEFLAGS would hand that ISSUE to
-			// this make and the case without ISSUE would start a real Driver.
-			// The mark of a Run stays: if an ISSUE gets through some other
-			// way, the guard stops that Driver.
-			cmd.Env = withoutMakeVars(os.Environ())
-			// make runs in its own process group, so the deadline also cuts the
-			// go run and the Driver under it. WaitDelay stops CombinedOutput
-			// from waiting on a pipe that an orphan still holds open.
-			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-			cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-			cmd.WaitDelay = makeFactoryWaitDelay
+			// A config that does not exist and an empty repo: if the issue got
+			// through, the Driver would stop at its preflight instead of
+			// touching a real repo.
+			dir := t.TempDir()
+			args := append([]string{"-repo", dir, "-config", filepath.Join(dir, "missing.json")}, tt.args...)
+			cmd := exec.CommandContext(t.Context(), bin, args...) //nolint:gosec // the test cases choose the arguments
+			// The Gate of a Run sets the mark, which would stop the command
+			// before it reads its flags.
+			cmd.Env = withoutRunMark(withoutMakeVars(os.Environ()))
 
 			out, err := cmd.CombinedOutput()
 
-			require.NoError(t, ctx.Err(), "make factory did not finish within %s: it probably started a Driver", makeFactoryDeadline)
-			require.Error(t, err, "make factory must fail")
-			require.Contains(t, string(out), "uso: make factory ISSUE=<número de issue>")
+			var exitErr *exec.ExitError
+			require.ErrorAs(t, err, &exitErr, "the factory command must fail: %s", out)
+			require.Equal(t, 2, exitErr.ExitCode(), "a usage error exits with 2: %s", out)
+			require.Contains(t, string(out), usage)
 		})
 	}
 }

@@ -1,6 +1,6 @@
 # factory
 
-El **Driver** determinista de la software factory v2 ([ADR «Factory v2»](../docs/factory/adr/0001-deterministic-driver-and-atomic-agents.md), vocabulario en [`docs/factory/GLOSSARY.md`](../docs/factory/GLOSSARY.md)). Es un módulo Go aparte, con su propio `go.mod`, que no se versiona ni se publica. `make check` y `make test-integration` lo recorren igual que a la librería.
+El **Driver** determinista de la software factory v2 ([ADR «Factory v2»](docs/adr/0001-deterministic-driver-and-atomic-agents.md), vocabulario en [`GLOSSARY.md`](GLOSSARY.md); la frontera con el resto del repo, en el [ADR «Frontera de la factory»](docs/adr/0002-factory-boundary.md)). Es un módulo Go aparte, con su propio `go.mod`, que no se versiona ni se publica. Tiene su propio `Makefile` y se verifica sola: quien la cambia lee primero [`AGENTS.md`](AGENTS.md). Lo que un proyecto necesita para usarla está en el [Contrato del cliente](#contrato-del-cliente).
 
 > Estado: el **Driver** corre **Direct Runs** y **Runs** con **Breakdown** de punta a punta, desde el preflight hasta el PR listo para review, invocando a los **Atomic Agents** con `claude -p`. Volver a correr el comando es un **Resume**.
 
@@ -35,6 +35,35 @@ Todo lo que el **Driver** informa sale por un único logger (`log/slog`, formato
 Los errores anteriores a conocer el issue (argumentos inválidos o el [guard de un **Run** dentro de otro](#un-run-no-lanza-otro)) van solo a la terminal, sin formato de log, y no crean ningún archivo.
 
 El log nunca es un **Gate**: si `driver.log` no se puede abrir o escribir, el **Driver** avisa en la terminal, sigue solo con ella y el **Run** da el mismo resultado. El **Driver** nunca lee `driver.log` para decidir. El transcript de cada **Attempt** (`events.jsonl`) y los logs del **Gate** van aparte, en sus carpetas de [`.factory/`](#factory).
+
+## Contrato del cliente
+
+Un cliente es el repo sobre el que corre el **Driver**: el que tiene los issues, la rama base y el **Gate**. El **Driver** da por hecho todo lo de esta lista y no lo configura. Lo que el preflight comprueba frena el **Run** antes de empezar; lo demás falla más tarde, o hace que los **Atomic Agents** trabajen sin las instrucciones que esperan.
+
+**En el repo**
+
+- **Un target `make factory`** que reciba el issue en `ISSUE` y corra el **Driver** con `-issue`, `-repo` (la raíz del repo cliente) y `-config`. Los mensajes del **Driver** lo nombran para retomar un **Run** (`make factory ISSUE=<n>`), así que tiene que existir con ese nombre. Como el **Driver** corre desde el código fuente (`go run ./cmd/factory`), hace falta el toolchain de Go que pide `go.mod`. Sin `ISSUE`, o con un valor que no es un número de issue, conviene que falle con el mensaje de uso sin lanzar el **Driver**.
+- **La config del Driver**, versionada en el repo (por convención, `factory.json` en la raíz del repo cliente: es el valor por defecto de `-config`). Parte de [`config.example.json`](config.example.json); los campos están en [Config](#config).
+- **Los targets de `gate.targets`** en el `Makefile` de la raíz. El **Driver** corre `make <target>` en cada worktree y solo mira el exit code: un target que da verde sin verificar nada deja pasar cualquier cambio. El preflight los corre sobre la base, así que tienen que estar en verde ahí.
+- **`AGENTS.md` y `CODING_STANDARDS.md` en la raíz.** Son los context pointers de cada **Brief**, con `AGENTS.md` primero. Los **Roles** leen ahí las convenciones y los comandos de calidad del proyecto, y el **Implementer** decide con `CODING_STANDARDS.md` lo que el spec no fija. El **Driver** no comprueba que existan.
+- **`.factory/` ignorada por git.** Ahí van los worktrees del **Run**, el **Breakdown** local y la auditoría de cada **Attempt**; sin ignorarla, quedan como cambios sin versionar del checkout.
+
+**En GitHub**
+
+- **`main` como rama base.** El **Driver** crea la rama del **Run** desde `origin/main`, calcula el punto fijo del review contra `origin/main` y abre el PR contra `main`. El remoto se llama `origin`.
+- **Las etiquetas `ready-for-agent` y `needs-info`.** El preflight exige `ready-for-agent` en el issue; un ticket solo entra en la frontera con ella. El **Driver** la cambia por `needs-info` cuando un **Implementer** devuelve `open_question`.
+- **Una sección *Testing Decisions* en el issue**: un encabezado de markdown con ese texto, de cualquier nivel. El preflight rechaza el issue sin ella.
+
+**Si usa Breakdown**
+
+- **La regla de `/to-tickets`.** El skill `/to-tickets` publica los tickets por su cuenta; con la factory no tiene que publicar nada, sino escribir el **Breakdown** en `.factory/issue-<n>/tickets.json` según [`driver/tickets.schema.json`](driver/tickets.schema.json) (ver [Breakdown](#breakdown)). El cliente lo dice en su `AGENTS.md`, porque es lo que lee quien corre `/to-tickets`.
+
+**En la máquina de quien corre el Run**
+
+- **`gh` autenticado** contra el repo de `github.repo`. El preflight corre `gh auth status`.
+- **El CLI del runtime** de `FACTORY_RUNTIME` (hoy `claude`), en el ejecutable que declara la config. El preflight comprueba que exista.
+- **El plugin `mattpocock-skills`** en ese runtime. Los prompts de los **Roles** invocan sus skills por nombre: `mattpocock-skills:tdd` (**Implementer**), `mattpocock-skills:code-review` (**Reviewer**) y `mattpocock-skills:pr` (**PR Writer**). El **Driver** no comprueba que esté.
+- **Una identidad de git** (`user.name` y `user.email`) en el checkout: los commits del **Run** salen con ella.
 
 ## Preflight
 
@@ -195,7 +224,7 @@ En cada arranque el worktree se recrea desde la rama del remoto (`origin/factory
 
 Cómo retomar según la causa del freno:
 
-- Falla `runtime` que frena sin reintentar: corregí la config del **Driver** (`factory/config.json`: ejecutable, modelo, effort) o el adapter según el error del runtime que trae el mensaje y volvé a correr el comando.
+- Falla `runtime` que frena sin reintentar: corregí la config del **Driver** (`factory.json` en la raíz del repo cliente: ejecutable, modelo, effort) o el adapter según el error del runtime que trae el mensaje y volvé a correr el comando.
 - **Gate** agotado, `blocked`, timeout, **Report** fuera de schema, `runtime` agotado, `conflict` agotado o efecto lateral prohibido: revisá el worktree y la auditoría que dejó el **Run**, destrabá la causa y volvé a correr el comando. Los tickets ya hechos no se repiten.
 - `open_question` en un **Direct Run** o en las correcciones del review: contestá la pregunta en el issue, cambiá `needs-info` por `ready-for-agent` y volvé a correr el comando.
 - Tickets en `needs-info`: contestá las preguntas comentadas en cada sub-issue (si ya hay PR en draft, también están en su sección «Preguntas abiertas»), volveles a poner `ready-for-agent` y volvé a correr el comando. El **Run** retoma desde los tickets que faltan.
@@ -258,7 +287,9 @@ Decisión acordada (#105): el aviso de un transcript que falla va como warning d
 
 ## Config
 
-[`config.json`](config.json) es la config versionada que el **Driver** carga y valida al arrancar. Una config inválida frena el **Run** con un mensaje que nombra el campo.
+La config del **Driver** es del repo cliente: va versionada en `factory.json`, en su raíz. `make factory` se la pasa con `-config`, y sin ese flag el **Driver** busca `factory.json` en el directorio en el que corre. El **Driver** la carga y valida al arrancar, y una config inválida frena el **Run** con un mensaje que nombra el campo.
+
+La factory trae [`config.example.json`](config.example.json) como punto de partida para un cliente nuevo. Es la config que validan los tests de la factory, que nunca leen la de un cliente.
 
 | Campo | Qué declara |
 | --- | --- |
