@@ -93,8 +93,8 @@ func preflight(ctx context.Context, opts Options) (runSetup, error) {
 // findBreakdown returns the Breakdown of issue: its local Breakdown, if there
 // is one, and the tickets already published as its sub-issues. It returns nil
 // if there is neither, for a Direct Run. It rejects an invalid local
-// Breakdown and, until the Breakdown is published, sub-issues without the
-// marker of the Driver, which come from a Run of the v1. Once published,
+// Breakdown and, until the Breakdown is published, sub-issues that lack the
+// marker of the Driver. Once published,
 // GitHub rules: a sub-issue whose marker was edited out is not an error.
 func findBreakdown(ctx context.Context, gh GitHub, repoDir string, issue int) (*breakdown, error) {
 	subs, err := gh.SubIssues(ctx, issue)
@@ -115,8 +115,8 @@ func findBreakdown(ctx context.Context, gh GitHub, repoDir string, issue int) (*
 	}
 	published, unmarked := publishedTickets(issue, subs)
 	if len(unmarked) > 0 && !done {
-		return nil, preflightErr("el issue #%d tiene sub-issues sin el marcador del Driver (%s): son de un Run de la v1. Corrélos con la v1 (/implement-spec %d) o sacalos del issue",
-			issue, issueRefs(unmarked), issue)
+		return nil, preflightErr("el issue #%d tiene sub-issues sin el marcador del Driver (%s). Sacalos del issue y volvé a correr",
+			issue, issueRefs(unmarked))
 	}
 	return &breakdown{tickets: tickets, published: published, unmarked: unmarked, done: done}, nil
 }

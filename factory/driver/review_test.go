@@ -465,6 +465,7 @@ func TestBrief_PromptOfTheReviewer(t *testing.T) {
 	role := section(t, env.runtime.received(driver.RoleReviewer)[0].Brief, "Role")
 
 	require.Contains(t, role, "**Reviewer**")
+	require.Contains(t, role, "«Reglas para los Roles»", "names the rules of the Roles in AGENTS.md")
 	agents := strings.Index(role, "`AGENTS.md`")
 	require.GreaterOrEqual(t, agents, 0, "names AGENTS.md")
 	for _, later := range []string{"`CODING_STANDARDS.md`", "`mattpocock-skills:code-review`"} {

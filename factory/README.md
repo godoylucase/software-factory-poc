@@ -31,7 +31,7 @@ Falla cerrado: no crea ramas ni publica nada en GitHub. Rechaza el issue si:
 - no tiene la etiqueta `ready-for-agent`;
 - su cuerpo no tiene un encabezado *Testing Decisions*;
 - su **Breakdown** local (`.factory/issue-<n>/tickets.json`) es inválido: no cumple el schema, repite un `id`, un `blocked_by` apunta a un `id` que no existe o los `blocked_by` forman un ciclo (ver [Breakdown](#breakdown));
-- tiene sub-issues sin el marcador del **Driver** y su **Breakdown** todavía no está publicado: son de un **Run** de la v1, que se corre con la v1 (`/implement-spec <n>`) o se sacan del issue;
+- tiene sub-issues sin el marcador del **Driver** y su **Breakdown** todavía no está publicado: hay que sacarlos del issue;
 - no se pueden leer sus sub-issues o el comentario que marca el **Breakdown** como publicado;
 - el runtime de `FACTORY_RUNTIME` no está disponible o `gh` no está autenticado;
 - la config es inválida;

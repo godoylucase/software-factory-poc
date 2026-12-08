@@ -817,4 +817,7 @@ func TestBrief_PromptOfTheImplementerExplainsTheFailureConflict(t *testing.T) {
 	require.Contains(t, role, "Resolvé cada conflicto editando", "resolves by editing")
 	require.Contains(t, role, "`git add <archivo>`")
 	require.Contains(t, role, "No commitees")
+	_, conflict, _ := strings.Cut(role, "## Falla `conflict`")
+	conflict, _, _ = strings.Cut(conflict, "\n## ")
+	require.Contains(t, conflict, "es una contradicción: devolvé `open_question`", "does not pick a side on its own")
 }

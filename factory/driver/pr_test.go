@@ -124,6 +124,7 @@ func TestBrief_PromptOfThePRWriter(t *testing.T) {
 	role := section(t, env.runtime.received(driver.RolePRWriter)[0].Brief, "Role")
 
 	require.Contains(t, role, "**PR Writer**")
+	require.Contains(t, role, "«Reglas para los Roles»", "names the rules of the Roles in AGENTS.md")
 	agents := strings.Index(role, "`AGENTS.md`")
 	require.GreaterOrEqual(t, agents, 0, "names AGENTS.md")
 	for _, later := range []string{"`pr`", "`Behavior-Change:`"} {

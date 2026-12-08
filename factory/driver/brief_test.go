@@ -1,6 +1,8 @@
 package driver_test
 
 import (
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -103,12 +105,27 @@ func TestBrief_DoesNotCopyTheRepoNorCarryOtherTicketsOrTheStateOfTheRun(t *testi
 	require.NotContains(t, brief, "Run Summary")
 }
 
+// The prompts of the Roles point at a section of AGENTS.md by its name.
+func TestAgentsMDOfThisRepo_HasTheRulesOfTheRoles(t *testing.T) {
+	t.Parallel()
+
+	agents, err := os.ReadFile(filepath.Join("..", "..", "AGENTS.md"))
+	require.NoError(t, err)
+
+	_, rules, found := strings.Cut(string(agents), "# Reglas para los Roles\n")
+	require.True(t, found, "the section the prompts name")
+	rules, _, _ = strings.Cut(rules, "\n**Regla de")
+	require.Contains(t, rules, "dos tickets se contradicen")
+	require.Contains(t, rules, "`open_question`")
+}
+
 func TestBrief_PromptOfTheImplementer(t *testing.T) {
 	t.Parallel()
 
 	role := section(t, implementerBrief(t, func(*preflightEnv) {}), "Role")
 
 	require.Contains(t, role, "**Implementer**")
+	require.Contains(t, role, "«Reglas para los Roles»", "names the rules of the Roles in AGENTS.md")
 	agents := strings.Index(role, "`AGENTS.md`")
 	require.GreaterOrEqual(t, agents, 0, "names AGENTS.md")
 	require.Less(t, agents, strings.Index(role, "`CODING_STANDARDS.md`"), "names AGENTS.md first")

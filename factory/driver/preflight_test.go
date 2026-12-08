@@ -141,17 +141,17 @@ func TestPreflight_RejectsTheIssue(t *testing.T) {
 		{
 			name: "with sub-issues without the marker of the Driver",
 			arrange: func(_ *testing.T, env *preflightEnv) {
-				env.github.addSubIssue(driver.SubIssue{Number: 43, Body: "De la v1."})
+				env.github.addSubIssue(driver.SubIssue{Number: 43, Body: "Sin marcador."})
 				env.github.addSubIssue(driver.SubIssue{Number: 44, Body: "<!-- factory:ticket 42/a -->"})
 			},
-			wantMsg: []string{"sub-issues", "#43", "marcador"},
+			wantMsg: []string{"sub-issues", "#43", "marcador", "Sacalos del issue"},
 		},
 		{
 			name: "with sub-issues with the marker of another issue",
 			arrange: func(_ *testing.T, env *preflightEnv) {
 				env.github.addSubIssue(driver.SubIssue{Number: 43, Body: "<!-- factory:ticket 7/a -->"})
 			},
-			wantMsg: []string{"sub-issues", "#43", "marcador"},
+			wantMsg: []string{"sub-issues", "#43", "marcador", "Sacalos del issue"},
 		},
 		{
 			name: "with a tickets.json that is not JSON",
