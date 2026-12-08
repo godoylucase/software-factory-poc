@@ -94,13 +94,26 @@ func worktrees(t *testing.T, dir string) []string {
 	return paths
 }
 
+// withoutGitConfig returns env without the variables that set the config of
+// git, such as GIT_CONFIG_COUNT and GIT_CONFIG_PARAMETERS.
+func withoutGitConfig(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, "GIT_CONFIG") {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
 // runGit runs git in dir with a fixed identity and without the global or
-// system config of the machine, and returns its output.
+// system config of the machine nor the one of the environment, and returns
+// its output.
 func runGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), "git", args...) //nolint:gosec // the tests choose the git arguments
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(),
+	cmd.Env = append(withoutGitConfig(os.Environ()),
 		"GIT_CONFIG_NOSYSTEM=1",
 		"GIT_CONFIG_GLOBAL="+os.DevNull,
 		"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com",
@@ -109,4 +122,17 @@ func runGit(t *testing.T, dir string, args ...string) string {
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, "git %v: %s", args, out)
 	return string(out)
+}
+
+// Some terminals set safe.bareRepository=explicit through the environment,
+// which makes git refuse the bare remote of testRepo.
+func TestRunGit_IgnoresTheGitConfigOfTheEnvironment(t *testing.T) {
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "safe.bareRepository")
+	t.Setenv("GIT_CONFIG_VALUE_0", "explicit")
+	t.Setenv("GIT_CONFIG_PARAMETERS", "'safe.bareRepository'='explicit'")
+
+	repo := newTestRepo(t)
+
+	require.Equal(t, []string{"main"}, branches(t, repo.remote))
 }
