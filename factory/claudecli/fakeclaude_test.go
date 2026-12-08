@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -80,8 +81,18 @@ func newFakeClaude(t *testing.T) *fakeClaude {
 	t.Helper()
 	dir := t.TempDir()
 	f := &fakeClaude{dir: dir, path: filepath.Join(dir, "claude")}
-	require.NoError(t, os.WriteFile(f.path, []byte(fakeClaudeScript), 0o700)) //nolint:gosec // the fake claude must be executable
+	require.NoError(t, writeExecutable(f.path, fakeClaudeScript))
 	return f
+}
+
+// writeExecutable writes an executable script while no other test of the
+// package can fork. A process forked during the write inherits the open file
+// until its exec, and Linux refuses to run a file that is open for writing
+// ("text file busy").
+func writeExecutable(path, script string) error {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	return os.WriteFile(path, []byte(script), 0o700) //nolint:gosec // the fake claude must be executable
 }
 
 // respond scripts the standard output of the fake claude.
