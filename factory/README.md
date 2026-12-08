@@ -126,7 +126,7 @@ Hasta que lo escribe el **PR Writer**, el **Driver** mantiene el cuerpo del PR e
 - una línea `Closes #<t>` por cada ticket hecho, y `Closes #<n>` solo cuando están hechos todos;
 - una sección «Preguntas abiertas» con cada ticket en `needs-info` sin hacer y las últimas preguntas de su **Implementer**, según el **Run Summary**.
 
-En el **Stage** de PR, el cuerpo final es el Summary, la Evidence y el Merge Danger del **PR Writer**, con una línea `Closes` por cada ticket y otra para el issue.
+En el **Stage** de PR, el cuerpo final es el Summary, la Evidence y el Merge Danger del **PR Writer**, con el resultado del **Gate** final en la Evidence y una línea `Closes` por cada ticket y otra para el issue (ver [Stage de PR](#stage-de-pr)).
 
 ## Stage de implementación de un Direct Run
 
@@ -167,9 +167,9 @@ Hay una sola ronda: después de corregir no se vuelve a revisar. Si el **Impleme
 Después del review, el **Driver**:
 
 1. Invoca al **PR Writer** ([`roles/pr_writer/`](roles/pr_writer)) en el worktree del **Run**, con el issue, el punto fijo (para que lea el diff con `git diff`) y los trailers `Behavior-Change:` de los commits del **Run**, que el **Driver** lee de git. Su **Report** trae `title`, que el schema valida contra el formato Conventional Commits, y `summary`, `evidence` y `merge_danger` en markdown. Un **Attempt** del **PR Writer** falla por `side_effect` si cambia `HEAD` o la rama o si deja el worktree sucio, igual que el **Reviewer**. Sus **Attempts** son los de `attempts.pr`.
-2. Pone el título y arma el cuerpo del PR: Summary, Evidence, Merge Danger y las líneas `Closes` (`Closes #<n>` en un **Direct Run**; una por ticket y otra para el issue en un **Run** con **Breakdown**), que regenera el **Driver**.
-3. Corre el **Gate** del ticket una última vez (logs en `.factory/issue-<n>/pr/gate/`). En rojo, el **Run** frena con el PR en draft.
-4. Marca el PR listo para review, sin esperar a CI.
+2. Corre el **Gate** del ticket una última vez (logs en `.factory/issue-<n>/pr/gate/`).
+3. Pone el título y arma el cuerpo del PR con los títulos `## Summary`, `## Evidence` y `## Merge Danger`, cada uno una sola vez: si un texto del **PR Writer** empieza con su propio título, el **Driver** lo saca y conserva el resto, incluidos sus subtítulos. Al final de la Evidence, el **Driver** agrega el resultado del **Gate** final: con el **Gate** en verde, nombra cada target del `gate` de la config (`make check`, `make test-integration`); en rojo, dice que está en rojo y qué target falló, sin afirmar que esté en verde. El **PR Writer** no dice nada del **Gate**: su Evidence cuenta qué prueba el diff. Cierran el cuerpo las líneas `Closes` (`Closes #<n>` en un **Direct Run**; una por ticket y otra para el issue en un **Run** con **Breakdown**), que regenera el **Driver**.
+4. Con el **Gate** final en rojo, el **Run** frena con el PR en draft. En verde, marca el PR listo para review, sin esperar a CI.
 5. Borra el worktree.
 
 ## Resume

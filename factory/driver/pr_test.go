@@ -17,7 +17,7 @@ const prWriterReport = `{
   "status": "done",
   "title": "feat: agrega feature",
   "summary": "Agrega **feature.go**.",
-  "evidence": "- ` + "`make check`" + ` en verde.",
+  "evidence": "- ` + "`feature_test.go`" + ` cubre el caso nuevo.",
   "merge_danger": "Run devuelve un error nuevo."
 }`
 
@@ -56,7 +56,7 @@ func TestPR_TheDriverWritesThePullRequestAndMarksItReady(t *testing.T) {
 	require.False(t, pr.Draft, "ready for review")
 	require.Equal(t, "feat: agrega feature", pr.Title)
 	summary := strings.Index(pr.Body, "## Summary\n\nAgrega **feature.go**.")
-	evidence := strings.Index(pr.Body, "## Evidence\n\n- `make check` en verde.")
+	evidence := strings.Index(pr.Body, "## Evidence\n\n- `feature_test.go` cubre el caso nuevo.")
 	danger := strings.Index(pr.Body, "## Merge Danger\n\nRun devuelve un error nuevo.")
 	require.GreaterOrEqual(t, summary, 0, pr.Body)
 	require.Less(t, summary, evidence, pr.Body)
@@ -79,6 +79,96 @@ func TestPR_TheDriverWritesThePullRequestAndMarksItReady(t *testing.T) {
 	log, err := os.ReadFile(gateLog) //nolint:gosec // the test reads the audit the Driver made
 	require.NoError(t, err, "runs the Gate one last time")
 	require.Contains(t, string(log), "check: verde")
+}
+
+// evidenceOf is the Evidence section of body: from its heading to the Merge
+// Danger.
+func evidenceOf(t *testing.T, body string) string {
+	t.Helper()
+	start := strings.Index(body, "## Evidence")
+	end := strings.Index(body, "## Merge Danger")
+	require.GreaterOrEqual(t, start, 0, body)
+	require.Less(t, start, end, body)
+	return body[start:end]
+}
+
+func TestPR_TheBodyHasEachHeadingOnce(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.runtime.script(driver.RoleImplementer, implementationDone)
+	env.runtime.script(driver.RolePRWriter, fakeAttempt{report: `{
+  "status": "done",
+  "title": "feat: agrega feature",
+  "summary": "## Summary\n\nAgrega **feature.go**.\n\n### Detalle\n\nUn subtítulo propio.",
+  "evidence": "## Evidence\n\n- ` + "`feature_test.go`" + ` cubre el caso nuevo.",
+  "merge_danger": "## Merge Danger\n\nRun devuelve un error nuevo."
+}`})
+
+	require.NoError(t, driver.Run(t.Context(), env.opts))
+
+	body := runPullRequest(t, env).Body
+	for _, heading := range []string{"## Summary", "## Evidence", "## Merge Danger"} {
+		require.Equal(t, 1, strings.Count(body, heading), "%s once in\n%s", heading, body)
+	}
+	require.Contains(t, body, "## Summary\n\nAgrega **feature.go**.\n\n### Detalle\n\nUn subtítulo propio.", "keeps the other headings")
+	require.Contains(t, body, "## Evidence\n\n- `feature_test.go` cubre el caso nuevo.")
+	require.Contains(t, body, "## Merge Danger\n\nRun devuelve un error nuevo.")
+}
+
+func TestPR_TheEvidenceNamesTheGreenTargetsOfTheFinalGate(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.runtime.script(driver.RoleImplementer, implementationDone)
+	env.runtime.script(driver.RolePRWriter, fakeAttempt{report: prWriterReport})
+
+	require.NoError(t, driver.Run(t.Context(), env.opts))
+
+	pr := runPullRequest(t, env)
+	require.False(t, pr.Draft)
+	evidence := evidenceOf(t, pr.Body)
+	require.Contains(t, evidence, "- `feature_test.go` cubre el caso nuevo.", "keeps what the PR Writer wrote")
+	require.Contains(t, evidence, "**Gate** final")
+	require.Contains(t, evidence, "verde")
+	require.Contains(t, evidence, "`make check`")
+	require.Contains(t, evidence, "`make test-integration`")
+}
+
+func TestPR_TheEvidenceNamesTheTargetsOfTheConfiguredGate(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	config := configWith(env.runtimeExe, "")
+	onlyIntegration := strings.Replace(config, `"targets": ["check", "test-integration"]`, `"targets": ["test-integration"]`, 1)
+	require.NotEqual(t, config, onlyIntegration, "the fixture has the default Gate")
+	env.opts.ConfigPath = writeConfig(t, onlyIntegration)
+	env.runtime.script(driver.RoleImplementer, implementationDone)
+	env.runtime.script(driver.RolePRWriter, fakeAttempt{report: prWriterReport})
+
+	require.NoError(t, driver.Run(t.Context(), env.opts))
+
+	evidence := evidenceOf(t, runPullRequest(t, env).Body)
+	require.Contains(t, evidence, "verde: `make test-integration`.", "names exactly the targets of gate.targets")
+	require.NotContains(t, evidence, "`make check`", "no target outside gate.targets")
+}
+
+func TestPR_WithTheFinalGateRedTheBodyDoesNotClaimItIsGreen(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.runtime.script(driver.RoleImplementer, implementationDone)
+	// The PR Writer writes outside its worktree, so the worktree stays clean
+	// and only the final Gate turns red.
+	env.runtime.script(driver.RolePRWriter, fakeAttempt{edits: map[string]string{"../../../../" + outsideRed: "x"}, report: prWriterReport})
+
+	require.Error(t, driver.Run(t.Context(), env.opts))
+
+	pr := runPullRequest(t, env)
+	require.True(t, pr.Draft, "the pull request stays in draft")
+	require.Equal(t, "feat: agrega feature", pr.Title)
+	require.NotContains(t, pr.Body, "verde", pr.Body)
+	evidence := evidenceOf(t, pr.Body)
+	require.Contains(t, evidence, "- `feature_test.go` cubre el caso nuevo.")
+	require.Contains(t, evidence, "**Gate** final")
+	require.Contains(t, evidence, "rojo")
+	require.Contains(t, evidence, "`make check`", "names the target that failed")
 }
 
 func TestPR_InvokesThePRWriterWithTheIssueTheFixedPointAndTheBehaviorChanges(t *testing.T) {
@@ -133,6 +223,9 @@ func TestBrief_PromptOfThePRWriter(t *testing.T) {
 	require.Contains(t, role, "Merge Danger")
 	require.Contains(t, role, "Conventional Commits")
 	require.Contains(t, role, "No editás código")
+	require.Contains(t, role, "No afirmes nada sobre si los targets del **Gate** se corrieron ni sobre su resultado",
+		"the Driver writes what the Evidence says about the Gate")
+	require.Contains(t, role, "Tu Evidence cuenta qué prueba el diff", "the Evidence keeps telling what the diff proves")
 	for _, forbidden := range []string{"git commit", "git checkout", "git push", "gh", "etiquetas"} {
 		require.Contains(t, role, forbidden, "lists the forbidden side effect %s", forbidden)
 	}
