@@ -225,6 +225,68 @@ func TestRuntime_Invoke_TheLastResultEventCounts(t *testing.T) {
 	require.Equal(t, &driver.Tokens{Input: 1106, Output: 128}, res.Tokens)
 }
 
+// modelUsageResult is a result event of claude 2.1.319 for an Attempt whose
+// subagent used another model: usage leaves out the subagent and modelUsage
+// carries what the whole invocation consumed, by model.
+const modelUsageResult = `{"type":"result","subtype":"success","is_error":false,"result":"","structured_output":{"status":"done"},` +
+	`"usage":{"input_tokens":6,"cache_creation_input_tokens":100,"cache_read_input_tokens":1000,"output_tokens":128},` +
+	`"modelUsage":{` +
+	`"claude-opus-5-5":{"inputTokens":10,"outputTokens":200,"cacheReadInputTokens":3000,"cacheCreationInputTokens":400},` +
+	`"claude-haiku-5-5":{"inputTokens":5,"outputTokens":7,"cacheReadInputTokens":60,"cacheCreationInputTokens":0}}}`
+
+func TestRuntime_Invoke_TheTokensAddUpEveryModelOfTheInvocation(t *testing.T) {
+	t.Parallel()
+	f := newFakeClaude(t)
+	f.respond(t, modelUsageResult+"\n")
+
+	res, err := newRuntime(f).Invoke(t.Context(), invocation(t, driver.RoleImplementer))
+
+	require.NoError(t, err)
+	require.Equal(t, &driver.Tokens{Input: 10 + 3000 + 400 + 5 + 60, Output: 200 + 7}, res.Tokens,
+		"modelUsage, subagents included, and not usage")
+}
+
+func TestRuntime_Invoke_TheModelUsageOfTheLastResultEventCounts(t *testing.T) {
+	t.Parallel()
+	f := newFakeClaude(t)
+	f.respond(t, `{"type":"result","is_error":false,"result":"","structured_output":{"status":"blocked"},`+
+		`"usage":{"input_tokens":1,"output_tokens":1},`+
+		`"modelUsage":{"claude-opus-5-5":{"inputTokens":50000,"outputTokens":900,"cacheReadInputTokens":0,"cacheCreationInputTokens":0}}}`+"\n"+
+		`{"type":"assistant"}`+"\n"+modelUsageResult+"\n")
+
+	res, err := newRuntime(f).Invoke(t.Context(), invocation(t, driver.RoleImplementer))
+
+	require.NoError(t, err)
+	require.Equal(t, &driver.Tokens{Input: 3475, Output: 207}, res.Tokens,
+		"the last modelUsage already carries the whole invocation: the earlier one does not add up")
+}
+
+func TestRuntime_Invoke_WithoutModelUsageTheTokensComeFromUsage(t *testing.T) {
+	t.Parallel()
+
+	usage := `"usage":{"input_tokens":6,"cache_creation_input_tokens":100,"cache_read_input_tokens":1000,"output_tokens":128}`
+	tests := []struct {
+		name   string
+		stdout string
+	}{
+		{"without modelUsage", `{"type":"result","is_error":false,"result":"","structured_output":{"status":"done"},` + usage + `}`},
+		{"with a null modelUsage", `{"type":"result","is_error":false,"result":"","structured_output":{"status":"done"},` + usage + `,"modelUsage":null}`},
+		{"with an empty modelUsage", `{"type":"result","is_error":false,"result":"","structured_output":{"status":"done"},` + usage + `,"modelUsage":{}}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeClaude(t)
+			f.respond(t, tt.stdout)
+
+			res, err := newRuntime(f).Invoke(t.Context(), invocation(t, driver.RoleImplementer))
+
+			require.NoError(t, err)
+			require.Equal(t, &driver.Tokens{Input: 1106, Output: 128}, res.Tokens)
+		})
+	}
+}
+
 func TestRuntime_Invoke_ATranscriptThatFailsDoesNotChangeTheResponse(t *testing.T) {
 	t.Parallel()
 
@@ -501,6 +563,25 @@ func TestRuntime_Invoke_ReturnsTheErrorsOfTheExecutable(t *testing.T) {
 			wantMsg:    []string{"exit status 2"},
 			wantRetry:  true,
 			wantTokens: &driver.Tokens{Input: 1106, Output: 128},
+		},
+		{
+			name: "an error with modelUsage",
+			stdout: `{"type":"result","subtype":"error_max_turns","is_error":true,"result":"Reached max turns",` +
+				`"usage":{"input_tokens":1,"output_tokens":2},` +
+				`"modelUsage":{"claude-opus-5-5":{"inputTokens":30,"outputTokens":4,"cacheReadInputTokens":500,"cacheCreationInputTokens":70},` +
+				`"claude-haiku-5-5":{"inputTokens":8,"outputTokens":1,"cacheReadInputTokens":0,"cacheCreationInputTokens":0}}}`,
+			wantMsg:    []string{"error_max_turns", "Reached max turns"},
+			wantRetry:  true,
+			wantTokens: &driver.Tokens{Input: 608, Output: 5},
+		},
+		{
+			// claude 2.1.319 with a model that does not exist.
+			name: "an API error 404 with an empty modelUsage",
+			stdout: `{"type":"result","subtype":"success","is_error":true,"api_error_status":404,` +
+				`"result":"There's an issue with the selected model (claude-nope).","usage":{"input_tokens":0,"output_tokens":0},"modelUsage":{}}`,
+			exit:       1,
+			wantMsg:    []string{"404"},
+			wantTokens: &driver.Tokens{},
 		},
 		{
 			name:      "an error without usage",

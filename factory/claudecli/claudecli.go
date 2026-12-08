@@ -257,6 +257,35 @@ type output struct {
 		CacheReadInputTokens     int  `json:"cache_read_input_tokens"`
 		OutputTokens             *int `json:"output_tokens"`
 	} `json:"usage"`
+	// ModelUsage is what the whole invocation consumed, by model, subagents
+	// included. Usage leaves out the subagents.
+	ModelUsage map[string]struct {
+		InputTokens              int `json:"inputTokens"`
+		CacheCreationInputTokens int `json:"cacheCreationInputTokens"`
+		CacheReadInputTokens     int `json:"cacheReadInputTokens"`
+		OutputTokens             int `json:"outputTokens"`
+	} `json:"modelUsage"`
+}
+
+// tokens is what the invocation of out consumed: the sum of every model of
+// ModelUsage, or Usage if ModelUsage is missing or empty; nil if neither has
+// them. The input adds up the uncached, cache creation and cache read tokens.
+func (out output) tokens() *driver.Tokens {
+	if len(out.ModelUsage) > 0 {
+		var t driver.Tokens
+		for _, u := range out.ModelUsage {
+			t.Input += u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens
+			t.Output += u.OutputTokens
+		}
+		return &t
+	}
+	if u := out.Usage; u != nil && u.InputTokens != nil && u.OutputTokens != nil {
+		return &driver.Tokens{
+			Input:  *u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens,
+			Output: *u.OutputTokens,
+		}
+	}
+	return nil
 }
 
 // parse reads result, the last result event of claude, which ended with runErr
@@ -277,13 +306,7 @@ func parse(role driver.Role, result []byte, runErr error, stderr string) (driver
 		}
 		return driver.Response{}, fmt.Errorf("claude (%s): salida ilegible: %w", role, err)
 	}
-	var tokens *driver.Tokens
-	if u := out.Usage; u != nil && u.InputTokens != nil && u.OutputTokens != nil {
-		tokens = &driver.Tokens{
-			Input:  *u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens,
-			Output: *u.OutputTokens,
-		}
-	}
+	tokens := out.tokens()
 	if out.IsError || runErr != nil {
 		err := outputErr(role, out, runErr, stderr)
 		if repeatsEveryAttempt(out.APIErrorStatus) {
