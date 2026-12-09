@@ -225,6 +225,24 @@ func TestRuntime_Invoke_TheLastResultEventCounts(t *testing.T) {
 	require.Equal(t, &driver.Tokens{Input: 1106, Output: 128}, res.Tokens)
 }
 
+func TestRuntime_Invoke_AResultInProseDoesNotHideAnEarlierStructuredOutput(t *testing.T) {
+	t.Parallel()
+	f := newFakeClaude(t)
+	// claude 2.1.319 gives the role one more turn when a background subagent
+	// ends after the structured output, and that turn may end in prose.
+	f.respond(t, `{"type":"result","is_error":false,"result":"","structured_output":{"status":"blocked"},"usage":{"input_tokens":1,"output_tokens":1}}`+"\n"+
+		`{"type":"result","is_error":false,"result":"","structured_output":{"status":"done","summary":"listo"},"usage":{"input_tokens":2,"output_tokens":2}}`+"\n"+
+		`{"type":"assistant"}`+"\n"+
+		`{"type":"result","is_error":false,"result":"La revisión terminó.","usage":{"input_tokens":3,"output_tokens":4}}`+"\n")
+
+	res, err := newRuntime(f).Invoke(t.Context(), invocation(t, driver.RoleReviewer))
+
+	require.NoError(t, err)
+	require.JSONEq(t, `{"status":"done","summary":"listo"}`, string(res.Report),
+		"the last structured output is the Report, not the prose of a later result")
+	require.Equal(t, &driver.Tokens{Input: 3, Output: 4}, res.Tokens, "the tokens are still those of the last result")
+}
+
 // modelUsageResult is a result event of claude 2.1.319 for an Attempt whose
 // subagent used another model: usage leaves out the subagent and modelUsage
 // carries what the whole invocation consumed, by model.

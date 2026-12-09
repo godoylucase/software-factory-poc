@@ -161,7 +161,7 @@ func (r *Runtime) Invoke(ctx context.Context, inv driver.Invocation) (driver.Res
 	cmd.Stdout = stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
-		return parse(inv.Role, nil, err, "")
+		return parse(inv.Role, nil, nil, err, "")
 	}
 	exited := make(chan struct{})
 	done := make(chan error, 1)
@@ -176,7 +176,7 @@ func (r *Runtime) Invoke(ctx context.Context, inv driver.Invocation) (driver.Res
 		// claude exit first: the Attempt is still a cut.
 		if ctx.Err() == nil {
 			stdout.flush()
-			return parse(inv.Role, stdout.result, runErr, strings.TrimSpace(stderr.String()))
+			return parse(inv.Role, stdout.result, stdout.report, runErr, strings.TrimSpace(stderr.String()))
 		}
 		// The cut still kills what claude left in its process group.
 		cut(context.WithoutCancel(ctx), cmd.Process.Pid, exited)
@@ -197,7 +197,8 @@ const resultType = "result"
 
 // events is the stdout of `claude -p --output-format stream-json`: one event
 // per line. It writes each line in the transcript as it arrives and keeps the
-// last result event, which is not always the last line.
+// last result event, which is not always the last line, and the last
+// structured output, which is not always in the last result event.
 type events struct {
 	// transcript receives every line. Its errors are ignored: a transcript
 	// that cannot be written does not change the Attempt.
@@ -206,6 +207,11 @@ type events struct {
 	partial []byte
 	// result is the last line whose type is resultType; nil if none came.
 	result []byte
+	// report is the last structured output of a result event that has one;
+	// nil if none came. claude gives the role another turn when a background
+	// subagent ends after the structured output, and that turn may end in a
+	// result without one.
+	report json.RawMessage
 }
 
 func (e *events) Write(p []byte) (int, error) {
@@ -234,10 +240,15 @@ func (e *events) flush() {
 func (e *events) line(line []byte) {
 	_, _ = e.transcript.Write(line)
 	var ev struct {
-		Type string `json:"type"`
+		Type             string          `json:"type"`
+		StructuredOutput json.RawMessage `json:"structured_output"`
 	}
-	if json.Unmarshal(line, &ev) == nil && ev.Type == resultType {
-		e.result = line
+	if json.Unmarshal(line, &ev) != nil || ev.Type != resultType {
+		return
+	}
+	e.result = line
+	if hasStructuredOutput(ev.StructuredOutput) {
+		e.report = ev.StructuredOutput
 	}
 }
 
@@ -248,10 +259,9 @@ type output struct {
 	IsError bool   `json:"is_error"`
 	// APIErrorStatus is the HTTP status of the error of the API that ended
 	// claude; nil if there was none.
-	APIErrorStatus   *int            `json:"api_error_status"`
-	Result           string          `json:"result"`
-	StructuredOutput json.RawMessage `json:"structured_output"`
-	Usage            *struct {
+	APIErrorStatus *int   `json:"api_error_status"`
+	Result         string `json:"result"`
+	Usage          *struct {
 		InputTokens              *int `json:"input_tokens"`
 		CacheCreationInputTokens int  `json:"cache_creation_input_tokens"`
 		CacheReadInputTokens     int  `json:"cache_read_input_tokens"`
@@ -288,13 +298,14 @@ func (out output) tokens() *driver.Tokens {
 	return nil
 }
 
-// parse reads result, the last result event of claude, which ended with runErr
+// parse reads result, the last result event of claude, and report, the last
+// structured output of its result events, of a claude that ended with runErr
 // and stderr. An output without a readable result event, or a result that is
 // an error of the API with a status of 4xx other than 408 and 429, is an error
 // every Attempt would repeat; any other error with a result event is a
 // *driver.RetryableError. The Response of an error carries the tokens of the
 // result, if it has them.
-func parse(role driver.Role, result []byte, runErr error, stderr string) (driver.Response, error) {
+func parse(role driver.Role, result []byte, report json.RawMessage, runErr error, stderr string) (driver.Response, error) {
 	var out output
 	err := errors.New("no trae un evento de tipo result")
 	if result != nil {
@@ -314,15 +325,22 @@ func parse(role driver.Role, result []byte, runErr error, stderr string) (driver
 		}
 		return driver.Response{Tokens: tokens}, &driver.RetryableError{Err: err}
 	}
-	// With --json-schema the Report is the structured output. Without it (or
-	// if claude did not produce one), the result is the Report as is: the
-	// Driver validates it against the schema and counts a Report out of schema
-	// as a failed Attempt, which is not an error of the adapter.
+	// With --json-schema the Report is the last structured output, even if a
+	// later result event ends in prose. Without it (or if claude did not
+	// produce one), the result is the Report as is: the Driver validates it
+	// against the schema and counts a Report out of schema as a failed
+	// Attempt, which is not an error of the adapter.
 	res := driver.Response{Report: []byte(out.Result), Tokens: tokens}
-	if len(out.StructuredOutput) > 0 && !bytes.Equal(out.StructuredOutput, []byte("null")) {
-		res.Report = out.StructuredOutput
+	if hasStructuredOutput(report) {
+		res.Report = report
 	}
 	return res, nil
+}
+
+// hasStructuredOutput reports whether so, the structured_output of a result
+// event, carries one: it is neither missing nor null.
+func hasStructuredOutput(so json.RawMessage) bool {
+	return len(so) > 0 && !bytes.Equal(so, []byte("null"))
 }
 
 // repeatsEveryAttempt reports whether an error of the API with status would
