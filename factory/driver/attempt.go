@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/godoylucase/event-handlers/factory/roles"
@@ -62,12 +61,11 @@ type attemptRound struct {
 	// data is what the Brief carries besides the fixed sections the round
 	// fills in.
 	data briefData
-	// findings is the Falla `findings` every Attempt of the round carries;
-	// empty outside the correction round.
-	findings string
-	// first is the Falla of the first Attempt of the round, when what the
-	// round fixes failed before it: the merge of the integration branch.
-	first string
+	// initial is the Falla the round starts with, if any: the Findings of
+	// the Reviewer, which every Attempt of the correction round carries, or
+	// the merge of the integration branch, which only the first Attempt
+	// carries.
+	initial *fault
 	// recreate, if set, recreates the worktree of the round after a
 	// forbidden side effect instead of recreating it from start.
 	recreate func(ctx context.Context) (string, error)
@@ -82,40 +80,13 @@ type attemptRound struct {
 	accept func(ctx context.Context, a attempt) (attemptResult, error)
 }
 
-// failure is the Falla section of the Brief of an Attempt of the round after
-// the failure of the previous one (empty in the first Attempt).
-func (round attemptRound) failure(previous string) string {
-	switch {
-	case round.findings == "":
-		return previous
-	case previous == "":
-		return round.findings
-	default:
-		return round.findings + "\n\n" + previous
-	}
-}
-
-// attemptFailure is a failed Attempt. If the Stage has Attempts left, the
-// next one gets its brief.
-type attemptFailure struct {
-	cause failureCause
-	// target is the make target that failed, when cause is gate.
-	target string
-	// detail says what failed, for the exit message.
-	detail string
-	// brief is the Falla section of the Brief of the next Attempt.
-	brief string
-	// recreate says that the next Attempt starts from a worktree recreated
-	// from the branch, because the Attempt had a forbidden side effect.
-	recreate bool
-}
-
 // attemptResult is how an Attempt ended: its outcome and, if it failed, its
-// failure. The zero value is an Attempt without outcome, because the Run
-// stopped before it got one, or one whose decision is not over yet.
+// Falla, which the next Attempt gets if the Stage has Attempts left. The
+// zero value is an Attempt without outcome, because the Run stopped before
+// it got one, or one whose decision is not over yet.
 type attemptResult struct {
 	outcome attemptOutcome
-	failure *attemptFailure
+	failure *fault
 }
 
 // endedWith is the result of an Attempt that ended with outcome, without a
@@ -149,10 +120,10 @@ func (r *run) end(ctx context.Context, round attemptRound, n int, res attemptRes
 	}
 	attrs = append(attrs, slog.String("outcome", string(res.outcome)))
 	if f := res.failure; f != nil {
-		rec.Cause, rec.Target = f.cause, f.target
-		attrs = append(attrs, slog.String("cause", string(f.cause)))
-		if f.target != "" {
-			attrs = append(attrs, slog.String("target", f.target))
+		rec.Cause, rec.Target = f.cause(), f.target()
+		attrs = append(attrs, slog.String("cause", string(f.cause())))
+		if f.target() != "" {
+			attrs = append(attrs, slog.String("target", f.target()))
 		}
 	}
 	r.measure(func(s *runSummary) { s.Attempts = append(s.Attempts, rec) })
@@ -162,17 +133,22 @@ func (r *run) end(ctx context.Context, round attemptRound, n int, res attemptRes
 // attemptAttrs are the attributes of the lines of the log of Attempt n of
 // round: its Stage, its Role, its ticket and its Resume.
 func (r *run) attemptAttrs(round attemptRound, n int) []any {
-	ticket := r.issue.Number
-	if round.ticket != nil {
-		ticket = round.ticket.Number
-	}
 	return []any{
 		slog.String("stage", string(round.stage)),
 		slog.String("role", string(round.role)),
-		slog.Int("ticket", ticket),
+		slog.Int("ticket", r.ticketOf(round)),
 		slog.Int("attempt", n),
 		slog.Int("resume", r.resume),
 	}
+}
+
+// ticketOf is the number of the ticket of round: its sub-issue in a Run with
+// a Breakdown, or else the issue of the Run.
+func (r *run) ticketOf(round attemptRound) int {
+	if round.ticket != nil {
+		return round.ticket.Number
+	}
+	return r.issue.Number
 }
 
 // measure applies f to the Run Summary and logs, with level warn, each
@@ -188,11 +164,12 @@ func (r *run) measure(f func(s *runSummary)) {
 	}
 }
 
-// fail is the result of Attempt a, failed with failure. The brief of failure
-// carries the Report of the Attempt, if there was one.
-func (a attempt) fail(failure attemptFailure) attemptResult {
-	failure.brief += previousReportBrief(a.invoked.report)
-	return attemptResult{outcome: outcomeFailed, failure: &failure}
+// fail is the result of Attempt a, failed with f. The Falla comes from a and
+// carries its Report, if there was one.
+func (a attempt) fail(f fault) attemptResult {
+	f.origin, f.attempt, f.role = originAttempt, a.n, a.round.role
+	f.report = a.invoked.report
+	return attemptResult{outcome: outcomeFailed, failure: &f}
 }
 
 // runAttempts runs the Attempts of round, within the Attempts of the config
@@ -200,17 +177,19 @@ func (a attempt) fail(failure attemptFailure) attemptResult {
 // the error that stops the Run.
 func (r *run) runAttempts(ctx context.Context, round attemptRound, worktree string) (string, error) {
 	maxAttempts := r.cfg.Attempts(round.stage)
-	failed := attemptFailure{brief: round.first}
+	var failed *fault
 	for n := 1; n <= maxAttempts; n++ {
-		failure, err := r.runAttempt(ctx, round, worktree, n, round.failure(failed.brief))
+		failure, err := r.runAttempt(ctx, round, worktree, n, failureBrief(round.initial, failed))
 		if err != nil {
 			return worktree, err
 		}
 		if failure == nil {
 			return worktree, nil
 		}
-		failed = *failure
-		if failed.recreate && n < maxAttempts {
+		failed = failure
+		// A forbidden side effect: the next Attempt starts from a worktree
+		// recreated from the branch.
+		if failed.kind == faultSideEffect && n < maxAttempts {
 			if worktree, err = r.recreate(ctx, round); err != nil {
 				return worktree, err
 			}
@@ -234,7 +213,7 @@ func (r *run) recreate(ctx context.Context, round attemptRound) (string, error) 
 // runAttempt runs Attempt n of round, with failure as the Falla of its Brief,
 // and keeps its audit under .factory/issue-<n>/attempts/. It returns the
 // failure of the Attempt, or the error that stops the Run.
-func (r *run) runAttempt(ctx context.Context, round attemptRound, worktree string, n int, failure string) (*attemptFailure, error) {
+func (r *run) runAttempt(ctx context.Context, round attemptRound, worktree string, n int, failure string) (*fault, error) {
 	def, err := roles.Get(string(round.role))
 	if err != nil {
 		return nil, stageErr(round.stage, "%v", err)
@@ -258,7 +237,7 @@ func (r *run) runAttempt(ctx context.Context, round attemptRound, worktree strin
 	}
 	dir := filepath.Join(r.attemptsDir(), fmt.Sprintf("%s-%d", round.audit, n))
 	r.log.InfoContext(ctx, MsgAttemptStarts, r.attemptAttrs(round, n)...)
-	inv, err := r.invoke(ctx, round.stage, round.role, n, dir, worktree, brief, def.Schema)
+	inv, err := r.invoke(ctx, round, n, dir, worktree, brief, def.Schema)
 	var res attemptResult
 	if err == nil {
 		res, err = r.classify(ctx, attempt{round: round, n: n, dir: dir, worktree: worktree, invoked: inv}, def.Schema)
@@ -289,31 +268,17 @@ func (r *run) classify(ctx context.Context, a attempt, schema []byte) (attemptRe
 		}
 	}
 	if a.invoked.timedOut {
-		detail := fmt.Sprintf("venció el timeout de %s del %s", a.invoked.timeout, role.title())
-		return a.fail(attemptFailure{
-			cause:  causeTimeout,
-			detail: detail,
-			brief:  fmt.Sprintf("Falla `timeout` del Attempt %d: %s sin que devolviera su **Report**.", n, detail),
-		}), nil
+		return a.fail(fault{kind: faultTimeout, timeout: a.invoked.timeout}), nil
 	}
 	if err := a.invoked.runtimeErr; err != nil {
-		failure := attemptFailure{
-			cause:  causeRuntime,
-			detail: fmt.Sprintf("el runtime %s no devolvió el Report del %s: %v", r.runtimeName, role.title(), err),
-			brief:  fmt.Sprintf("Falla `runtime` del Attempt %d: el runtime terminó sin devolver tu **Report** (%v).", n, err),
-		}
+		res := a.fail(fault{kind: faultRuntime, runtime: r.runtimeName, err: err})
 		if _, retry := errors.AsType[*RetryableError](err); retry {
-			return a.fail(failure), nil
+			return res, nil
 		}
-		return a.fail(failure), r.runtimeFailed(stage, n, failure.detail, a.worktree)
+		return res, r.runtimeFailed(stage, n, res.failure.detail(), a.worktree)
 	}
 	if err := validateReport(schema, a.invoked.report, a.round.report); err != nil {
-		return a.fail(attemptFailure{
-			cause: causeSchema,
-			detail: fmt.Sprintf("el Report del %s está fuera de schema (%v); Report completo: %s",
-				role.title(), err, filepath.Join(a.dir, ReportFile)),
-			brief: fmt.Sprintf("Falla `schema` del Attempt %d: tu **Report** no cumple el schema de tu **Role** (%v).", n, err),
-		}), nil
+		return a.fail(fault{kind: faultSchema, err: err, reportPath: filepath.Join(a.dir, ReportFile)}), nil
 	}
 	var env envelope
 	if err := json.Unmarshal(a.invoked.report, &env); err != nil {
@@ -329,33 +294,25 @@ func (r *run) classify(ctx context.Context, a attempt, schema []byte) (attemptRe
 	return endedWith(outcomeOK), nil
 }
 
-// sideEffect is the failure of Attempt a for a forbidden side effect: the
-// next Attempt starts from a recreated worktree.
-func (a attempt) sideEffect(detail string) attemptFailure {
-	rule := "Commit, checkout y los demás efectos laterales prohibidos son trabajo del **Driver**. " +
-		"Tu worktree se recreó a partir de la rama, así que las ediciones de ese Attempt se perdieron."
-	if a.round.readOnly {
-		rule = fmt.Sprintf("El **%s** no edita código ni tiene otro efecto lateral. Tu worktree se recreó a partir de la rama.",
-			a.round.role.title())
-	}
-	return attemptFailure{
-		cause:    causeSideEffect,
-		detail:   detail,
-		recreate: true,
-		brief:    fmt.Sprintf("Falla `side_effect` del Attempt %d: %s. %s", a.n, detail, rule),
-	}
+// sideEffect is the Falla of Attempt a for the forbidden side effect effect:
+// the next Attempt starts from a recreated worktree.
+func (a attempt) sideEffect(effect string) fault {
+	return fault{kind: faultSideEffect, effect: effect, readOnly: a.round.readOnly}
 }
 
 // exhausted is the error of a Stage whose role used up its maxAttempts, the
 // last one with failed.
-func (r *run) exhausted(stage Stage, role Role, maxAttempts int, failed attemptFailure, worktree string) error {
-	err := withCause(exitCause(failed.cause), stopErr(stage, maxAttempts,
-		fmt.Sprintf("se agotaron los %d Attempts del %s; el último falló por `%s`: %s", maxAttempts, role.title(), failed.cause, failed.detail),
+func (r *run) exhausted(stage Stage, role Role, maxAttempts int, failed *fault, worktree string) error {
+	if failed == nil {
+		failed = &fault{}
+	}
+	err := withCause(exitCause(failed.cause()), stopErr(stage, maxAttempts,
+		fmt.Sprintf("se agotaron los %d Attempts del %s; el último falló por `%s`: %s", maxAttempts, role.title(), failed.cause(), failed.detail()),
 		fmt.Sprintf("revisá el worktree %s, que queda para auditar, y la auditoría de cada Attempt en %s; "+
 			"destrabá la causa y volvé a correr `make factory ISSUE=%d` para retomar el Run",
 			worktree, r.attemptsDir(), r.issue.Number)))
-	if failed.cause == causeGate {
-		return withGateTarget(failed.target, err)
+	if failed.cause() == causeGate {
+		return withGateTarget(failed.target(), err)
 	}
 	return err
 }
@@ -395,11 +352,12 @@ type invoked struct {
 	moved string
 }
 
-// invoke runs Attempt n of role in stage on worktree with brief: it keeps the
-// audit of the Attempt in dir, applies the timeout of the Role, adds the
-// tokens to the Run Summary and checks that HEAD and the branch did not
-// change. Its error stops the Run.
-func (r *run) invoke(ctx context.Context, stage Stage, role Role, n int, dir, worktree, brief string, schema []byte) (invoked, error) {
+// invoke runs Attempt n of round on worktree with brief: it keeps the audit
+// of the Attempt in dir, applies the timeout of the Role, adds the tokens to
+// the Run Summary and checks that HEAD and the branch did not change. Its
+// error stops the Run.
+func (r *run) invoke(ctx context.Context, round attemptRound, n int, dir, worktree, brief string, schema []byte) (invoked, error) {
+	stage, role := round.stage, round.role
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return invoked{}, stageErr(stage, "no se pudo crear %s: %v", dir, err)
 	}
@@ -415,6 +373,7 @@ func (r *run) invoke(ctx context.Context, stage Stage, role Role, n int, dir, wo
 	attemptCtx, cancel := context.WithTimeout(ctx, settings.Timeout)
 	res, invokeErr := r.runtime.Invoke(attemptCtx, Invocation{
 		Role:       role,
+		Ticket:     r.ticketOf(round),
 		Brief:      brief,
 		Schema:     schema,
 		Model:      settings.Model,
@@ -460,17 +419,6 @@ func (r *run) invoke(ctx context.Context, stage Stage, role Role, n int, dir, wo
 		inv.moved = fmt.Sprintf("el %s cambió %s (antes %s, después %s)", role.title(), after.changed(before), before, after)
 	}
 	return inv, nil
-}
-
-// previousReportBrief is the part of the Falla of the next Attempt that
-// carries report, the Report of the Attempt that failed; empty if there was
-// none.
-func previousReportBrief(report []byte) string {
-	trimmed := strings.TrimSpace(string(report))
-	if trimmed == "" {
-		return ""
-	}
-	return fmt.Sprintf("\n\nReport del Attempt anterior:\n\n```json\n%s\n```\n", trimmed)
 }
 
 // envelope is what every Report shares.

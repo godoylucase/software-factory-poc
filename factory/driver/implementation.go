@@ -15,7 +15,7 @@ import (
 // Run.
 func (r *run) implement(ctx context.Context, worktree string) (PullRequest, string, error) {
 	var report implementerReport
-	worktree, err := r.runAttempts(ctx, r.implementerRound(StageImplementation, string(StageImplementation), r.base, "", &report), worktree)
+	worktree, err := r.runAttempts(ctx, r.implementerRound(StageImplementation, string(StageImplementation), r.base, nil, &report), worktree)
 	if err != nil {
 		return PullRequest{}, "", err
 	}
@@ -24,18 +24,19 @@ func (r *run) implement(ctx context.Context, worktree string) (PullRequest, stri
 }
 
 // implementerRound is a round of the Implementer in stage: the
-// implementation itself, or the correction of findings in the review. Its
-// Attempts are accepted when the Report is done and the Gate of the ticket is
-// green; they decode the Report into report.
-func (r *run) implementerRound(stage Stage, audit, start, findings string, report *implementerReport) attemptRound {
+// implementation itself, or the correction of the Findings in the review,
+// which are its initial Falla (nil without one). Its Attempts are accepted
+// when the Report is done and the Gate of the ticket is green; they decode
+// the Report into report.
+func (r *run) implementerRound(stage Stage, audit, start string, initial *fault, report *implementerReport) attemptRound {
 	return attemptRound{
-		stage:    stage,
-		role:     RoleImplementer,
-		audit:    audit,
-		start:    start,
-		findings: findings,
-		report:   report,
-		accept:   r.acceptImplementer(stage, report, nil),
+		stage:   stage,
+		role:    RoleImplementer,
+		audit:   audit,
+		start:   start,
+		initial: initial,
+		report:  report,
+		accept:  r.acceptImplementer(stage, report, nil),
 	}
 }
 
@@ -64,30 +65,10 @@ func (r *run) acceptImplementer(stage Stage, report *implementerReport,
 			return attemptResult{}, attemptErr(stage, a.n, "%v", err)
 		}
 		if gate != nil {
-			return a.fail(gateAttemptFailure(gate, gateFailureBrief(a.n, gate))), nil
+			return a.fail(fault{kind: faultGate, gate: gate}), nil
 		}
 		return endedWith(outcomeOK), nil
 	}
-}
-
-// gateAttemptFailure is the failure of a red Gate, with brief as the Falla
-// of the next Attempt.
-func gateAttemptFailure(gate *gateFailure, brief string) attemptFailure {
-	return attemptFailure{
-		cause:  causeGate,
-		target: gate.target,
-		detail: fmt.Sprintf("el Gate del ticket está en rojo: falló `make %s` (%v). Log completo: %s\n%s",
-			gate.target, gate.err, gate.logPath, gate.tail),
-		brief: brief,
-	}
-}
-
-// gateFailureBrief is the Falla `gate` of the Brief after a red Gate in
-// Attempt n: the last lines of the log and the path to the whole log.
-func gateFailureBrief(n int, gate *gateFailure) string {
-	return fmt.Sprintf("Falla `gate` del Attempt %d: el **Gate** del ticket quedó en rojo en `make %s`.\n\n"+
-		"Log completo: `%s`\n\nÚltimas líneas del log:\n\n```text\n%s\n```",
-		n, gate.target, gate.logPath, gate.tail)
 }
 
 // publishImplementation commits the work of the Implementer, pushes the branch

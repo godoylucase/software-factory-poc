@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -46,7 +47,7 @@ func (r *run) integrate(ctx context.Context, ts *tickets, ticket Issue, worktree
 	if err != nil {
 		return err
 	}
-	if first != "" {
+	if first != nil {
 		if err := r.fixIntegration(ctx, in, first); err != nil {
 			return err
 		}
@@ -80,39 +81,50 @@ func (in *integration) readHead(ctx context.Context) error {
 // ticket, unless the branch already has it. Without conflicts it commits the
 // merge and runs the Gate of the ticket. It returns the Falla of the first
 // Attempt of the integration, with the Report of the implementation: the
-// conflicts, with the merge left half way, or the Gate red; empty if the
+// conflicts, with the merge left half way, or the Gate red; nil if the
 // ticket is ready to integrate.
-func (r *run) mergeTip(ctx context.Context, in *integration, report implementerReport) (string, error) {
+func (r *run) mergeTip(ctx context.Context, in *integration, report implementerReport) (*fault, error) {
 	if git(ctx, in.worktree, "merge-base", "--is-ancestor", in.tip, in.head) == nil {
-		return "", nil
+		return nil, nil
 	}
 	previous, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
-		return "", stageErr(StageIntegration, "no se pudo serializar el Report del ticket #%d: %v", in.ticket.Number, err)
+		return nil, stageErr(StageIntegration, "no se pudo serializar el Report del ticket #%d: %v", in.ticket.Number, err)
 	}
 	conflicts, err := r.startMerge(ctx, in, in.worktree)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if len(conflicts) > 0 {
 		in.merging, in.conflicts = true, conflicts
-		return r.conflictBrief(in) + previousReportBrief(previous), nil
+		return &fault{kind: faultConflict, origin: originMerge, merge: r.mergeOf(in), report: previous}, nil
 	}
 	if err := r.commit(ctx, StageIntegration, in.worktree, r.mergeCommitMessage(in, nil)); err != nil {
-		return "", err
+		return nil, err
 	}
 	if err := in.readHead(ctx); err != nil {
-		return "", err
+		return nil, err
 	}
 	logDir := filepath.Join(r.attemptsDir(), MergeGateFolder(in.ticket.Number), GateDir)
 	gate, err := r.gate(ctx, r.outsideAttemptAttrs(StageIntegration, RoleImplementer, &in.ticket), in.worktree, logDir)
 	if err != nil {
-		return "", stageErr(StageIntegration, "%v", err)
+		return nil, stageErr(StageIntegration, "%v", err)
 	}
 	if gate != nil {
-		return r.mergeGateBrief(in, gate) + previousReportBrief(previous), nil
+		return &fault{kind: faultGate, origin: originMerge, gate: gate, merge: r.mergeOf(in), report: previous}, nil
 	}
-	return "", nil
+	return nil, nil
+}
+
+// mergeOf is the merge of in as it is now, for a Falla.
+func (r *run) mergeOf(in *integration) *mergeState {
+	return &mergeState{
+		branch:    r.branch(),
+		tip:       in.tip,
+		ticket:    in.ticket.Number,
+		head:      in.head,
+		conflicts: slices.Clone(in.conflicts),
+	}
 }
 
 // fixIntegration invokes the Implementer of the ticket, within the Attempts
@@ -120,16 +132,16 @@ func (r *run) mergeTip(ctx context.Context, in *integration, report implementerR
 // the merge has no conflicts left and the Gate of the ticket is green. It
 // commits the merge, once resolved, and then what the Implementer changed
 // after it.
-func (r *run) fixIntegration(ctx context.Context, in *integration, first string) error {
+func (r *run) fixIntegration(ctx context.Context, in *integration, first *fault) error {
 	var fix implementerReport
 	round := attemptRound{
-		stage:  StageIntegration,
-		role:   RoleImplementer,
-		audit:  fmt.Sprintf("ticket-%d-integration", in.ticket.Number),
-		start:  in.head,
-		ticket: &in.ticket,
-		first:  first,
-		report: &fix,
+		stage:   StageIntegration,
+		role:    RoleImplementer,
+		audit:   fmt.Sprintf("ticket-%d-integration", in.ticket.Number),
+		start:   in.head,
+		ticket:  &in.ticket,
+		initial: first,
+		report:  &fix,
 		recreate: func(ctx context.Context) (string, error) {
 			return r.recreateIntegration(ctx, in)
 		},
@@ -174,11 +186,7 @@ func (r *run) resolveMerge(ctx context.Context, in *integration, a attempt, fix 
 		return attemptResult{}, attemptErr(StageIntegration, a.n, "%v", err)
 	}
 	if len(problems) > 0 {
-		return a.fail(attemptFailure{
-			cause:  causeConflict,
-			detail: fmt.Sprintf("el merge de %s en la rama del ticket #%d sigue sin resolver: %s", r.branch(), in.ticket.Number, strings.Join(problems, "; ")),
-			brief:  r.conflictAttemptBrief(a.n, in, problems),
-		}), nil
+		return a.fail(fault{kind: faultConflict, merge: r.mergeOf(in), problems: problems}), nil
 	}
 	if err := r.commit(ctx, StageIntegration, a.worktree, r.mergeCommitMessage(in, &fix)); err != nil {
 		return attemptResult{}, err
@@ -299,56 +307,6 @@ func hasConflictMarkers(content string) bool {
 func isMarker(line, m string) bool {
 	rest, ok := strings.CutPrefix(line, m)
 	return ok && (rest == "" || strings.HasPrefix(rest, " "))
-}
-
-// mergeSides says which commits of each side the merge of in joins.
-func (r *run) mergeSides(in *integration) string {
-	return fmt.Sprintf("- Rama de integración `%s`: `%s`\n- Rama del ticket `%s`: `%s`\n\n",
-		r.branch(), in.tip, ticketBranch(in.ticket.Number), in.head)
-}
-
-// conflictTodo says what the Implementer does with a Falla `conflict`.
-const conflictTodo = "Resolvé cada conflicto editando los archivos y marcalos resueltos con `git add <archivo>`. " +
-	"No commitees: el **Driver** commitea el merge cuando no quedan rutas sin resolver ni marcadores de conflicto, " +
-	"y después corre el **Gate** del ticket."
-
-// conflictList lists the paths in conflict of the merge of in.
-func conflictList(in *integration) string {
-	var b strings.Builder
-	for _, p := range in.conflicts {
-		fmt.Fprintf(&b, "- `%s`\n", p)
-	}
-	return b.String()
-}
-
-// conflictBrief is the Falla `conflict` of the first Attempt of the
-// integration: the merge left half way, its sides and its paths in conflict.
-func (r *run) conflictBrief(in *integration) string {
-	return fmt.Sprintf("Falla `conflict`: antes de integrar el ticket, el **Driver** mergeó la punta de la rama de integración "+
-		"en la rama del ticket y el merge dejó archivos en conflicto. El merge quedó a medias en tu worktree.\n\n%s"+
-		"Archivos en conflicto:\n\n%s\n%s", r.mergeSides(in), conflictList(in), conflictTodo)
-}
-
-// conflictAttemptBrief is the Falla `conflict` of the Attempt after Attempt
-// n, which left problems in the merge.
-func (r *run) conflictAttemptBrief(n int, in *integration, problems []string) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "Falla `conflict` del Attempt %d: el merge de la rama de integración en la rama del ticket sigue sin resolver:\n\n", n)
-	for _, p := range problems {
-		fmt.Fprintf(&b, "- %s\n", p)
-	}
-	fmt.Fprintf(&b, "\n%sArchivos en conflicto del merge:\n\n%s\n%s", r.mergeSides(in), conflictList(in), conflictTodo)
-	return b.String()
-}
-
-// mergeGateBrief is the Falla `gate` of the first Attempt of the
-// integration: the Gate of the ticket red after a merge without conflicts.
-func (r *run) mergeGateBrief(in *integration, gate *gateFailure) string {
-	return fmt.Sprintf("Falla `gate`: antes de integrar el ticket, el **Driver** mergeó sin archivos en conflicto la punta de la rama de integración "+
-		"en la rama del ticket y el **Gate** del ticket quedó en rojo en `make %s`. "+
-		"Corregí el ticket para que el **Gate** dé verde con lo que ya está integrado; no commitees.\n\n%s"+
-		"Log completo: `%s`\n\nÚltimas líneas del log:\n\n```text\n%s\n```",
-		gate.target, r.mergeSides(in), gate.logPath, gate.tail)
 }
 
 // mergeCommitMessage is the message of the merge of the integration branch

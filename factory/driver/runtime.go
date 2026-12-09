@@ -40,6 +40,10 @@ func (e *RetryableError) Unwrap() error {
 // Invocation is what the Driver hands to a Runtime for one Attempt.
 type Invocation struct {
 	Role Role
+	// Ticket is the number of the ticket of the Attempt: the issue of the Run
+	// in a Direct Run and in the review and PR Stages, the sub-issue in the
+	// implementation and the integration of a ticket of a Breakdown.
+	Ticket int
 	// Brief is the Brief of the Attempt, which opens with the instructions
 	// of the Role.
 	Brief string

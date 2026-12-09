@@ -149,7 +149,7 @@ func implementerTickets(rt *fakeRuntime) []int {
 	invs := rt.received(driver.RoleImplementer)
 	out := make([]int, 0, len(invs))
 	for _, inv := range invs {
-		out = append(out, ticketOf(inv.Brief))
+		out = append(out, inv.Ticket)
 	}
 	return out
 }
@@ -725,7 +725,7 @@ func TestBrief_TheFailureConflictCarriesTheFilesAndTheSHAsOfBothSides(t *testing
 		require.NoError(t, runBThenA(t, env, a, b))
 
 		for _, inv := range env.runtime.received(driver.RoleImplementer) {
-			if ticketOf(inv.Brief) == 101 && strings.Contains(section(t, inv.Brief, "Falla"), "Falla `conflict`") {
+			if inv.Ticket == 101 && strings.Contains(section(t, inv.Brief, "Falla"), "Falla `conflict`") {
 				briefs = append(briefs, inv.Brief)
 			}
 		}

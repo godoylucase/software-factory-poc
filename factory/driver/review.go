@@ -88,7 +88,8 @@ func (r *run) correct(ctx context.Context, worktree, start string, findings []fi
 	r.measure(func(s *runSummary) { s.CorrectionRounds++ })
 	var fix implementerReport
 	worktree, err := r.runAttempts(ctx,
-		r.implementerRound(StageReview, "review-implementer", start, findingsBrief(findings), &fix), worktree)
+		r.implementerRound(StageReview, "review-implementer", start,
+			&fault{kind: faultFindings, origin: originReview, findings: findings}, &fix), worktree)
 	return worktree, fix, err
 }
 
@@ -135,22 +136,6 @@ func (r *run) reviewCommitMessage(count int, fix implementerReport) string {
 	}
 	writeTrailers(&b, r.issue.Number, fix.BehaviorChanges)
 	fmt.Fprintf(&b, "%s: %s\n", trailerReview, reviewDone)
-	return b.String()
-}
-
-// findingsBrief is the Falla `findings` of the Brief of the Implementer in
-// the correction round: every Finding of the Reviewer.
-func findingsBrief(findings []finding) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "Falla `findings`: el **Reviewer** devolvió %d **Findings** sobre los cambios del **Run**. "+
-		"Corregilos todos, sin excepción, y dejá el **Gate** del ticket en verde.\n\n", len(findings))
-	for i, f := range findings {
-		where := f.File
-		if f.Line != nil {
-			where = fmt.Sprintf("%s:%d", f.File, *f.Line)
-		}
-		fmt.Fprintf(&b, "%d. Eje %s, `%s`: %s\n   Sugerencia: %s\n", i+1, f.Axis, where, oneLine(f.Summary), oneLine(f.Suggestion))
-	}
 	return b.String()
 }
 

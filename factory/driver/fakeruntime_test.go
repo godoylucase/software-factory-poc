@@ -10,8 +10,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -66,8 +64,8 @@ type fakeRuntime struct {
 	// fallbacks answer every invocation of a Role that has no scripted
 	// Attempt at all.
 	fallbacks map[driver.Role]fakeAttempt
-	// tickets are the scripts of the Implementer by ticket, the number in
-	// the Ticket section of its Brief.
+	// tickets are the scripts of the Implementer by ticket, the Ticket of
+	// its Invocation.
 	tickets map[int][]fakeAttempt
 
 	mu          sync.Mutex
@@ -109,21 +107,6 @@ func (r *fakeRuntime) peak() int {
 	return r.maxInFlight
 }
 
-// ticketOf returns the number of the ticket in the Ticket section of brief;
-// 0 if there is none.
-func ticketOf(brief string) int {
-	_, rest, ok := strings.Cut(brief, "\n## Ticket\n\n#")
-	if !ok {
-		return 0
-	}
-	number, _, _ := strings.Cut(rest, ":")
-	n, err := strconv.Atoi(number)
-	if err != nil {
-		return 0
-	}
-	return n
-}
-
 // received returns every invocation of role, in order.
 func (r *fakeRuntime) received(role driver.Role) []driver.Invocation {
 	r.mu.Lock()
@@ -151,13 +134,13 @@ func (r *fakeRuntime) next(ctx context.Context, inv driver.Invocation) (fakeAtte
 	defer r.mu.Unlock()
 	ticket := 0
 	if inv.Role == driver.RoleImplementer {
-		if n := ticketOf(inv.Brief); len(r.tickets[n]) > 0 {
-			ticket = n
+		if len(r.tickets[inv.Ticket]) > 0 {
+			ticket = inv.Ticket
 		}
 	}
 	attempt := 0
 	for _, prev := range r.invocations {
-		if prev.Role == inv.Role && (ticket == 0 || ticketOf(prev.Brief) == ticket) {
+		if prev.Role == inv.Role && (ticket == 0 || prev.Ticket == ticket) {
 			attempt++
 		}
 	}
