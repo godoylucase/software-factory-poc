@@ -59,7 +59,7 @@ func (r *run) acceptImplementer(stage Stage, report *implementerReport,
 				return res, err
 			}
 		}
-		gate, err := runGate(ctx, a.worktree, r.cfg.Gate, filepath.Join(a.dir, "gate"))
+		gate, err := r.gate(ctx, r.attemptAttrs(a.round, a.n), a.worktree, filepath.Join(a.dir, GateDir))
 		if err != nil {
 			return attemptResult{}, attemptErr(stage, a.n, "%v", err)
 		}

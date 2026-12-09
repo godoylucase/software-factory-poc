@@ -38,7 +38,7 @@ func (r *run) finishPullRequest(ctx context.Context, worktree string, pr PullReq
 		return err
 	}
 
-	gate, err := runGate(ctx, worktree, r.cfg.Gate, filepath.Join(r.attemptsDir(), "pr", "gate"))
+	gate, err := r.gate(ctx, r.outsideAttemptAttrs(StagePR, RolePRWriter, nil), worktree, filepath.Join(r.attemptsDir(), PRGateFolder, GateDir))
 	if err != nil {
 		return stageErr(StagePR, "%v", err)
 	}

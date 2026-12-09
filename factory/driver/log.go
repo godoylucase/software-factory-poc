@@ -9,10 +9,6 @@ import (
 	"path/filepath"
 )
 
-// logFile is the log of the Driver, under .factory/issue-<n>/: one per issue,
-// appended to by every start.
-const logFile = "driver.log"
-
 // runLog is the log of a Run: every line goes to the terminal and to
 // driver.log, with its time and its level. The log is never a Gate: if
 // driver.log cannot be opened or written, it warns on the terminal and the
@@ -26,7 +22,7 @@ type runLog struct {
 // of issueDir.
 func openLog(ctx context.Context, out io.Writer, issueDir string) *runLog {
 	terminal := slog.New(slog.NewTextHandler(out, nil))
-	path := filepath.Join(issueDir, logFile)
+	path := filepath.Join(issueDir, LogFile)
 	file, err := openLogFile(path)
 	if err != nil {
 		terminal.WarnContext(ctx, fmt.Sprintf("no se pudo abrir %s (%v): el log sigue solo en la terminal y el Run sigue igual", path, err))

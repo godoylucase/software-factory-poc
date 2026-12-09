@@ -122,7 +122,7 @@ func (r *run) loadSummary(ctx context.Context, fresh *runSummary) {
 // Resume follows the folders of attempts/ (see claimAudit). The mode and the
 // tickets are the ones of fresh.
 func (r *run) previousSummary(ctx context.Context, fresh *runSummary) (*runSummary, string) {
-	body, ok, err := r.github.FindComment(ctx, r.issue.Number, summaryMarker)
+	body, ok, err := r.github.FindComment(ctx, r.issue.Number, SummaryMarker)
 	if err == nil && !ok {
 		return fresh, ""
 	}
@@ -145,6 +145,6 @@ func (r *run) previousSummary(ctx context.Context, fresh *runSummary) (*runSumma
 // Summary could not be read. It only looks at which folders exist, never at
 // what they hold, and the Resumes of s follow it.
 func (r *run) claimAudit(s *runSummary) {
-	resume := firstFree(s.Resumes, func(n int) string { return resumeDir(r.issueDir(), n) })
+	resume := firstFree(s.Resumes, func(n int) string { return ResumeDir(r.issueDir(), n) })
 	r.resume, s.Resumes = resume, resume
 }

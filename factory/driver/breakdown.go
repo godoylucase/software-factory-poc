@@ -57,7 +57,7 @@ type breakdown struct {
 
 // ticketsPath returns the path of the local Breakdown of issue.
 func ticketsPath(repoDir string, issue int) string {
-	return filepath.Join(repoDir, ".factory", fmt.Sprintf("issue-%d", issue), "tickets.json")
+	return filepath.Join(IssueDir(repoDir, issue), TicketsFile)
 }
 
 // ticketMarkerOf returns the marker of the ticket id of issue.
@@ -97,7 +97,7 @@ func loadTickets(path string) ([]ticket, bool, error) {
 	var file struct {
 		Tickets []ticket `json:"tickets"`
 	}
-	if err := validateJSON(ticketsSchema, raw, "tickets.json", &file); err != nil {
+	if err := validateJSON(ticketsSchema, raw, TicketsFile, &file); err != nil {
 		return nil, false, err
 	}
 	if err := checkTickets(file.Tickets); err != nil {

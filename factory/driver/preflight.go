@@ -139,7 +139,7 @@ func checkBase(ctx context.Context, opts Options, cfg Config, log *runLog) (stri
 		base = runBranch
 	}
 
-	issueDir := filepath.Join(repoDir, ".factory", fmt.Sprintf("issue-%d", issue))
+	issueDir := IssueDir(repoDir, issue)
 	worktree := filepath.Join(issueDir, "worktrees", "preflight")
 	if err := removeWorktree(ctx, repoDir, worktree); err != nil {
 		return "", preflightErr("no se pudo limpiar el worktree del preflight %s: %v", worktree, err)

@@ -1,0 +1,326 @@
+package dashboard
+
+import (
+	"cmp"
+	"context"
+	"embed"
+	"html/template"
+	"io/fs"
+	"net"
+	"net/http"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/godoylucase/event-handlers/factory/driver"
+)
+
+// refreshInterval is how often the page rereads the list of .factory/.
+const refreshInterval = 2 * time.Second
+
+//go:embed static
+var staticFiles embed.FS
+
+//go:embed templates/*.html
+var templateFiles embed.FS
+
+var pages = template.Must(template.New("").Funcs(template.FuncMap{
+	"when": func(t time.Time) string {
+		if t.IsZero() {
+			return unknown
+		}
+		return t.Local().Format("2006-01-02 15:04:05")
+	},
+	"orUnknown": func(s string) string {
+		if s == "" {
+			return unknown
+		}
+		return s
+	},
+	"base":     filepath.Base,
+	"segments": segments,
+	"ticketClass": func(s TicketStatus) string {
+		switch s {
+		case TicketRunning:
+			return "running"
+		case TicketNeedsInfo:
+			return "question"
+		case TicketStopped:
+			return "stopped"
+		case TicketIntegrated:
+			return "done"
+		default:
+			return "idle"
+		}
+	},
+	"statusClass": func(s Status) string {
+		switch s {
+		case StatusNeedsInfo:
+			return "question"
+		case StatusStopped, StatusInterrupted:
+			return "stopped"
+		case StatusRunning:
+			return "running"
+		case StatusPRReady, StatusMerged:
+			return "done"
+		default:
+			return "idle"
+		}
+	},
+}).ParseFS(templateFiles, "templates/*.html"))
+
+// segment is a piece of the text of a next step: code, between backticks, or
+// plain text.
+type segment struct {
+	Text string
+	Code bool
+}
+
+// segments splits s at its backticks, so the page shows as code what the
+// README writes between them.
+func segments(s string) []segment {
+	var out []segment
+	for i, part := range strings.Split(s, "`") {
+		if part != "" {
+			out = append(out, segment{Text: part, Code: i%2 == 1})
+		}
+	}
+	return out
+}
+
+// Listen listens on a TCP port of 127.0.0.1 only, so the Dashboard is never
+// reachable from another machine. Port 0 picks a free one.
+func Listen(ctx context.Context, port int) (net.Listener, error) {
+	var lc net.ListenConfig
+	return lc.Listen(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+}
+
+// NewHandler serves the Dashboard of the checkout for a server that listens
+// on addr (host:port of 127.0.0.1). It rereads .factory/ on every request and
+// asks the GitHub that newGitHub builds for the repository of factory.json
+// once a minute, or when the page forces it with POST /github/refresh. It
+// rejects a request whose Host or Origin is not its own, so another site open
+// in the browser cannot read it.
+func NewHandler(checkout, addr string, newGitHub NewGitHub) http.Handler {
+	static, err := fs.Sub(staticFiles, "static")
+	if err != nil {
+		panic(err) // the embedded tree always has static/
+	}
+	gh := &githubView[*githubData]{checkout: checkout, newGitHub: newGitHub}
+	list := func(r *http.Request, force bool) pageData {
+		runs := ReadRuns(r.Context(), checkout)
+		data, status := gh.read(r.Context(), force, func(ctx context.Context, g GitHub, cfg driver.GitHubConfig) (*githubData, error) {
+			return fetch(ctx, g, cfg.BaseBranch, runs)
+		})
+		return pageData{Checkout: checkout, Runs: withGitHub(runs, data), GitHub: status}
+	}
+	issues := &issueViews{checkout: checkout, newGitHub: newGitHub, views: map[int]*githubView[*issueData]{}}
+	mux := http.NewServeMux()
+	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		data := list(r, false)
+		data.RefreshMS = refreshInterval.Milliseconds()
+		render(w, "page", data)
+	})
+	mux.HandleFunc("GET /runs", func(w http.ResponseWriter, r *http.Request) {
+		render(w, "runs", list(r, false))
+	})
+	mux.HandleFunc("POST /github/refresh", func(w http.ResponseWriter, r *http.Request) {
+		render(w, "runs", list(r, true))
+	})
+	mux.HandleFunc("GET /issues/{issue}", func(w http.ResponseWriter, r *http.Request) {
+		data, ok := issues.page(r, false)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		data.RefreshMS = refreshInterval.Milliseconds()
+		render(w, "issue", data)
+	})
+	mux.HandleFunc("GET /issues/{issue}/detail", func(w http.ResponseWriter, r *http.Request) {
+		data, ok := issues.page(r, false)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		render(w, "detail", data)
+	})
+	mux.HandleFunc("POST /issues/{issue}/github/refresh", func(w http.ResponseWriter, r *http.Request) {
+		data, ok := issues.page(r, true)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		render(w, "detail", data)
+	})
+	mux.HandleFunc("GET /issues/{issue}/attempts/{resume}/{attempt}", func(w http.ResponseWriter, r *http.Request) {
+		a, ok := attempt(r, checkout)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		renderTemplate(w, "attempt", attemptPage{Attempt: a, RefreshMS: refreshInterval.Milliseconds()})
+	})
+	mux.HandleFunc("GET /issues/{issue}/attempts/{resume}/{attempt}/transcript", func(w http.ResponseWriter, r *http.Request) {
+		a, ok := attempt(r, checkout)
+		from, err := strconv.ParseInt(cmp.Or(r.URL.Query().Get("from"), "0"), 10, 64)
+		if !ok || err != nil || from < 0 {
+			http.NotFound(w, r)
+			return
+		}
+		dir := attemptDir(a.Worktree, a.Issue, a.Resume, a.Folder)
+		entries, next := readTranscript(filepath.Join(dir, driver.TranscriptFile), from)
+		w.Header().Set("X-Transcript-Next", strconv.FormatInt(next, 10))
+		renderTemplate(w, "transcript", entries)
+	})
+	return sameOrigin(addr, mux)
+}
+
+// attemptPage is what the page of an Attempt shows.
+type attemptPage struct {
+	Attempt   attemptView
+	RefreshMS int64
+}
+
+// issueViews keeps what GitHub said of every issue whose detail the page
+// asked for, each one asked for again once a minute, or when forced.
+type issueViews struct {
+	checkout  string
+	newGitHub NewGitHub
+
+	mu    sync.Mutex
+	views map[int]*githubView[*issueData]
+}
+
+func (v *issueViews) view(issue int) *githubView[*issueData] {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	view, ok := v.views[issue]
+	if !ok {
+		view = &githubView[*issueData]{checkout: v.checkout, newGitHub: v.newGitHub}
+		v.views[issue] = view
+	}
+	return view
+}
+
+// page is what the detail page of the issue of the path of r shows, in the
+// worktree of its query, if any. It is false if the path has no issue.
+func (v *issueViews) page(r *http.Request, force bool) (pageData, bool) {
+	issue, ok := pathNumber(r, "issue")
+	if !ok || issue <= 0 {
+		return pageData{}, false
+	}
+	data, status := v.view(issue).read(r.Context(), force, func(ctx context.Context, g GitHub, cfg driver.GitHubConfig) (*issueData, error) {
+		return fetchIssue(ctx, g, cfg, issue)
+	})
+	run, choices, _ := runOf(r, v.checkout, issue)
+	if data != nil {
+		run.Status = statusWithGitHub(run, data.asList(issue))
+	}
+	d := buildDetail(r.Context(), v.checkout, run, choices, data)
+	return pageData{Checkout: v.checkout, GitHub: status, Detail: &d}, true
+}
+
+// runOf is the Run of issue in the worktree of the query of r or, without
+// one, the one the list shows, and the Runs of the issue in every worktree.
+// chosen is false if the query names a worktree without a Run of the issue.
+func runOf(r *http.Request, checkout string, issue int) (run Run, choices []Run, chosen bool) {
+	run = Run{Issue: issue, Status: StatusUnknown}
+	for _, other := range ReadRuns(r.Context(), checkout) {
+		if other.Issue == issue {
+			run = other
+			break
+		}
+	}
+	choices = append([]Run{run}, run.Others...)
+	wt := r.URL.Query().Get("worktree")
+	if wt == "" {
+		return run, choices, true
+	}
+	for _, c := range choices {
+		if c.Worktree == wt {
+			return c, choices, true
+		}
+	}
+	return run, choices, false
+}
+
+// attempt is the page of the Attempt of the path of r, in the worktree of its
+// query, if any; false if the Run of the issue has no such Attempt.
+func attempt(r *http.Request, checkout string) (attemptView, bool) {
+	issue, ok := pathNumber(r, "issue")
+	if !ok || issue == 0 {
+		return attemptView{}, false
+	}
+	resume, ok := pathNumber(r, "resume")
+	if !ok {
+		return attemptView{}, false
+	}
+	run, _, chosen := runOf(r, checkout, issue)
+	if !chosen {
+		return attemptView{}, false
+	}
+	return readAttempt(run, resume, r.PathValue("attempt"))
+}
+
+// pathNumber is the number of the wildcard name of the path of r, written
+// without signs nor leading zeros.
+func pathNumber(r *http.Request, name string) (int, bool) {
+	n, err := strconv.Atoi(r.PathValue(name))
+	return n, err == nil && n >= 0 && strconv.Itoa(n) == r.PathValue(name)
+}
+
+// pageData is what the templates show.
+type pageData struct {
+	Checkout  string
+	RefreshMS int64
+	Runs      []Run
+	GitHub    GitHubStatus
+	// Detail is the detail of an issue, on its page.
+	Detail *detail
+}
+
+func render(w http.ResponseWriter, name string, data pageData) {
+	renderTemplate(w, name, data)
+}
+
+// renderTemplate writes the template name with data.
+func renderTemplate(w http.ResponseWriter, name string, data any) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if err := pages.ExecuteTemplate(w, name, data); err != nil {
+		http.Error(w, "no se pudo armar la página", http.StatusInternalServerError)
+	}
+}
+
+// sameOrigin lets through only the requests for addr, as 127.0.0.1 or as
+// localhost, and whose Origin, if any, is one of those two.
+func sameOrigin(addr string, next http.Handler) http.Handler {
+	_, port, _ := net.SplitHostPort(addr)
+	hosts := map[string]bool{
+		net.JoinHostPort("127.0.0.1", port): true,
+		net.JoinHostPort("localhost", port): true,
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		if !hosts[r.Host] || (origin != "" && !originAllowed(origin, hosts)) {
+			http.Error(w, "el Dashboard solo responde a su propia página", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func originAllowed(origin string, hosts map[string]bool) bool {
+	for h := range hosts {
+		if origin == "http://"+h {
+			return true
+		}
+	}
+	return false
+}

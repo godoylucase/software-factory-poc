@@ -1,0 +1,85 @@
+{{define "attempt" -}}
+{{- $query := "" -}}{{with .Attempt.Worktree}}{{$query = printf "?worktree=%s" (urlquery .)}}{{end -}}
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>factory · #{{.Attempt.Issue}} · {{if .Attempt.Gate}}Gate{{else}}Attempt {{.Attempt.Number}}{{end}}</title>
+<link rel="stylesheet" href="/static/dashboard.css">
+<script src="/static/attempt.js" defer></script>
+</head>
+<body>
+{{template "brand"}}
+<main>
+{{with .Attempt -}}
+<p class="back"><a href="/issues/{{.Issue}}{{with .Worktree}}?worktree={{urlquery .}}{{end}}">← Issue #{{.Issue}}</a></p>
+{{if .Gate}}<h1>Gate</h1>{{else}}<h1>Attempt <span class="mono">{{.Number}}</span></h1>{{end}}
+<p class="summary">
+<span class="mono">Resume {{.Resume}}</span>
+<span class="mono">{{.Stage}}</span>
+{{with .Role}}<span>{{.}}</span>{{end}}
+<span class="mono">ticket #{{.Ticket}}</span>
+<span class="mono" title="{{.Worktree}}">{{.Folder}}</span>
+</p>
+
+{{if .Gate -}}
+<section class="gate-only">
+{{range .Gates}}<h3 class="mono">{{.Name}}</h3>
+<pre class="log mono">{{.Log}}</pre>
+{{else}}<p class="empty">sin datos</p>{{end}}
+</section>
+{{- else -}}
+<nav class="tabs" role="tablist">
+<button type="button" role="tab" data-tab="brief" aria-selected="true">Brief</button>
+<button type="button" role="tab" data-tab="report" aria-selected="false">Report</button>
+<button type="button" role="tab" data-tab="gate" aria-selected="false">Gate</button>
+<button type="button" role="tab" data-tab="transcript" aria-selected="false">transcript</button>
+</nav>
+
+<section class="tab" data-tab="brief">
+{{with .Brief}}<pre class="doc mono">{{.}}</pre>{{else}}<p class="empty">sin datos</p>{{end}}
+</section>
+
+<section class="tab" data-tab="report" hidden>
+{{if .Report}}{{template "fields" .Report}}{{else if .ReportRaw}}<pre class="doc mono">{{.ReportRaw}}</pre>{{else}}<p class="empty">sin datos</p>{{end}}
+</section>
+
+<section class="tab" data-tab="gate" hidden>
+{{range .Gates}}<h3 class="mono">{{.Name}}</h3>
+<pre class="log mono">{{.Log}}</pre>
+{{else}}<p class="empty">sin datos</p>{{end}}
+</section>
+
+<section class="tab" data-tab="transcript" hidden>
+<p class="transcript-options"><label><input type="checkbox" id="show-thinking"> ver el razonamiento</label></p>
+<div id="transcript" class="transcript" data-refresh-ms="{{$.RefreshMS}}" data-src="/issues/{{.Issue}}/attempts/{{.Resume}}/{{.Folder}}/transcript{{$query}}">
+{{if not .HasTranscript}}<p class="empty">sin datos</p>{{end}}
+</div>
+</section>
+{{- end}}
+{{- end}}
+</main>
+</body>
+</html>
+{{- end}}
+
+{{/* The fields of a Report, one inside the other. */}}
+{{define "fields" -}}
+<dl class="report">{{range .}}<dt>{{.Key}}</dt><dd>{{if .Fields}}{{template "fields" .Fields}}{{else}}{{.Value}}{{end}}</dd>{{end}}</dl>
+{{- end}}
+
+{{/* A piece of the transcript, which the page adds at its end. */}}
+{{define "transcript" -}}
+{{range . -}}
+{{if eq .Kind "text" -}}
+<div class="entry entry-text" data-kind="text"><p class="text">{{.Text}}</p></div>
+{{else if eq .Kind "thinking" -}}
+<div class="entry entry-thinking" data-kind="thinking"><p class="text">{{.Text}}</p></div>
+{{else if eq .Kind "tool" -}}
+<details class="entry entry-tool" data-kind="tool" data-tool-id="{{.ToolID}}"><summary><span class="tool-name">{{.Tool}}</span> <span class="tool-hint">{{.Hint}}</span></summary><pre class="tool-input">{{.Input}}</pre>{{if .HasResult}}<pre class="tool-result{{if .IsError}} tool-error{{end}}" data-tool-id="{{.ToolID}}">{{.Result}}</pre>{{end}}</details>
+{{else -}}
+<details class="entry entry-tool" data-kind="result"><summary><span class="tool-name">resultado</span></summary><pre class="tool-result{{if .IsError}} tool-error{{end}}" data-tool-id="{{.ToolID}}">{{.Result}}</pre></details>
+{{end -}}
+{{end -}}
+{{- end}}

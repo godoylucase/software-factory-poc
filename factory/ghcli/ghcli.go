@@ -1,5 +1,6 @@
-// Package ghcli is the real GitHub of the Driver: an adapter of driver.GitHub
-// that runs the gh executable.
+// Package ghcli is the real GitHub of the Driver and of the Dashboard: an
+// adapter of driver.GitHub and of dashboard.GitHub that runs the gh
+// executable.
 package ghcli
 
 import (

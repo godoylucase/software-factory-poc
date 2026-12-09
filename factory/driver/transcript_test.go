@@ -16,7 +16,7 @@ import (
 // permissions) does not make a write on the open file fail.
 func TestTranscript_AWriteThatFailsDoesNotFailTheRuntimeAndCloseReturnsIt(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), transcriptFile)
+	path := filepath.Join(t.TempDir(), TranscriptFile)
 	tr := openTranscript(path)
 	require.NoError(t, tr.file.Close())
 	// A file opened read only: every write fails and closing it does not.

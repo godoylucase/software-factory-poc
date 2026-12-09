@@ -6,11 +6,6 @@ import (
 	"sync"
 )
 
-// transcriptFile is the file of the audit of an Attempt where the runtime
-// writes its events as they occur, so the HumanEngineer can follow it with
-// tail -f.
-const transcriptFile = "events.jsonl"
-
 // transcript is the Invocation.Transcript of one Attempt. Its Write never
 // fails: it keeps the first error, which close returns, and discards
 // everything after it, so a transcript that cannot be written does not change

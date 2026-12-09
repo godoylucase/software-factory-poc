@@ -182,10 +182,10 @@ func TestDeploy_InstallsTheFactoryInARepoWithoutIt(t *testing.T) {
 
 	version, err := os.ReadFile("VERSION")
 	require.NoError(t, err)
-	require.Equal(t, "0.1.0\n", string(version), "la factory empieza en la versión 0.1.0")
+	require.Regexp(t, `^\d+\.\d+\.\d+\n$`, string(version), "VERSION es una versión semántica")
 	after := tree(t, client)
 	require.Equal(t, string(version), after["factory/VERSION"])
-	require.Contains(t, out, "factory 0.1.0 instalada en "+client+"/factory")
+	require.Contains(t, out, "factory "+strings.TrimSpace(string(version))+" instalada en "+client+"/factory")
 
 	tracked := strings.Split(git(t, ".", "ls-files", "--cached", "--others", "--exclude-standard"), "\n")
 	installed := installedFactory(after)

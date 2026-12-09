@@ -9,9 +9,6 @@ import (
 	"time"
 )
 
-// summaryMarker is the fixed marker of the Run Summary comment of an issue.
-const summaryMarker = "<!-- factory:run-summary -->"
-
 // The modes of a Run.
 const (
 	modeDirect    = "direct"
@@ -241,7 +238,7 @@ func (s *runSummary) render() (string, error) {
 		return "", err
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s\n## Run Summary\n\n", summaryMarker)
+	fmt.Fprintf(&b, "%s\n## Run Summary\n\n", SummaryMarker)
 	if s.Mode == modeBreakdown {
 		fmt.Fprintf(&b, "**Breakdown** del issue #%d, con %d tickets publicados", s.Issue, len(s.Tickets))
 		if len(s.Tickets) > 0 {
@@ -336,7 +333,7 @@ func countOrNull(n *int) string {
 func (r *run) publishSummary(ctx context.Context) {
 	body, err := r.summary.render()
 	if err == nil {
-		err = r.github.UpsertComment(ctx, r.summary.Issue, summaryMarker, body)
+		err = r.github.UpsertComment(ctx, r.summary.Issue, SummaryMarker, body)
 	}
 	if err != nil {
 		r.log.WarnContext(ctx, fmt.Sprintf("no se pudo publicar el Run Summary en el issue #%d (%v); el Run sigue", r.summary.Issue, err))

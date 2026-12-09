@@ -1,0 +1,58 @@
+// Rereads the section "runs" from its data-src (the list from "/runs", or the
+// detail of an issue) every data-refresh-ms milliseconds, and the button
+// "github-refresh" forces the query to GitHub with a POST to its
+// data-refresh-src (the list's is "/github/refresh"), which answers the
+// section too. A button "copy" copies its data-copy, the command of the next
+// step.
+// Without a build step: plain JavaScript that the browser runs as is.
+(() => {
+  const list = document.getElementById("runs");
+  if (!list) return;
+  const every = Number(list.dataset.refreshMs) || 2000;
+  const src = list.dataset.src || "/runs";
+  const refreshSrc = list.dataset.refreshSrc || "/github/refresh";
+
+  // The selector of the worktree of the detail opens the detail of the issue
+  // in the worktree the HumanEngineer chose: its value is that page.
+  list.addEventListener("change", (e) => {
+    const select = e.target.closest("select.worktree-select");
+    if (!select) return;
+    window.location.assign(select.value);
+  });
+  list.addEventListener("click", async (e) => {
+    const button = e.target.closest("button.copy");
+    if (!button) return;
+    try {
+      await navigator.clipboard.writeText(button.dataset.copy);
+      button.textContent = "copiado";
+    } catch {
+      button.textContent = "no se pudo copiar";
+    }
+  });
+
+  const load = async (path, method) => {
+    try {
+      const resp = await fetch(path, { method, cache: "no-store" });
+      if (resp.ok) {
+        // The passes between agents the HumanEngineer opened stay open.
+        const open = new Set(
+          [...list.querySelectorAll("details[data-key][open]")].map((d) => d.dataset.key),
+        );
+        list.innerHTML = await resp.text();
+        for (const d of list.querySelectorAll("details[data-key]")) {
+          if (open.has(d.dataset.key)) d.open = true;
+        }
+      }
+    } catch {
+      // The Dashboard stopped: the page keeps the last list it had.
+    }
+  };
+  setInterval(() => load(src, "GET"), every);
+  const button = document.getElementById("github-refresh");
+  if (!button) return;
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    await load(refreshSrc, "POST");
+    button.disabled = false;
+  });
+})();

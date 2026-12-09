@@ -1,0 +1,302 @@
+//go:build unix && !aix && !solaris
+
+package dashboard_test
+
+import (
+	"fmt"
+	"html"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// attemptPath is the page of the first Attempt of the Implementer of a Direct
+// Run of issue 42, in its first Resume.
+const attemptPath = "/issues/42/attempts/0/implementation-1"
+
+// The events of a transcript, as `claude -p --output-format stream-json
+// --verbose` writes them.
+const (
+	initEvent     = `{"type":"system","subtype":"init","session_id":"s"}`
+	thinkingEvent = `{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"Primero miro el estado."}]}}`
+	textEvent     = `{"type":"assistant","message":{"content":[{"type":"text","text":"Leo el código."}]}}`
+	toolEvent     = `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"git status"}}]}}`
+	resultEvent   = `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"nothing to commit"}]}}`
+	reportEvent   = `{"type":"result","subtype":"success","is_error":false,"result":"","structured_output":{"status":"done"}}`
+)
+
+// events joins lines as the content of an events.jsonl.
+func events(lines ...string) string {
+	return strings.Join(lines, "\n") + "\n"
+}
+
+// transcriptOf is what a piece of the transcript shows, in order: one string
+// per entry, with its kind and its text.
+func transcriptOf(body string) []string {
+	entry := regexp.MustCompile(`(?s)<(div|details) class="entry[^"]*" data-kind="(\w+)"[^>]*>(.*?)</(?:div|details)>`)
+	tags := regexp.MustCompile(`<[^>]+>`)
+	space := regexp.MustCompile(`\s+`)
+	matches := entry.FindAllStringSubmatch(body, -1)
+	got := make([]string, 0, len(matches))
+	for _, m := range matches {
+		text := strings.TrimSpace(space.ReplaceAllString(html.UnescapeString(tags.ReplaceAllString(m[3], " ")), " "))
+		got = append(got, m[2]+": "+text)
+	}
+	return got
+}
+
+// pull reads the transcript of the Attempt of attemptPath on srv from the
+// offset from: what it shows and the offset of the next read.
+func pull(t *testing.T, get func(path string) (int, string, http.Header), from int64) ([]string, int64) {
+	t.Helper()
+	status, body, header := get(attemptPath + "/transcript?from=" + strconv.FormatInt(from, 10))
+	require.Equal(t, http.StatusOK, status)
+	next, err := strconv.ParseInt(header.Get("X-Transcript-Next"), 10, 64)
+	require.NoError(t, err, "the answer says where the next read starts")
+	return transcriptOf(body), next
+}
+
+// getter does GETs on the Dashboard of repo, with their headers.
+func getter(t *testing.T, repo string) func(path string) (int, string, http.Header) {
+	t.Helper()
+	srv := newServer(t, repo)
+	return func(path string) (int, string, http.Header) {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+path, http.NoBody)
+		require.NoError(t, err)
+		resp, err := srv.Client().Do(req)
+		require.NoError(t, err)
+		defer func() { _ = resp.Body.Close() }()
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		return resp.StatusCode, string(body), resp.Header
+	}
+}
+
+// directRun writes a Direct Run of issue 42 whose first Attempt is running.
+func directRun(t *testing.T, repo string) {
+	t.Helper()
+	writeLog(t, repo, 42, t0, preflightOK, attemptOn)
+	require.NoError(t, os.MkdirAll(filepath.Join(issueDir(repo, 42), "attempts/resume-0/implementation-1"), 0o750))
+}
+
+func TestHandler_TranscriptShowsTextsToolsAndThinkingApart(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	directRun(t, repo)
+	writeAudit(t, repo, 42, "attempts/resume-0/implementation-1/events.jsonl",
+		events(initEvent, thinkingEvent, textEvent, toolEvent, resultEvent, `no es JSON`, reportEvent))
+
+	got, _ := pull(t, getter(t, repo), 0)
+
+	require.Equal(t, []string{
+		"thinking: Primero miro el estado.",
+		"text: Leo el código.",
+		`tool: Bash git status { "command": "git status" } nothing to commit`,
+	}, got)
+}
+
+func TestHandler_TranscriptFoldsEveryToolAndHidesTheThinking(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	directRun(t, repo)
+	writeAudit(t, repo, 42, "attempts/resume-0/implementation-1/events.jsonl", events(thinkingEvent, toolEvent, resultEvent))
+	get := getter(t, repo)
+
+	_, body, _ := get(attemptPath + "/transcript?from=0")
+	_, page, _ := get(attemptPath)
+
+	require.Regexp(t, `<details class="entry entry-tool" data-kind="tool"[^>]*><summary>`, body, "a tool is a folded line that opens with a click")
+	require.NotRegexp(t, `<details[^>]* open`, body, "a tool starts folded")
+	require.Regexp(t, `class="entry entry-thinking"`, body)
+	require.Regexp(t, `<input type="checkbox" id="show-thinking"`, page, "a switch shows the thinking, hidden at first")
+}
+
+func TestHandler_TranscriptAddsALineWrittenAfterTheFirstRead(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	directRun(t, repo)
+	path := filepath.Join(issueDir(repo, 42), "attempts/resume-0/implementation-1/events.jsonl")
+	writeAudit(t, repo, 42, "attempts/resume-0/implementation-1/events.jsonl", events(textEvent))
+	get := getter(t, repo)
+
+	first, next := pull(t, get, 0)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // the path is built by the test
+	require.NoError(t, err)
+	_, err = f.WriteString(toolEvent + "\n" + `{"type":"assistant","message":{"content":[{"type":"text","te`)
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	second, after := pull(t, get, next)
+	f, err = os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // the path is built by the test
+	require.NoError(t, err)
+	_, err = f.WriteString(`xt":"Listo."}]}}` + "\n")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	third, _ := pull(t, get, after)
+
+	require.Equal(t, []string{"text: Leo el código."}, first)
+	require.Equal(t, []string{`tool: Bash git status { "command": "git status" }`}, second, "only what is new, and not a line still being written")
+	require.Equal(t, []string{"text: Listo."}, third)
+}
+
+func TestHandler_TranscriptPutsAResultOfAnEarlierReadWithItsTool(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	directRun(t, repo)
+	writeAudit(t, repo, 42, "attempts/resume-0/implementation-1/events.jsonl", events(toolEvent))
+	get := getter(t, repo)
+
+	_, next := pull(t, get, 0)
+	writeAudit(t, repo, 42, "attempts/resume-0/implementation-1/events.jsonl", events(toolEvent, resultEvent))
+	_, body, _ := get(attemptPath + "/transcript?from=" + strconv.FormatInt(next, 10))
+
+	require.Regexp(t, `class="tool-result"[^>]* data-tool-id="t1"`, body, "the page moves the result into the tool of the same id")
+	require.Contains(t, body, "nothing to commit")
+}
+
+func TestHandler_TranscriptOfAlmostOneMegabyteOpensInPieces(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	directRun(t, repo)
+	const tools = 2000
+	var b strings.Builder
+	for i := range tools {
+		fmt.Fprintf(&b, `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t%d","name":"Read","input":{"file_path":"f%d.go"}}]}}`+"\n", i, i)
+		fmt.Fprintf(&b, `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t%d","content":%q}]}}`+"\n", i, strings.Repeat("x", 300))
+	}
+	require.Greater(t, b.Len(), 900*1024)
+	require.Less(t, b.Len(), 1024*1024)
+	writeAudit(t, repo, 42, "attempts/resume-0/implementation-1/events.jsonl", b.String())
+	get := getter(t, repo)
+
+	_, page, _ := get(attemptPath)
+	var seen []string
+	var from int64
+	reads := 0
+	for {
+		got, next := pull(t, get, from)
+		reads++
+		if next == from {
+			break
+		}
+		seen = append(seen, got...)
+		from = next
+	}
+
+	require.Less(t, len(page), 64*1024, "the page opens without the transcript, which it reads after")
+	require.Greater(t, reads, 2, "the transcript comes in pieces, so the page keeps answering")
+	var used, results int
+	for _, s := range seen {
+		if strings.HasPrefix(s, "tool: Read ") {
+			used++
+		}
+		results += strings.Count(s, strings.Repeat("x", 300))
+	}
+	require.Equal(t, tools, used, "every tool once")
+	require.Equal(t, tools, results, "every result once, with its tool or after it")
+	require.Equal(t, int64(b.Len()), from)
+	require.Contains(t, seen, "tool: Read f0.go { \"file_path\": \"f0.go\" } "+strings.Repeat("x", 300))
+}
+
+// tab is the text of the tab name of the page of an Attempt.
+func tab(t *testing.T, page, name string) string {
+	t.Helper()
+	m := regexp.MustCompile(`(?s)<section class="tab" data-tab="` + name + `"[^>]*>(.*?)</section>`).FindStringSubmatch(page)
+	require.NotNil(t, m, "the page has the tab %s", name)
+	return m[1]
+}
+
+// fields are the leaves of the Report as the page shows it: key and value.
+func fields(report string) []string {
+	matches := regexp.MustCompile(`<dt>([^<]*)</dt><dd>([^<]*)</dd>`).FindAllStringSubmatch(report, -1)
+	got := make([]string, 0, len(matches))
+	for _, m := range matches {
+		got = append(got, html.UnescapeString(m[1]+": "+m[2]))
+	}
+	return got
+}
+
+func TestHandler_AttemptShowsItsBriefReportGateAndTranscript(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	directRun(t, repo)
+	dir := "attempts/resume-0/implementation-1/"
+	writeAudit(t, repo, 42, dir+"brief.md", "# Brief\n\nhacé <esto>")
+	writeAudit(t, repo, 42, dir+"report.json", `{"status":"done","summary":"hice X","behavior_changes":[{"description":"cambia Y"}],"open_questions":[]}`)
+	writeAudit(t, repo, 42, dir+"gate/factory-gate.log", "go test ./...\nok")
+	writeAudit(t, repo, 42, dir+"events.jsonl", events(textEvent))
+
+	status, page, _ := getter(t, repo)(attemptPath)
+
+	require.Equal(t, http.StatusOK, status)
+	require.Regexp(t, `(?s)data-tab="brief".*data-tab="report".*data-tab="gate".*data-tab="transcript"`, page, "four tabs, in order")
+	require.Contains(t, tab(t, page, "brief"), "hacé &lt;esto&gt;")
+	require.Equal(t, []string{"status: done", "summary: hice X", "description: cambia Y", "open_questions: —"}, fields(tab(t, page, "report")))
+	require.Contains(t, tab(t, page, "gate"), "factory-gate.log")
+	require.Contains(t, tab(t, page, "gate"), "go test ./...\nok")
+	require.NotContains(t, tab(t, page, "transcript"), unknownText)
+	require.Contains(t, tab(t, page, "transcript"), `data-src="`+attemptPath+`/transcript?worktree=`+url.QueryEscape(repo)+`"`)
+}
+
+// unknownText is what the page shows for what it cannot read.
+const unknownText = "sin datos"
+
+func TestHandler_AttemptWithoutDataSaysSoInEveryTab(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	directRun(t, repo)
+
+	status, page, _ := getter(t, repo)(attemptPath)
+
+	require.Equal(t, http.StatusOK, status)
+	for _, name := range []string{"brief", "report", "gate", "transcript"} {
+		require.Contains(t, tab(t, page, name), unknownText, "the tab %s", name)
+	}
+}
+
+func TestHandler_AttemptShowsAReportThatIsNotJSONAsItIs(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	directRun(t, repo)
+	writeAudit(t, repo, 42, "attempts/resume-0/implementation-1/report.json", "no es JSON")
+
+	_, page, _ := getter(t, repo)(attemptPath)
+
+	require.Contains(t, tab(t, page, "report"), "no es JSON")
+}
+
+func TestHandler_TimelineOpensEveryAttemptWithAFolder(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	directRun(t, repo)
+
+	_, body, _ := getter(t, repo)("/issues/42")
+
+	require.Contains(t, body, `href="`+attemptPath+`?worktree=`+url.QueryEscape(repo)+`"`)
+}
+
+func TestHandler_AttemptOutsideTheRunIsNotFound(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	directRun(t, repo)
+	get := getter(t, repo)
+
+	for _, path := range []string{
+		"/issues/42/attempts/0/implementation-9",
+		"/issues/42/attempts/0/..",
+		"/issues/42/attempts/x/implementation-1",
+		"/issues/42/attempts/0/implementation-1?worktree=" + url.QueryEscape(t.TempDir()),
+		"/issues/42/attempts/0/notes-1",
+		"/issues/7/attempts/0/implementation-1",
+	} {
+		status, _, _ := get(path)
+		require.Equal(t, http.StatusNotFound, status, path)
+	}
+}

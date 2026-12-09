@@ -3,9 +3,11 @@ package driver
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -37,6 +39,33 @@ func runGate(ctx context.Context, dir string, gate GateConfig, logDir string) (*
 		return &gateFailure{target: gateTarget, err: runErr, logPath: logPath, tail: tail(log, gate.FailureLogLines)}, nil
 	}
 	return nil, nil
+}
+
+// gate runs the Gate of the ticket in dir, as runGate, between two lines of
+// the log with attrs, the attributes of its Attempt: one when it starts and
+// one with its result when it ends. They only inform: the Driver never reads
+// them to decide.
+func (r *run) gate(ctx context.Context, attrs []any, dir, logDir string) (*gateFailure, error) {
+	r.log.InfoContext(ctx, MsgGateStarts, attrs...)
+	failure, err := runGate(ctx, dir, r.cfg.Gate, logDir)
+	end := slices.Clip(attrs)
+	switch {
+	case err != nil:
+		end = append(end, slog.String("outcome", "error"), slog.String("error", err.Error()))
+	case failure != nil:
+		end = append(end, slog.String("outcome", string(outcomeFailed)), slog.String("target", failure.target))
+	default:
+		end = append(end, slog.String("outcome", string(outcomeOK)))
+	}
+	r.log.InfoContext(ctx, MsgGateEnds, end...)
+	return failure, err
+}
+
+// outsideAttemptAttrs are the attributes of the lines of the log of a Gate
+// that runs outside an Attempt, the one after the merge of a ticket and the
+// final one: its Attempt is 0.
+func (r *run) outsideAttemptAttrs(stage Stage, role Role, ticket *Issue) []any {
+	return r.attemptAttrs(attemptRound{stage: stage, role: role, ticket: ticket}, 0)
 }
 
 // tail returns the last n lines of log.

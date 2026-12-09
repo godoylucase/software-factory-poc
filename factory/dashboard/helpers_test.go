@@ -1,0 +1,82 @@
+package dashboard_test
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+// t0 is the time of the first line of every log of the tests.
+var t0 = time.Date(2026, 12, 9, 10, 0, 0, 0, time.Local)
+
+// line is one line of a driver.log built by the tests.
+type line struct {
+	level slog.Level
+	msg   string
+	args  []any
+}
+
+func info(msg string, args ...any) line { return line{level: slog.LevelInfo, msg: msg, args: args} }
+
+func errorLine(msg string) line { return line{level: slog.LevelError, msg: msg} }
+
+// The lines the Driver writes when a start begins and when it exits.
+var (
+	preflightOK = info("preflight del issue #42 en verde (base origin/main).")
+	attemptOn   = info("empieza el Attempt", "stage", "implementation", "role", "implementer", "ticket", 42, "attempt", 1, "resume", 0)
+	attemptOff  = info("termina el Attempt", "stage", "implementation", "role", "implementer", "ticket", 42, "attempt", 1, "resume", 0, "outcome", "ok")
+	stopped     = errorLine("el Run del issue #42 frenó: Stage implementation, Attempt 2: el Gate del ticket quedó en rojo. Qué hacer: revisá el worktree y volvé a correr `make factory ISSUE=42` para retomar el Run")
+	prReady     = info("PR listo para review: https://github.com/acme/app/pull/7")
+	prWasReady  = info("El PR del Run ya está listo para review: https://github.com/acme/app/pull/7. No hay nada que hacer.")
+)
+
+// writeLog writes lines as the driver.log of issue in the checkout, with the
+// text format of the Driver, one second apart from start.
+func writeLog(t *testing.T, checkout string, issue int, start time.Time, lines ...line) {
+	t.Helper()
+	var b bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&b, nil))
+	for i, l := range lines {
+		r := slog.NewRecord(start.Add(time.Duration(i)*time.Second), l.level, l.msg, 0)
+		r.Add(l.args...)
+		require.NoError(t, logger.Handler().Handle(context.Background(), r))
+	}
+	writeAudit(t, checkout, issue, "driver.log", b.String())
+}
+
+// writeAudit writes content as the file name of the audit of issue in the
+// checkout.
+func writeAudit(t *testing.T, checkout string, issue int, name, content string) {
+	t.Helper()
+	dir := issueDir(checkout, issue)
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+	defer func() { _ = root.Close() }()
+	require.NoError(t, root.MkdirAll(filepath.Dir(name), 0o750))
+	require.NoError(t, root.WriteFile(name, []byte(content), 0o600))
+}
+
+// issueDir is the folder of the audit of issue in the checkout.
+func issueDir(checkout string, issue int) string {
+	return filepath.Join(checkout, ".factory", fmt.Sprintf("issue-%d", issue))
+}
+
+// unreadable takes the permissions off path until the test ends.
+func unreadable(t *testing.T, path string) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("root lee un archivo sin permisos")
+	}
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	require.NoError(t, os.Chmod(path, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(path, info.Mode().Perm()) })
+}

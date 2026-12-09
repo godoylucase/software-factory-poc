@@ -1,0 +1,503 @@
+//go:build unix && !aix && !solaris
+
+package dashboard_test
+
+import (
+	"html"
+	"net/http"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/godoylucase/event-handlers/factory/driver"
+)
+
+// began is the line of the log that starts an Attempt.
+func began(stage, role string, ticket, attempt, resume int) line {
+	return info("empieza el Attempt", "stage", stage, "role", role, "ticket", ticket, "attempt", attempt, "resume", resume)
+}
+
+// ended is the line of the log that ends an Attempt, with its cause if it
+// failed.
+func ended(stage, role string, ticket, attempt, resume int, outcome, cause string) line {
+	args := []any{"stage", stage, "role", role, "ticket", ticket, "attempt", attempt, "resume", resume, "outcome", outcome}
+	if cause != "" {
+		args = append(args, "cause", cause)
+	}
+	return info("termina el Attempt", args...)
+}
+
+// runSummary is the comment of the Run Summary of issue 42 with json as its
+// embedded JSON.
+func runSummary(json string) string {
+	return "<!-- factory:run-summary -->\n## Run Summary\n\nel bloque legible\n\n```json\n" + json + "\n```\n"
+}
+
+// timeline is what the detail page shows in the timeline, in order: one
+// string per Attempt, with its Resume and its cells, and one per pass between
+// agents, with its Resume and its arrow.
+func timeline(t *testing.T, body string) []string {
+	t.Helper()
+	rows := regexp.MustCompile(`(?s)<tr class="(attempt|handoff)" data-resume="(\d+)">(.*?)</tr>`)
+	cell := regexp.MustCompile(`(?s)<td[^>]*>(.*?)</td>`)
+	summary := regexp.MustCompile(`(?s)<summary>(.*?)</summary>`)
+	tags := regexp.MustCompile(`<[^>]+>`)
+	text := func(s string) string { return strings.TrimSpace(html.UnescapeString(tags.ReplaceAllString(s, ""))) }
+	matches := rows.FindAllStringSubmatch(body, -1)
+	got := make([]string, 0, len(matches))
+	for _, m := range matches {
+		parts := []string{m[2]}
+		if m[1] == "handoff" {
+			s := summary.FindStringSubmatch(m[3])
+			require.NotNil(t, s, "a pass between agents opens with a click: %s", m[3])
+			parts = append(parts, text(s[1]))
+		} else {
+			for _, c := range cell.FindAllStringSubmatch(m[3], -1) {
+				parts = append(parts, text(c[1]))
+			}
+		}
+		got = append(got, strings.Join(parts, " | "))
+	}
+	return got
+}
+
+// findings is what the detail page shows when the pass of the Reviewer is
+// opened: every Finding with its axis.
+func findings(t *testing.T, body string) []string {
+	t.Helper()
+	re := regexp.MustCompile(`(?s)<li class="finding"><span class="axis[^"]*">([^<]+)</span> <span class="where[^"]*">([^<]+)</span> <span class="what">([^<]*)</span>`)
+	matches := re.FindAllStringSubmatch(body, -1)
+	got := make([]string, 0, len(matches))
+	for _, m := range matches {
+		got = append(got, html.UnescapeString(m[1]+" "+m[2]+" "+m[3]))
+	}
+	return got
+}
+
+// reviewerReport is the Report of a Reviewer with two Findings, one per
+// axis.
+const reviewerReport = `{"status":"done","summary":"dos cosas","findings":[
+  {"axis":"spec","file":"a.go","line":3,"summary":"falta el caso vacío","suggestion":"sumalo"},
+  {"axis":"standards","file":"b.go","summary":"nombre en español","suggestion":"traducilo"}
+]}`
+
+// twoResumes writes a Direct Run of issue 42 with two starts: the first
+// one implements in two Attempts, reviews and stops in the correction; the
+// second one leaves the pull request ready.
+func twoResumes(t *testing.T, repo string) {
+	t.Helper()
+	writeLog(t, repo, 42, t0,
+		preflightOK,
+		began("implementation", "implementer", 42, 1, 0),
+		ended("implementation", "implementer", 42, 1, 0, "failed", "gate"),
+		began("implementation", "implementer", 42, 2, 0),
+		ended("implementation", "implementer", 42, 2, 0, "ok", ""),
+		began("review", "reviewer", 42, 1, 0),
+		ended("review", "reviewer", 42, 1, 0, "ok", ""),
+		began("review", "implementer", 42, 1, 0),
+		info("empieza el Gate", "stage", "review", "role", "implementer", "ticket", 42, "attempt", 1, "resume", 0),
+		ended("review", "implementer", 42, 1, 0, "failed", "timeout"),
+		stopped,
+		preflightOK,
+		began("pr", "pr_writer", 42, 1, 1),
+		ended("pr", "pr_writer", 42, 1, 1, "ok", ""),
+		prReady,
+	)
+	writeAudit(t, repo, 42, "attempts/resume-0/implementation-1/tokens.json", `{"input":1000,"output":200}`)
+	writeAudit(t, repo, 42, "attempts/resume-0/implementation-2/tokens.json", `null`)
+	writeAudit(t, repo, 42, "attempts/resume-0/review-reviewer-1/tokens.json", `{"input":50,"output":20}`)
+	writeAudit(t, repo, 42, "attempts/resume-0/review-reviewer-1/report.json", reviewerReport)
+	writeAudit(t, repo, 42, "attempts/resume-0/review-implementer-1/brief.md", "el Brief")
+	writeAudit(t, repo, 42, "attempts/resume-0/pr/gate/factory-gate.log", "ok")
+	writeAudit(t, repo, 42, "attempts/resume-1/pr-pr_writer-1/tokens.json", `{"input":10,"output":5}`)
+}
+
+func TestHandler_ShowsTheAttemptsOfEveryResumeInOrder(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	twoResumes(t, repo)
+	srv := newServer(t, repo)
+
+	status, body := get(t, srv, "/issues/42", nil)
+
+	require.Equal(t, http.StatusOK, status)
+	require.Equal(t, []string{
+		"0 | implementation | Implementer | #42 | 1 | failed | gate | 1s | 1000 / 200",
+		"0 | implementation | Implementer | #42 | 2 | ok | — | 1s | sin datos",
+		"0 | review | Reviewer | #42 | 1 | ok | — | 1s | 50 / 20",
+		"0 | Reviewer → 2 Findings → Implementer",
+		"0 | review | Implementer | #42 | 1 | failed | timeout | 2s | sin datos",
+		"0 | pr | — | #42 | Gate | sin datos | — | sin datos | —",
+		"1 | Implementer → sin datos → PR Writer",
+		"1 | pr | PR Writer | #42 | 1 | ok | — | 1s | 10 / 5",
+	}, timeline(t, body))
+	require.Contains(t, body, `Resume <span class="mono">0</span>`)
+	require.Contains(t, body, `Resume <span class="mono">1</span>`)
+	_, fragment := get(t, srv, "/issues/42/detail", nil)
+	require.Equal(t, timeline(t, body), timeline(t, fragment), "the fragment the page rereads shows the same")
+}
+
+func TestHandler_OpensThePassOfTheReviewerWithEveryFindingAndItsAxis(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	twoResumes(t, repo)
+	srv := newServer(t, repo)
+
+	_, body := get(t, srv, "/issues/42", nil)
+
+	require.Equal(t, []string{
+		"spec a.go:3 falta el caso vacío",
+		"standards b.go nombre en español",
+	}, findings(t, body))
+}
+
+func TestHandler_TakesTheFindingsFromTheRunSummaryWithoutTheReportOfTheReviewer(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	writeConfig(t, repo, validConfig)
+	writeLog(t, repo, 42, t0,
+		preflightOK,
+		began("review", "reviewer", 42, 1, 0),
+		ended("review", "reviewer", 42, 1, 0, "ok", ""),
+		began("review", "implementer", 42, 1, 0),
+	)
+	holdLock(t, repo, 42)
+	gh := newFakeGitHub()
+	gh.issue(driver.Issue{Number: 42, Labels: ready})
+	gh.comment(42, runSummary(`{"mode":"direct","issue":42,"started_at":"2026-12-09T10:00:00Z","review_findings":[
+	  {"resume":0,"axis":"spec","file":"c.go","line":9,"summary":"del resumen"},
+	  {"resume":1,"axis":"spec","file":"d.go","summary":"de otro Resume"}
+	]}`))
+	srv := newServerWith(t, repo, gh)
+
+	_, body := get(t, srv, "/issues/42", nil)
+
+	require.Contains(t, timeline(t, body), "0 | Reviewer → 1 Findings → Implementer")
+	require.Equal(t, []string{"spec c.go:9 del resumen"}, findings(t, body))
+	require.Contains(t, timeline(t, body), "0 | review | Implementer | #42 | 1 | en curso | — | sin datos | sin datos")
+}
+
+func TestHandler_ShowsTheTimeAndTheTokensOfTheRunFromTheRunSummary(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		summary   string
+		wantTime  string
+		wantSpent string
+	}{
+		"a Run with its pull request ready": {
+			summary: `{"mode":"direct","issue":42,"started_at":"2026-12-09T10:00:00Z","wall_clock_seconds":3725,"tokens":[
+			  {"role":"implementer","runtime":"claude","model":"m","input":1000,"output":200},
+			  {"role":"reviewer","runtime":"claude","model":"m","input":50,"output":20},
+			  {"role":"pr_writer","runtime":"claude","model":"m","input":10,"output":5}]}`,
+			wantTime:  "1h 02m 05s",
+			wantSpent: "1060 / 225",
+		},
+		"a Role whose tokens the runtime did not report": {
+			summary: `{"mode":"direct","issue":42,"started_at":"2026-12-09T10:00:00Z","wall_clock_seconds":59,"tokens":[
+			  {"role":"implementer","runtime":"claude","model":"m","input":null,"output":null},
+			  {"role":"reviewer","runtime":"claude","model":"m","input":50,"output":20}]}`,
+			wantTime:  "59s",
+			wantSpent: "sin datos",
+		},
+		"a Run without its pull request ready yet": {
+			summary: `{"mode":"direct","issue":42,"started_at":"2026-12-09T10:00:00Z","wall_clock_seconds":null,"tokens":[
+			  {"role":"implementer","runtime":"claude","model":"m","input":7,"output":3}]}`,
+			wantTime:  "14s hasta el último evento",
+			wantSpent: "7 / 3",
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			repo := newRepo(t)
+			writeConfig(t, repo, validConfig)
+			twoResumes(t, repo)
+			gh := newFakeGitHub()
+			gh.issue(driver.Issue{Number: 42, Labels: ready})
+			gh.comment(42, "otro comentario")
+			gh.comment(7, runSummary(`{"mode":"direct","issue":7,"started_at":"2026-12-09T10:00:00Z","wall_clock_seconds":1,"tokens":[]}`))
+			gh.comment(42, runSummary(tt.summary))
+			srv := newServerWith(t, repo, gh)
+
+			_, body := get(t, srv, "/issues/42", nil)
+
+			require.Equal(t, [2]string{tt.wantTime, tt.wantSpent}, runTotal(t, body))
+		})
+	}
+}
+
+func TestHandler_ShowsTheTotalOfTheRunAsUnknownWithoutTheRunSummary(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	writeAudit(t, repo, 42, "attempts/resume-0/implementation-1/brief.md", "el Brief")
+	srv := newServer(t, repo)
+
+	_, body := get(t, srv, "/issues/42", nil)
+
+	require.Equal(t, [2]string{"sin datos", "sin datos"}, runTotal(t, body))
+}
+
+// runTotal is the time and the tokens of the Run that the detail page shows.
+func runTotal(t *testing.T, body string) [2]string {
+	t.Helper()
+	m := regexp.MustCompile(`(?s)<span class="run-time[^"]*">([^<]*)</span>.*?<span class="run-tokens[^"]*">([^<]*)</span>`).FindStringSubmatch(body)
+	require.NotNil(t, m, "the detail shows the total of the Run")
+	return [2]string{html.UnescapeString(m[1]), html.UnescapeString(m[2])}
+}
+
+func TestHandler_ShowsTheAttemptsOfAnOldFolderWithWhatItCanRead(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	writeConfig(t, repo, validConfig)
+	writeAudit(t, repo, 42, "attempts/resume-0/ticket-12-1/brief.md", "el Brief")
+	writeAudit(t, repo, 42, "attempts/resume-0/ticket-11-integration-1/tokens.json", "ilegible")
+	writeAudit(t, repo, 42, "attempts/resume-0/ticket-11-1/tokens.json", `{"input":4,"output":2}`)
+	writeAudit(t, repo, 42, "attempts/resume-0/ticket-11-merge/gate/factory-gate.log", "ok")
+	writeAudit(t, repo, 42, "attempts/resume-0/review-reviewer-1/report.json", "ilegible")
+	writeAudit(t, repo, 42, "attempts/resume-0/review-implementer-1/brief.md", "el Brief")
+	writeAudit(t, repo, 42, "attempts/resume-x/ticket-13-1/brief.md", "no es de un Resume")
+	writeAudit(t, repo, 42, "attempts/resume-0/otra-cosa/brief.md", "no es de un Attempt")
+	gh := newFakeGitHub()
+	gh.issue(driver.Issue{Number: 42, Labels: ready})
+	gh.comment(42, runSummary(`{"mode":"breakdown","issue":42,"started_at":"2026-12-09T10:00:00Z","attempts":[
+	  {"stage":"implementation","resume":0,"ticket":12,"attempt":1,"role":"implementer","outcome":"failed","cause":"schema"}
+	]}`))
+	srv := newServerWith(t, repo, gh)
+
+	status, body := get(t, srv, "/issues/42", nil)
+
+	require.Equal(t, http.StatusOK, status)
+	require.Equal(t, []string{
+		"0 | implementation | Implementer | #11 | 1 | sin datos | — | sin datos | 4 / 2",
+		"0 | implementation | Implementer | #12 | 1 | failed | schema | sin datos | sin datos",
+		"0 | integration | — | #11 | Gate | sin datos | — | sin datos | —",
+		"0 | Implementer → sin datos → Implementer",
+		"0 | integration | Implementer | #11 | 1 | sin datos | — | sin datos | sin datos",
+		"0 | review | Reviewer | #42 | 1 | sin datos | — | sin datos | sin datos",
+		"0 | Reviewer → sin datos → Implementer",
+		"0 | review | Implementer | #42 | 1 | sin datos | — | sin datos | sin datos",
+	}, timeline(t, body))
+}
+
+func TestHandler_OrdersTheAttemptsOfABreakdownAsTheyStarted(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	writeLog(t, repo, 42, t0,
+		preflightOK,
+		began("implementation", "implementer", 13, 1, 0),
+		began("implementation", "implementer", 11, 1, 0),
+		ended("implementation", "implementer", 13, 1, 0, "ok", ""),
+		began("integration", "implementer", 13, 1, 0),
+		ended("implementation", "implementer", 11, 1, 0, "open_question", ""),
+	)
+	holdLock(t, repo, 42)
+	srv := newServer(t, repo)
+
+	_, body := get(t, srv, "/issues/42", nil)
+
+	require.Equal(t, []string{
+		"0 | implementation | Implementer | #13 | 1 | ok | — | 2s | sin datos",
+		"0 | implementation | Implementer | #11 | 1 | open_question | — | 3s | sin datos",
+		"0 | Implementer → sin datos → Implementer",
+		"0 | integration | Implementer | #13 | 1 | en curso | — | sin datos | sin datos",
+	}, timeline(t, body))
+}
+
+// implementerReport is the Report of an Implementer, as its Attempt leaves
+// it in its folder.
+const implementerReport = `{"status":"done","summary":"el ticket hecho","behavior_changes":[{"description":"la lista ordena por urgencia"}],"open_questions":[]}`
+
+// passes is what the detail page shows when every pass between agents is
+// opened, by the key of the pass: the fields of a Report, the Behavior
+// Changes or what it says when it has none.
+func passes(t *testing.T, body string) map[string]string {
+	t.Helper()
+	re := regexp.MustCompile(`(?s)<details data-key="([^"]+)"><summary>.*?</summary>(.*?)</details>`)
+	tags := regexp.MustCompile(`<[^>]+>`)
+	space := regexp.MustCompile(`\s+`)
+	got := map[string]string{}
+	for _, m := range re.FindAllStringSubmatch(body, -1) {
+		got[m[1]] = strings.TrimSpace(space.ReplaceAllString(html.UnescapeString(tags.ReplaceAllString(m[2], " ")), " "))
+	}
+	return got
+}
+
+func TestHandler_DrawsEveryPassBetweenAgents(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	writeLog(t, repo, 42, t0,
+		preflightOK,
+		// A retry: the Driver gives the Report of the Attempt that failed to
+		// the next one.
+		began("implementation", "implementer", 11, 1, 0),
+		ended("implementation", "implementer", 11, 1, 0, "failed", "gate"),
+		began("implementation", "implementer", 11, 2, 0),
+		ended("implementation", "implementer", 11, 2, 0, "ok", ""),
+		// The integration with conflicts: the Implementer of the integration
+		// gets the Report of the implementation.
+		began("integration", "implementer", 11, 1, 0),
+		ended("integration", "implementer", 11, 1, 0, "ok", ""),
+		// The PR Writer gets the Behavior Changes of the commits of the Run.
+		began("pr", "pr_writer", 42, 1, 0),
+	)
+	holdLock(t, repo, 42)
+	writeAudit(t, repo, 42, "attempts/resume-0/ticket-11-1/report.json", `{"status":"done","summary":"el primer intento"}`)
+	writeAudit(t, repo, 42, "attempts/resume-0/ticket-11-2/report.json", implementerReport)
+	writeAudit(t, repo, 42, "attempts/resume-0/ticket-11-integration-1/brief.md", "el Brief")
+	writeAudit(t, repo, 42, "attempts/resume-0/pr-pr_writer-1/brief.md",
+		"## Contexto\n\nLos trailers `Behavior-Change:` de los commits del **Run**, leídos por el **Driver**:\n\n"+
+			"- la lista ordena por urgencia\n- el detalle muestra el próximo paso\n\n## Falla\n\nNinguna.\n")
+	srv := newServer(t, repo)
+
+	_, body := get(t, srv, "/issues/42", nil)
+
+	require.Equal(t, []string{
+		"0 | implementation | Implementer | #11 | 1 | failed | gate | 1s | sin datos",
+		"0 | Implementer → Report → Implementer",
+		"0 | implementation | Implementer | #11 | 2 | ok | — | 1s | sin datos",
+		"0 | Implementer → Report → Implementer",
+		"0 | integration | Implementer | #11 | 1 | ok | — | 1s | sin datos",
+		"0 | Implementer → 2 Behavior Changes → PR Writer",
+		"0 | pr | PR Writer | #42 | 1 | en curso | — | sin datos | sin datos",
+	}, timeline(t, body))
+	got := passes(t, body)
+	require.Len(t, got, 3, "one pass per arrow, each with its own key: %v", got)
+	opened := make([]string, 0, len(got))
+	for _, p := range got {
+		opened = append(opened, p)
+	}
+	require.ElementsMatch(t, []string{
+		"status done summary el primer intento",
+		"status done summary el ticket hecho behavior_changes 1 description la lista ordena por urgencia open_questions —",
+		"la lista ordena por urgencia el detalle muestra el próximo paso",
+	}, opened)
+}
+
+func TestHandler_ReadsTheBehaviorChangesAsTheBriefOfThePRWriterListsThem(t *testing.T) {
+	t.Parallel()
+	tmpl, err := os.ReadFile("../roles/pr_writer/brief.md.tmpl")
+	require.NoError(t, err)
+
+	require.Contains(t, string(tmpl), "Los trailers `Behavior-Change:` de los commits del **Run**, leídos por el **Driver**:\n{{range .BehaviorChanges}}\n- {{.}}{{else}}\nNinguno.{{end}}",
+		"the Dashboard reads the list of the Brief of the PR Writer as this template writes it")
+}
+
+func TestHandler_SaysWhenThePRWriterGetsNoBehaviorChanges(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	writeLog(t, repo, 42, t0, preflightOK, began("pr", "pr_writer", 42, 1, 0))
+	holdLock(t, repo, 42)
+	writeAudit(t, repo, 42, "attempts/resume-0/pr-pr_writer-1/brief.md",
+		"Los trailers `Behavior-Change:` de los commits del **Run**, leídos por el **Driver**:\n\nNinguno.\n\n## Falla\n")
+	srv := newServer(t, repo)
+
+	_, body := get(t, srv, "/issues/42", nil)
+
+	require.Contains(t, timeline(t, body), "0 | Implementer → 0 Behavior Changes → PR Writer")
+	require.Contains(t, passes(t, body), "pr-0")
+	require.Equal(t, "sin Behavior Changes", passes(t, body)["pr-0"])
+}
+
+func TestHandler_ShowsNoNumbersAcrossRuns(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	twoResumes(t, repo)
+	writeLog(t, repo, 7, t0, preflightOK, stopped)
+	srv := newServer(t, repo)
+
+	_, list := get(t, srv, "/", nil)
+	_, detail := get(t, srv, "/issues/42", nil)
+
+	require.NotContains(t, list, "tokens", "the list has no totals across Runs")
+	require.NotContains(t, list, "1010", "the list has no totals across Runs")
+	require.NotContains(t, detail, "#7", "the detail only shows its own Run")
+}
+
+// outsideGate is a line of the log of a Gate that runs outside an Attempt,
+// the one after a merge or the final one: its Attempt is 0.
+func outsideGate(msg, stage, role string, ticket int, extra ...any) line {
+	args := append([]any{"stage", stage, "role", role, "ticket", ticket, "attempt", 0, "resume", 0}, extra...)
+	return info(msg, args...)
+}
+
+func TestHandler_ShowsTheGatesOutsideAnAttemptAndOpensTheirLog(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	writeLog(t, repo, 42, t0,
+		preflightOK,
+		outsideGate(driver.MsgGateStarts, "integration", "implementer", 15),
+		outsideGate(driver.MsgGateEnds, "integration", "implementer", 15, "outcome", "ok"),
+		began("pr", "pr_writer", 42, 1, 0),
+		ended("pr", "pr_writer", 42, 1, 0, "ok", ""),
+		outsideGate(driver.MsgGateStarts, "pr", "pr_writer", 42),
+		outsideGate(driver.MsgGateEnds, "pr", "pr_writer", 42, "outcome", "failed", "target", "check"),
+		stopped,
+	)
+	writeAudit(t, repo, 42, "attempts/resume-0/ticket-15-merge/gate/factory-gate.log", "ok")
+	writeAudit(t, repo, 42, "attempts/resume-0/pr/gate/check.log", "FAIL ./x")
+	get := getter(t, repo)
+
+	_, body, _ := get("/issues/42")
+
+	require.Equal(t, []string{
+		"0 | integration | — | #15 | Gate | ok | — | 1s | —",
+		"0 | Implementer → sin datos → PR Writer",
+		"0 | pr | PR Writer | #42 | 1 | ok | — | 1s | sin datos",
+		"0 | pr | — | #42 | Gate | failed | check | 1s | —",
+	}, timeline(t, body), "a Gate outside an Attempt has its own row, without Role nor tokens, and passes nothing")
+	for path, log := range map[string]string{
+		"/issues/42/attempts/0/ticket-15-merge": "ok",
+		"/issues/42/attempts/0/pr":              "FAIL ./x",
+	} {
+		require.Contains(t, body, `href="`+path+`?worktree=`, "the row of the Gate opens its page")
+		status, page, _ := get(path)
+		require.Equal(t, http.StatusOK, status, path)
+		require.Contains(t, page, `<h1>Gate</h1>`, path)
+		require.Contains(t, page, log, "the page of the Gate shows its log")
+		require.NotContains(t, page, `data-tab="brief"`, "a Gate has no Brief, Report nor transcript")
+	}
+}
+
+func TestHandler_AddsUpTheTokensOfEveryAttemptBeforeTheRunSummaryCatchesUp(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	writeConfig(t, repo, validConfig)
+	writeLog(t, repo, 42, t0,
+		preflightOK,
+		began("implementation", "implementer", 42, 1, 0),
+		ended("implementation", "implementer", 42, 1, 0, "failed", "gate"),
+		stopped,
+		preflightOK,
+		began("implementation", "implementer", 42, 2, 1),
+		ended("implementation", "implementer", 42, 2, 1, "ok", ""),
+	)
+	writeAudit(t, repo, 42, "attempts/resume-0/implementation-1/tokens.json", `{"input":1000,"output":200}`)
+	writeAudit(t, repo, 42, "attempts/resume-1/implementation-2/tokens.json", `{"input":10,"output":5}`)
+	writeAudit(t, repo, 42, "attempts/resume-0/pr/gate/factory-gate.log", "ok")
+	gh := newFakeGitHub()
+	gh.issue(driver.Issue{Number: 42, Labels: ready})
+	// The Run Summary of the first start: the second one has not left yet.
+	gh.comment(42, runSummary(`{"mode":"direct","issue":42,"started_at":"2026-12-09T10:00:00Z","wall_clock_seconds":null,"tokens":[
+	  {"role":"implementer","runtime":"claude","model":"m","input":1000,"output":200}]}`))
+	srv := newServerWith(t, repo, gh)
+
+	_, body := get(t, srv, "/issues/42", nil)
+
+	require.Equal(t, "1010 / 205", runTotal(t, body)[1],
+		"the tokens.json of every Attempt, the ones of the start after the Run Summary included; a Gate outside an Attempt has none")
+}
+
+func TestHandler_ShowsTheTokensOfTheRunWithoutTheRunSummary(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	writeAudit(t, repo, 42, "attempts/resume-0/implementation-1/tokens.json", `{"input":7,"output":3}`)
+	srv := newServer(t, repo)
+
+	_, body := get(t, srv, "/issues/42", nil)
+
+	require.Equal(t, "7 / 3", runTotal(t, body)[1])
+}

@@ -140,7 +140,7 @@ func (r *run) end(ctx context.Context, round attemptRound, n int, res attemptRes
 	attrs := r.attemptAttrs(round, n)
 	if res.outcome == "" {
 		attrs = append(attrs, slog.String("outcome", "error"), slog.String("error", err.Error()))
-		r.log.InfoContext(ctx, "termina el Attempt", attrs...)
+		r.log.InfoContext(ctx, MsgAttemptEnds, attrs...)
 		return
 	}
 	rec := attemptRecord{Stage: round.stage, Resume: r.resume, Attempt: n, Role: round.role, Outcome: res.outcome}
@@ -156,7 +156,7 @@ func (r *run) end(ctx context.Context, round attemptRound, n int, res attemptRes
 		}
 	}
 	r.measure(func(s *runSummary) { s.Attempts = append(s.Attempts, rec) })
-	r.log.InfoContext(ctx, "termina el Attempt", attrs...)
+	r.log.InfoContext(ctx, MsgAttemptEnds, attrs...)
 }
 
 // attemptAttrs are the attributes of the lines of the log of Attempt n of
@@ -257,7 +257,7 @@ func (r *run) runAttempt(ctx context.Context, round attemptRound, worktree strin
 		return nil, stageErr(round.stage, "%v", err)
 	}
 	dir := filepath.Join(r.attemptsDir(), fmt.Sprintf("%s-%d", round.audit, n))
-	r.log.InfoContext(ctx, "empieza el Attempt", r.attemptAttrs(round, n)...)
+	r.log.InfoContext(ctx, MsgAttemptStarts, r.attemptAttrs(round, n)...)
 	inv, err := r.invoke(ctx, round.stage, round.role, n, dir, worktree, brief, def.Schema)
 	var res attemptResult
 	if err == nil {
@@ -311,7 +311,7 @@ func (r *run) classify(ctx context.Context, a attempt, schema []byte) (attemptRe
 		return a.fail(attemptFailure{
 			cause: causeSchema,
 			detail: fmt.Sprintf("el Report del %s está fuera de schema (%v); Report completo: %s",
-				role.title(), err, filepath.Join(a.dir, "report.json")),
+				role.title(), err, filepath.Join(a.dir, ReportFile)),
 			brief: fmt.Sprintf("Falla `schema` del Attempt %d: tu **Report** no cumple el schema de tu **Role** (%v).", n, err),
 		}), nil
 	}
@@ -403,7 +403,7 @@ func (r *run) invoke(ctx context.Context, stage Stage, role Role, n int, dir, wo
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return invoked{}, stageErr(stage, "no se pudo crear %s: %v", dir, err)
 	}
-	if err := writeAudit(dir, "brief.md", []byte(brief)); err != nil {
+	if err := writeAudit(dir, BriefFile, []byte(brief)); err != nil {
 		return invoked{}, err
 	}
 	before, err := headOf(ctx, worktree)
@@ -411,7 +411,7 @@ func (r *run) invoke(ctx context.Context, stage Stage, role Role, n int, dir, wo
 		return invoked{}, attemptErr(stage, n, "%v", err)
 	}
 	settings := r.cfg.Role(role, r.runtimeName)
-	tr := openTranscript(filepath.Join(dir, transcriptFile))
+	tr := openTranscript(filepath.Join(dir, TranscriptFile))
 	attemptCtx, cancel := context.WithTimeout(ctx, settings.Timeout)
 	res, invokeErr := r.runtime.Invoke(attemptCtx, Invocation{
 		Role:       role,
@@ -440,11 +440,11 @@ func (r *run) invoke(ctx context.Context, stage Stage, role Role, n int, dir, wo
 	if err != nil {
 		return invoked{}, err
 	}
-	if err := writeAudit(dir, "tokens.json", tokens); err != nil {
+	if err := writeAudit(dir, TokensFile, tokens); err != nil {
 		return invoked{}, err
 	}
 	if res.Report != nil {
-		if err := writeAudit(dir, "report.json", res.Report); err != nil {
+		if err := writeAudit(dir, ReportFile, res.Report); err != nil {
 			return invoked{}, err
 		}
 	}

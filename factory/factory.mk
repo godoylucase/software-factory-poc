@@ -17,7 +17,7 @@ factory_mk_default_goal := $(.DEFAULT_GOAL)
 
 FACTORY_USAGE := uso: make factory ISSUE=<número de issue>
 # $(call FACTORY_NEEDS_GO,<target>): el aviso de que falta Go, el mismo para
-# los tres targets.
+# todos los targets.
 FACTORY_NEEDS_GO = make $(1) necesita Go en la máquina, aunque el repo no use Go: instalalo desde https://go.dev/dl/
 # $(call FACTORY_REQUIRE_GO,<target>): frena la receta de <target> si falta Go.
 FACTORY_REQUIRE_GO = command -v go >/dev/null 2>&1 || { echo '$(call FACTORY_NEEDS_GO,$(1)) y volvé a correrlo.'; exit 127; }
@@ -56,5 +56,15 @@ factory-doctor: .SHELLFLAGS := -c
 factory-doctor:
 	@$(call FACTORY_REQUIRE_GO,factory-doctor)
 	@cd '$(FACTORY_DIR)' && go run ./cmd/doctor -dir '$(CURDIR)' -config '$(CURDIR)/factory.json'
+
+.PHONY: factory-dashboard
+
+factory-dashboard: SHELL := /bin/sh
+factory-dashboard: .SHELLFLAGS := -c
+
+## factory-dashboard: abre el Dashboard, una página local (solo 127.0.0.1) con los Runs de la .factory/ de cada worktree del repo; solo lee, Ctrl+C lo cierra
+factory-dashboard:
+	@$(call FACTORY_REQUIRE_GO,factory-dashboard)
+	@cd '$(FACTORY_DIR)' && go run ./cmd/dashboard -dir '$(CURDIR)'
 
 .DEFAULT_GOAL := $(factory_mk_default_goal)

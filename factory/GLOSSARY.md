@@ -92,6 +92,10 @@ _Evitar_: Ayuda, override, toque humano
 Registro de un **Run** que el **Driver** publica en su issue y actualiza en cada salida, con lo que pasó en los **Attempts** y lo que gastó.
 _Evitar_: Métricas, reporte del Run, log
 
+**Dashboard**:
+Página web local que muestra el estado de los **Runs** a partir de lo que dejan el **Driver** y GitHub, sin ejecutar acciones ni escribir en ningún lado.
+_Evitar_: panel, tablero, monitor
+
 **Retro**:
 Revisión que hace el HumanEngineer de un **Run** no autónomo, o de un lote de **Runs**, para proponer cambios al entorno de la factory o del cliente, nunca al código que produjo el **Run**.
 _Evitar_: Postmortem, retrospectiva, review del Run

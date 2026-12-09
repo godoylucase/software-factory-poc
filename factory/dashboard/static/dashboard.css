@@ -1,0 +1,271 @@
+/*
+ * Estilo del Dashboard: la marca Soy Lugo en versión consola de developer.
+ * Solo modo oscuro, filas compactas y letra de código para lo técnico.
+ */
+
+/*
+ * Paleta del sistema de diseño v0.1 de Soy Lugo, copiada de
+ * identidad/sistema/tokens.css del repo de la marca: la factory no lee
+ * archivos de otro repo. Si la marca cambia, se vuelve a copiar a mano.
+ */
+:root {
+  --ink: #101012;
+  --surface: #1b1b20;
+  --paper: #f5f5f7;
+  --muted: #b7b7c0;
+  --line: #34343b;
+  --lime: #c0f46b;
+  --violet: #b4a1fa;
+  --purple: #6e51c6;
+  --lime-hover: #d2ff90;
+  --dark-hover: #303038;
+  --error-border: #b54040;
+  --success-border: #7d9b55;
+
+  /* Rojo y verde de estado adaptados a fondo oscuro: los de la marca
+     (--error-border, --success-border) son para fondo claro. */
+  --status-red: #ff8a80;
+  --status-green: #a6d878;
+  --status-gray: var(--muted);
+
+  --display: "Bricolage Grotesque", sans-serif;
+  --body: "Figtree", sans-serif;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+
+  color-scheme: dark;
+}
+
+/* Figtree y Bricolage Grotesque van incluidas con su licencia OFL
+   (fonts/Figtree-OFL.txt y fonts/BricolageGrotesque-OFL.txt). */
+@font-face {
+  font-family: "Figtree";
+  src: url("/static/fonts/Figtree.ttf") format("truetype");
+  font-weight: 300 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Bricolage Grotesque";
+  src: url("/static/fonts/BricolageGrotesque.ttf") format("truetype");
+  font-weight: 200 800;
+  font-display: swap;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--ink);
+  color: var(--paper);
+  font: 14px/1.4 var(--body);
+}
+
+code, .mono { font-family: var(--mono); font-size: 13px; }
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.brand-name { font-family: var(--mono); color: var(--muted); }
+
+main { padding: 12px 16px; }
+
+h1 {
+  margin: 0 0 4px;
+  font: 600 20px/1.2 var(--display);
+}
+
+.checkout { margin: 0 0 12px; color: var(--muted); }
+
+.runs { width: 100%; border-collapse: collapse; table-layout: fixed; }
+
+.runs th, .runs td {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  white-space: nowrap;
+  /* With table-layout: fixed, a cell that does not fit its column would
+     cover the next one: it is cut instead. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.runs th { color: var(--muted); font-weight: 500; font-size: 12px; }
+.runs th:nth-child(1) { width: 6em; }
+.runs th:nth-child(2) { width: 9em; }
+.runs th:nth-child(3) { width: 14em; }
+/* The time of the last activity goes in the monospace at 13px: 19 characters
+   and the padding fit in 15em of the 12px of the header. */
+.runs th:nth-child(4) { width: 15em; }
+.runs tbody tr:hover { background: var(--dark-hover); }
+
+.worktree { overflow: hidden; text-overflow: ellipsis; }
+.others { color: var(--muted); }
+
+.worktree-select {
+  max-width: 100%;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--paper);
+  font: inherit;
+}
+
+.event { overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+
+.status { font-family: var(--mono); font-size: 12px; }
+.status::before { content: "● "; }
+.status-running { color: var(--lime); }
+.status-stopped { color: var(--status-red); }
+.status-done { color: var(--status-green); }
+.status-idle { color: var(--status-gray); }
+.status-question { color: var(--violet); }
+
+.refresh {
+  margin-left: 12px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--paper);
+  font: 12px var(--mono);
+  cursor: pointer;
+}
+.refresh:hover { background: var(--dark-hover); }
+.refresh:disabled { color: var(--muted); cursor: wait; }
+
+.github { margin: 0 0 8px; color: var(--muted); font-size: 12px; }
+.github-warn { color: var(--status-red); }
+
+.empty { color: var(--muted); }
+
+a { color: var(--paper); }
+a:hover { color: var(--lime); }
+
+/* El detalle de un issue. */
+h2 {
+  margin: 16px 0 6px;
+  font: 600 15px/1.2 var(--display);
+}
+
+.back { margin: 0 0 6px; font-size: 12px; }
+.summary { display: flex; gap: 16px; align-items: baseline; margin: 0 0 6px; color: var(--muted); }
+.worktrees { margin: 0 0 8px; color: var(--muted); }
+.worktrees .chosen { color: var(--lime); }
+
+.next {
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--lime);
+  background: var(--surface);
+}
+.next h2 { margin-top: 0; }
+.next p { margin: 4px 0; }
+.next-cause { color: var(--muted); font-family: var(--mono); font-size: 12px; }
+
+.copy {
+  margin-left: 8px;
+  padding: 1px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--lime);
+  color: var(--ink);
+  font: 600 12px var(--mono);
+  cursor: pointer;
+}
+.copy:hover { background: var(--lime-hover); }
+
+.tickets { width: 100%; border-collapse: collapse; }
+.tickets th, .tickets td {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+.tickets th { color: var(--muted); font-weight: 500; font-size: 12px; }
+.active-role { color: var(--lime); font-size: 12px; }
+.commits { color: var(--muted); }
+
+.run-total { margin: 0 0 8px; color: var(--muted); }
+.run-total .mono { color: var(--paper); }
+.resume { margin: 12px 0 4px; font-size: 13px; color: var(--muted); }
+.timeline { width: 100%; border-collapse: collapse; }
+.timeline th, .timeline td {
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+.timeline th { color: var(--muted); font-weight: 500; font-size: 12px; }
+.handoff summary { cursor: pointer; color: var(--lime); font-family: var(--mono); }
+.findings { margin: 4px 0; padding-left: 20px; }
+.axis { color: var(--muted); }
+.where { color: var(--paper); }
+
+.log {
+  margin: 0;
+  padding: 6px 10px;
+  max-height: 24em;
+  overflow: auto;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  white-space: pre-wrap;
+}
+
+/* La página de un Attempt: sus pestañas y el transcript. */
+.tabs { display: flex; gap: 2px; margin: 8px 0; border-bottom: 1px solid var(--line); }
+.tabs button {
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  border-radius: 4px 4px 0 0;
+  background: var(--ink);
+  color: var(--muted);
+  font: 13px var(--body);
+  cursor: pointer;
+}
+.tabs button[aria-selected="true"] { background: var(--surface); color: var(--lime); }
+
+.doc {
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  white-space: pre-wrap;
+}
+
+.report { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0; }
+.report dt { color: var(--muted); font-family: var(--mono); font-size: 12px; }
+.report dd { margin: 0; white-space: pre-wrap; }
+
+.transcript-options { margin: 0 0 6px; color: var(--muted); font-size: 12px; }
+.transcript .entry { margin: 0; padding: 2px 0; border-bottom: 1px solid var(--line); }
+.transcript .text { margin: 0; white-space: pre-wrap; }
+.transcript .entry-thinking { display: none; color: var(--violet); font-style: italic; }
+.transcript.show-thinking .entry-thinking { display: block; }
+.transcript summary {
+  overflow: hidden;
+  font: 12px var(--mono);
+  color: var(--muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.tool-name { color: var(--lime); }
+.tool-input, .tool-result {
+  margin: 2px 0;
+  padding: 4px 8px;
+  max-height: 24em;
+  overflow: auto;
+  background: var(--surface);
+  font: 12px var(--mono);
+  white-space: pre-wrap;
+}
+.tool-error { color: var(--status-red); }

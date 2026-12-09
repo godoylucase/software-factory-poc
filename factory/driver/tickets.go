@@ -130,7 +130,7 @@ func (r *run) runBreakdown(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	r.log.InfoContext(ctx, "PR listo para review: "+pr.URL)
+	r.log.InfoContext(ctx, MsgPRReady+pr.URL)
 	return nil
 }
 
