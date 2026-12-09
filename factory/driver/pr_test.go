@@ -183,6 +183,28 @@ func TestPR_InvokesThePRWriterWithTheIssueTheFixedPointAndTheBehaviorChanges(t *
 	require.Equal(t, inv.Brief, string(brief), "keeps the audit of the PR Writer")
 }
 
+func TestPR_TheBehaviorChangesOfAHumanCommitDoNotReachThePRWriter(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.runtime.script(driver.RoleImplementer, implementationDone)
+	env.runtime.script(driver.RolePRWriter, fakeAttempt{report: prWriterBlocked})
+	require.Error(t, driver.Run(t.Context(), env.opts))
+	runGit(t, env.repo.dir, "fetch", "--quiet", "origin")
+	runGit(t, env.repo.dir, "checkout", "--quiet", "--detach", "origin/"+runBranch)
+	env.repo.commitFile(t, "human.txt", "x", "fix: retoque humano\n\nBehavior-Change: cambio del humano")
+	runGit(t, env.repo.dir, "push", "--quiet", "origin", "HEAD:refs/heads/"+runBranch)
+	runGit(t, env.repo.dir, "checkout", "--quiet", "main")
+	rt := freshRuntime(env)
+
+	require.NoError(t, driver.Run(t.Context(), env.opts))
+
+	invs := rt.received(driver.RolePRWriter)
+	require.Len(t, invs, 1)
+	changes := section(t, invs[0].Brief, "Behavior Changes")
+	require.Contains(t, changes, "Run devuelve un error nuevo", "the Behavior Changes of the Implementer")
+	require.NotContains(t, changes, "cambio del humano", "a commit without Factory-Run: 42 declares no Behavior Change")
+}
+
 func TestBrief_PromptOfThePRWriter(t *testing.T) {
 	t.Parallel()
 	env := newPreflightEnv(t)

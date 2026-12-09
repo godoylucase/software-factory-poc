@@ -36,8 +36,8 @@ type integration struct {
 // branch of the ticket as the integration branch and removes the worktree
 // and the branch of the ticket.
 func (r *run) integrate(ctx context.Context, ts *tickets, ticket Issue, worktree string, report implementerReport) error {
-	if err := r.commit(ctx, StageImplementation, worktree, r.implementationCommitMessage(ticket, report)); err != nil {
-		return err
+	if err := r.record(ctx, worktree, implementationEntry(ticket, report)); err != nil {
+		return stageErr(StageImplementation, "%v", err)
 	}
 	in := &integration{ticket: ticket, worktree: worktree, tip: ts.tip}
 	if err := in.readHead(ctx); err != nil {
@@ -99,8 +99,8 @@ func (r *run) mergeTip(ctx context.Context, in *integration, report implementerR
 		in.merging, in.conflicts = true, conflicts
 		return &fault{kind: faultConflict, origin: originMerge, merge: r.mergeOf(in), report: previous}, nil
 	}
-	if err := r.commit(ctx, StageIntegration, in.worktree, r.mergeCommitMessage(in, nil)); err != nil {
-		return nil, err
+	if err := r.record(ctx, in.worktree, r.mergeEntry(in, nil)); err != nil {
+		return nil, stageErr(StageIntegration, "%v", err)
 	}
 	if err := in.readHead(ctx); err != nil {
 		return nil, err
@@ -161,8 +161,8 @@ func (r *run) fixIntegration(ctx context.Context, in *integration, first *fault)
 	if status == "" {
 		return nil
 	}
-	if err := r.commit(ctx, StageIntegration, in.worktree, r.integrationFixCommitMessage(in, fix)); err != nil {
-		return err
+	if err := r.record(ctx, in.worktree, r.integrationFixEntry(in, fix)); err != nil {
+		return stageErr(StageIntegration, "%v", err)
 	}
 	return in.readHead(ctx)
 }
@@ -188,8 +188,8 @@ func (r *run) resolveMerge(ctx context.Context, in *integration, a attempt, fix 
 	if len(problems) > 0 {
 		return a.fail(fault{kind: faultConflict, merge: r.mergeOf(in), problems: problems}), nil
 	}
-	if err := r.commit(ctx, StageIntegration, a.worktree, r.mergeCommitMessage(in, &fix)); err != nil {
-		return attemptResult{}, err
+	if err := r.record(ctx, a.worktree, r.mergeEntry(in, &fix)); err != nil {
+		return attemptResult{}, stageErr(StageIntegration, "%v", err)
 	}
 	in.merging = false
 	return attemptResult{}, in.readHead(ctx)
@@ -309,29 +309,29 @@ func isMarker(line, m string) bool {
 	return ok && (rest == "" || strings.HasPrefix(rest, " "))
 }
 
-// mergeCommitMessage is the message of the merge of the integration branch
-// into the branch of the ticket: Refs #<t> and Factory-Run: <n> and, when
-// the Implementer resolved its conflicts, the summary and the Behavior
-// Changes of fix.
-func (r *run) mergeCommitMessage(in *integration, fix *implementerReport) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "Refs #%d: integra %s en el ticket\n\nMergea la punta %s de %s en %s.\n\n",
-		in.ticket.Number, r.branch(), in.tip, r.branch(), ticketBranch(in.ticket.Number))
-	var changes []behaviorChange
-	if fix != nil {
-		fmt.Fprintf(&b, "%s\n\n", strings.TrimSpace(fix.Summary))
-		changes = fix.BehaviorChanges
+// mergeEntry is the entry of the Run Ledger of the merge of the integration
+// branch into the branch of the ticket and, when the Implementer resolved
+// its conflicts, the summary and the Behavior Changes of fix.
+func (r *run) mergeEntry(in *integration, fix *implementerReport) ledgerEntry {
+	e := ledgerEntry{
+		ref:     in.ticket.Number,
+		subject: fmt.Sprintf("integra %s en el ticket", r.branch()),
+		body:    fmt.Sprintf("Mergea la punta %s de %s en %s.", in.tip, r.branch(), ticketBranch(in.ticket.Number)),
 	}
-	writeTrailers(&b, r.issue.Number, changes)
-	return b.String()
+	if fix != nil {
+		e.body += "\n\n" + strings.TrimSpace(fix.Summary)
+		e.changes = fix.BehaviorChanges
+	}
+	return e
 }
 
-// integrationFixCommitMessage is the message of what the Implementer changed
-// after the merge to turn the Gate of the ticket green.
-func (r *run) integrationFixCommitMessage(in *integration, fix implementerReport) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "Refs #%d: corrige el ticket después de integrar %s\n\n%s\n\n",
-		in.ticket.Number, r.branch(), strings.TrimSpace(fix.Summary))
-	writeTrailers(&b, r.issue.Number, fix.BehaviorChanges)
-	return b.String()
+// integrationFixEntry is the entry of the Run Ledger of what the Implementer
+// changed after the merge to turn the Gate of the ticket green.
+func (r *run) integrationFixEntry(in *integration, fix implementerReport) ledgerEntry {
+	return ledgerEntry{
+		ref:     in.ticket.Number,
+		subject: fmt.Sprintf("corrige el ticket después de integrar %s", r.branch()),
+		body:    fix.Summary,
+		changes: fix.BehaviorChanges,
+	}
 }

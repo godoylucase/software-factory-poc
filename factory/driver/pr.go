@@ -26,14 +26,14 @@ func (r *run) finishPullRequest(ctx context.Context, worktree string, pr PullReq
 	if err != nil {
 		return err
 	}
-	changes, err := gitOutput(ctx, worktree, "log", "--format=%(trailers:key="+trailerBehaviorChange+",valueonly)", fixedPoint+"..HEAD")
+	ledger, err := ReadLedger(ctx, worktree, r.cfg.baseRef(), r.issue.Number, "HEAD")
 	if err != nil {
 		return stageErr(StagePR, "no se pudieron leer los trailers Behavior-Change: %v", err)
 	}
 
 	var report prWriterReport
 	worktree, err = r.runAttempts(ctx, r.readOnlyRound(StagePR, RolePRWriter, start,
-		briefData{FixedPoint: fixedPoint, BehaviorChanges: nonEmptyLines(changes)}, &report), worktree)
+		briefData{FixedPoint: fixedPoint, BehaviorChanges: ledger.BehaviorChanges}, &report), worktree)
 	if err != nil {
 		return err
 	}
@@ -94,14 +94,4 @@ func withoutHeading(text, title string) string {
 		return text
 	}
 	return strings.TrimSpace(rest)
-}
-
-func nonEmptyLines(s string) []string {
-	var out []string
-	for line := range strings.Lines(s) {
-		if l := strings.TrimSpace(line); l != "" {
-			out = append(out, l)
-		}
-	}
-	return out
 }

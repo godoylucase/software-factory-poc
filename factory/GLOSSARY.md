@@ -92,6 +92,10 @@ _Evitar_: Ayuda, override, toque humano
 Registro de un **Run** que el **Driver** publica en su issue y actualiza en cada salida, con lo que pasó en los **Attempts** y lo que gastó.
 _Evitar_: Métricas, reporte del Run, log
 
+**Run Ledger**:
+Registro de lo que hizo un **Run** en los commits del **Driver** sobre la rama del **Run**: el asunto `Refs #<x>` y los trailers `Factory-Run`, `Factory-Review` y `Behavior-Change`. Es de donde el **Resume** recalcula el **Run**, sin estado propio fuera de git.
+_Evitar_: Historial, estado del Run, log de commits
+
 **Dashboard**:
 Página web local que muestra el estado de los **Runs** a partir de lo que dejan el **Driver** y GitHub, sin ejecutar acciones ni escribir en ningún lado.
 _Evitar_: panel, tablero, monitor

@@ -74,8 +74,8 @@ func (r *run) acceptImplementer(stage Stage, report *implementerReport,
 // publishImplementation commits the work of the Implementer, pushes the branch
 // of the Run and opens its draft pull request.
 func (r *run) publishImplementation(ctx context.Context, worktree string, report implementerReport) (PullRequest, error) {
-	if err := r.commit(ctx, StageImplementation, worktree, r.implementationCommitMessage(r.issue, report)); err != nil {
-		return PullRequest{}, err
+	if err := r.record(ctx, worktree, implementationEntry(r.issue, report)); err != nil {
+		return PullRequest{}, stageErr(StageImplementation, "%v", err)
 	}
 	if err := r.push(ctx, StageImplementation, worktree); err != nil {
 		return PullRequest{}, err
@@ -83,15 +83,16 @@ func (r *run) publishImplementation(ctx context.Context, worktree string, report
 	return r.openDraftPullRequest(ctx)
 }
 
-// implementationCommitMessage is the message of the commit of the
-// Implementer of ticket (the issue in a Direct Run): Refs #<ticket>, the
-// trailer Factory-Run: <n> and a Behavior-Change: trailer for each Behavior
-// Change.
-func (r *run) implementationCommitMessage(ticket Issue, report implementerReport) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "Refs #%d: %s\n\n%s\n\n", ticket.Number, oneLine(ticket.Title), strings.TrimSpace(report.Summary))
-	writeTrailers(&b, r.issue.Number, report.BehaviorChanges)
-	return b.String()
+// implementationEntry is the entry of the Run Ledger of the commit of the
+// Implementer of ticket (the issue in a Direct Run): its title, the summary
+// and the Behavior Changes of report.
+func implementationEntry(ticket Issue, report implementerReport) ledgerEntry {
+	return ledgerEntry{
+		ref:     ticket.Number,
+		subject: ticket.Title,
+		body:    report.Summary,
+		changes: report.BehaviorChanges,
+	}
 }
 
 // askQuestions comments intro and the open questions of report on the issue

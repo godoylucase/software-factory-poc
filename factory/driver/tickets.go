@@ -203,16 +203,14 @@ func (r *run) loadTickets(ctx context.Context) (*tickets, error) {
 	if err != nil {
 		return nil, stageErr(StageImplementation, "no se pudo leer la punta de %s: %v", r.base, err)
 	}
-	commits, err := r.driverCommits(ctx)
+	ledger, err := r.readLedger(ctx)
 	if err != nil {
 		return nil, stageErr(StageImplementation, "%v", err)
 	}
-	for _, c := range commits {
-		switch {
-		case c.ref == n && c.review:
-			ts.reviewed = true
-		case c.ref != n:
-			ts.done[c.ref] = true
+	ts.reviewed = ledger.Reviewed
+	for ref := range ledger.Commits {
+		if ref != n {
+			ts.done[ref] = true
 		}
 	}
 	return ts, nil

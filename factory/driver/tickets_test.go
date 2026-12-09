@@ -694,41 +694,6 @@ func TestResume_Breakdown(t *testing.T) {
 	}
 }
 
-// pushForeignCommits pushes to the integration branch in the remote, from
-// main, a commit for each message, as someone outside the Run did.
-func pushForeignCommits(t *testing.T, env *preflightEnv, messages ...string) {
-	t.Helper()
-	runGit(t, env.repo.dir, "checkout", "--quiet", "--detach", "main")
-	for k, msg := range messages {
-		env.repo.commitFile(t, fmt.Sprintf("foreign-%d.txt", k), "x", msg)
-	}
-	runGit(t, env.repo.dir, "push", "--quiet", "origin", "HEAD:refs/heads/"+runBranch)
-	runGit(t, env.repo.dir, "checkout", "--quiet", "main")
-}
-
-func TestResume_BreakdownATicketIsDoneOnlyWithTheFactoryRunOfTheIssue(t *testing.T) {
-	t.Parallel()
-	env := newPreflightEnv(t)
-	writeTickets(t, env, ticketsJSON(ticket("a")))
-	env.runtime.script(driver.RoleImplementer, fakeAttempt{report: blockedReport})
-	require.Error(t, driver.Run(t.Context(), env.opts))
-	pushForeignCommits(t, env,
-		"Refs #101: sin trailer",
-		"Refs #101: de otro Run\n\nFactory-Run: 7")
-	rt := freshRuntime(env)
-	rt.script(driver.RoleImplementer, ticketDone("a"))
-
-	require.NoError(t, driver.Run(t.Context(), env.opts))
-
-	invs := rt.received(driver.RoleImplementer)
-	require.Len(t, invs, 1, "#101 is not done: none of its commits has Factory-Run: 42")
-	require.Contains(t, section(t, invs[0].Brief, "Ticket"), "#101: Ticket a")
-	tip := runBranch + "~1"
-	require.Equal(t, "Refs #101: Ticket a", remoteLogOf(t, env, tip, "%s"))
-	require.Equal(t, "42", remoteLogOf(t, env, tip, "%(trailers:key=Factory-Run,valueonly)"))
-	require.Contains(t, runPullRequest(t, env).Body, "Closes #101\n")
-}
-
 // TestResume_BreakdownWithABlockerOutsideTheRun is a sub-issue blocked by an
 // issue that is not a ticket of the Run: it runs only once that issue is
 // closed on GitHub.

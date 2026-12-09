@@ -3,9 +3,6 @@ package driver
 import (
 	"context"
 	"fmt"
-	"regexp"
-	"strconv"
-	"strings"
 )
 
 // progress is what a Run already did, recomputed from GitHub and git at every
@@ -38,68 +35,17 @@ func (r *run) recompute(ctx context.Context) (progress, error) {
 		return progress{}, fmt.Errorf("no se pudo buscar el PR de %s: %w", r.branch(), err)
 	}
 	p.pr, p.found = pr, found
-	commits, err := r.driverCommits(ctx)
+	ledger, err := r.readLedger(ctx)
 	if err != nil {
 		return progress{}, err
 	}
-	for _, c := range commits {
-		switch {
-		case c.ref != r.issue.Number:
-		case c.review:
-			p.reviewed = true
-		default:
-			p.implemented = true
-		}
-	}
+	p.implemented, p.reviewed = ledger.Implemented, ledger.Reviewed
 	return p, nil
 }
 
-// refsSubject matches the subject of a commit of the Driver: Refs #<x>,
-// where x is the issue of the Run or one of its tickets.
-var refsSubject = regexp.MustCompile(`^Refs #([0-9]+)([^0-9]|$)`)
-
-// driverCommit is a commit of the Driver for the Run on its base: its
-// subject is Refs #<ref> and it carries Factory-Run: <n>.
-type driverCommit struct {
-	// ref is the issue of its subject: the issue of the Run or a ticket.
-	ref int
-	// review says that it carries Factory-Review: done.
-	review bool
-}
-
-// driverCommits returns the commits of the Driver for the Run between the
-// base branch of the config and its base, the newest first; none if the base
-// is the base branch.
-func (r *run) driverCommits(ctx context.Context) ([]driverCommit, error) {
-	baseBranch := r.cfg.baseRef()
-	if r.base == baseBranch {
-		return nil, nil
-	}
-	// One line per commit: its Factory-Run and Factory-Review trailers and
-	// its subject.
-	log, err := gitOutput(ctx, r.repoDir, "log",
-		"--format=%(trailers:key="+trailerRun+",valueonly,separator=%x2C)|%(trailers:key="+trailerReview+",valueonly,separator=%x2C)|%s",
-		baseBranch+".."+r.base)
-	if err != nil {
-		return nil, fmt.Errorf("no se pudieron leer los commits de %s: %w", r.base, err)
-	}
-	var out []driverCommit
-	for line := range strings.Lines(log) {
-		parts := strings.SplitN(strings.TrimSpace(line), "|", 3)
-		if len(parts) != 3 || parts[0] != strconv.Itoa(r.issue.Number) {
-			continue
-		}
-		m := refsSubject.FindStringSubmatch(parts[2])
-		if m == nil {
-			continue
-		}
-		ref, err := strconv.Atoi(m[1])
-		if err != nil {
-			continue
-		}
-		out = append(out, driverCommit{ref: ref, review: parts[1] == reviewDone})
-	}
-	return out, nil
+// readLedger reads the Run Ledger of the Run on its base.
+func (r *run) readLedger(ctx context.Context) (Ledger, error) {
+	return ReadLedger(ctx, r.repoDir, r.cfg.baseRef(), r.issue.Number, r.base)
 }
 
 // loadSummary sets the Run Summary of this start, from previousSummary, and

@@ -70,7 +70,7 @@ Hay una fila por issue con carpeta `issue-<n>` en alguna `.factory/`, con el iss
 
 La lista va por urgencia, en el orden de la tabla: primero lo que necesita al HumanEngineer (necesita respuesta, frenado e interrumpido), después lo que corre, lo que espera y al final lo terminado. Dentro de un mismo estado, primero el de actividad más reciente. Una carpeta vieja, o a la que le faltan archivos, aparece con «sin datos» en lo que falte, y una que no se puede leer no rompe la página.
 
-El número de cada fila abre el detalle del issue (`/issues/<n>`), que se relee igual que la lista y consulta GitHub con la misma cadencia y su propio botón. Muestra el worktree (con un selector que abre el detalle en cada uno de los otros, con su estado, si hay varios), si el bloqueo está tomado, el log del último arranque y los tickets del **Run**: los sub-issues del issue en el orden de GitHub, o el propio issue en un **Direct Run**, cada uno con su id local del **Breakdown**, los issues que lo bloquean, los commits `Refs #<t>` con `Factory-Run: <n>` de la rama del **Run** (`origin/factory/issue-<n>`, o la local si no hay remota) y su estado:
+El número de cada fila abre el detalle del issue (`/issues/<n>`), que se relee igual que la lista y consulta GitHub con la misma cadencia y su propio botón. Muestra el worktree (con un selector que abre el detalle en cada uno de los otros, con su estado, si hay varios), si el bloqueo está tomado, el log del último arranque y los tickets del **Run**: los sub-issues del issue en el orden de GitHub, o el propio issue en un **Direct Run**, cada uno con su id local del **Breakdown**, los issues que lo bloquean, los commits `Refs #<t>` con `Factory-Run: <n>` del **Run Ledger** de la rama del **Run** (`origin/factory/issue-<n>`, o la local si no hay remota), desde la rama base de `factory.json`, y su estado:
 
 | Estado | Cuándo |
 | --- | --- |
@@ -395,7 +395,7 @@ No hay estado por **Finding**: el **Report** del **Implementer** trae un resumen
 
 Después del review, el **Driver**:
 
-1. Invoca al **PR Writer** ([`roles/pr_writer/`](roles/pr_writer)) en el worktree del **Run**, con el issue, el punto fijo (para que lea el diff con `git diff`) y los trailers `Behavior-Change:` de los commits del **Run**, que el **Driver** lee de git. Su **Report** trae `title`, que el schema valida contra el formato Conventional Commits, y `summary`, `evidence` y `merge_danger` en markdown. Un **Attempt** del **PR Writer** falla por `side_effect` si cambia `HEAD` o la rama o si deja el worktree sucio, igual que el **Reviewer**. Sus **Attempts** son los de `attempts.pr`.
+1. Invoca al **PR Writer** ([`roles/pr_writer/`](roles/pr_writer)) en el worktree del **Run**, con el issue, el punto fijo (para que lea el diff con `git diff`) y los trailers `Behavior-Change:` del **Run Ledger** ([Resume](#resume)), que el **Driver** lee de git: los de un commit sin `Factory-Run: <n>`, como uno humano en la rama del PR, no llegan. Su **Report** trae `title`, que el schema valida contra el formato Conventional Commits, y `summary`, `evidence` y `merge_danger` en markdown. Un **Attempt** del **PR Writer** falla por `side_effect` si cambia `HEAD` o la rama o si deja el worktree sucio, igual que el **Reviewer**. Sus **Attempts** son los de `attempts.pr`.
 2. Corre el **Gate** del ticket una última vez (logs en `.factory/issue-<n>/pr/gate/`).
 3. Pone el título y arma el cuerpo del PR con los títulos `## Summary`, `## Evidence` y `## Merge Danger`, cada uno una sola vez: si un texto del **PR Writer** empieza con su propio título, el **Driver** lo saca y conserva el resto, incluidos sus subtítulos. Al final de la Evidence, el **Driver** agrega el resultado del **Gate** final: con el **Gate** en verde, dice que `make factory-gate` quedó en verde; en rojo, dice que está en rojo y que falló `make factory-gate`, sin afirmar que esté en verde. El **PR Writer** no dice nada del **Gate**: su Evidence cuenta qué prueba el diff. Cierran el cuerpo las líneas `Closes` (`Closes #<n>` en un **Direct Run**; una por ticket y otra para el issue en un **Run** con **Breakdown**), que regenera el **Driver**.
 4. Con el **Gate** final en rojo, el **Run** frena con el PR en draft. En verde, marca el PR listo para review, sin esperar a CI.
@@ -403,12 +403,12 @@ Después del review, el **Driver**:
 
 ## Resume
 
-Volver a correr `make factory ISSUE=<n>` en cualquier punto es un **Resume**: el **Driver** no guarda estado propio, sino que recalcula el **Run** desde GitHub y git en cada arranque y saltea los **Stages** que ya dejaron su marca:
+Volver a correr `make factory ISSUE=<n>` en cualquier punto es un **Resume**: el **Driver** no guarda estado propio, sino que recalcula el **Run** desde GitHub y desde el **Run Ledger** en cada arranque y saltea los **Stages** que ya dejaron su marca. El **Run Ledger** son los commits del **Driver** en la rama del **Run** en el remoto, desde la rama base: los de asunto `Refs #<x>` con `Factory-Run: <n>`. Un commit sin `Factory-Run: <n>`, como uno humano o uno de otro **Run**, no cuenta, y tampoco sus `Behavior-Change:`.
 
 | **Stage** | Se saltea si |
 | --- | --- |
-| Implementación | la rama del **Run** en el remoto tiene un commit `Refs #<n>` con `Factory-Run: <n>` y sin `Factory-Review`. |
-| Review | la rama tiene un commit `Refs #<n>` con `Factory-Run: <n>` y `Factory-Review: done`. |
+| Implementación | el **Run Ledger** tiene un commit `Refs #<n>` sin `Factory-Review`. |
+| Review | el **Run Ledger** tiene un commit `Refs #<n>` con `Factory-Review: done`. |
 | PR | el PR de la rama está listo para review. Sobre un PR ya listo, el **Driver** termina con exit code 0 sin hacer nada: no invoca agentes, no commitea ni publica. |
 
 En un **Run** con **Breakdown**, además:
@@ -416,9 +416,9 @@ En un **Run** con **Breakdown**, además:
 | **Stage** | Se saltea si |
 | --- | --- |
 | Publicación | el issue tiene el comentario `<!-- factory:breakdown-published -->`. Sin él, el **Resume** completa una publicación cortada: crea solo los tickets sin sub-issue con su marcador y agrega solo las dependencias que faltan. |
-| Implementación e integración de un ticket | la rama del **Run** en el remoto tiene su commit `Refs #<t>` con `Factory-Run: <n>`: el ticket está hecho y no se vuelve a correr. |
+| Implementación e integración de un ticket | el **Run Ledger** tiene algún commit `Refs #<t>`: el ticket está hecho y no se vuelve a correr. |
 | Ticket en `needs-info` | siempre, mientras no vuelva a tener `ready-for-agent`: no entra en la frontera, y los que dependen de él siguen bloqueados. |
-| Review | la rama tiene el commit `Refs #<n>` con `Factory-Run: <n>` y `Factory-Review: done`. |
+| Review | el **Run Ledger** tiene el commit `Refs #<n>` con `Factory-Review: done`. |
 
 En cada arranque el worktree se recrea desde la rama del remoto (`origin/factory/issue-<n>`, o `origin/<base>` si la rama todavía no existe), y el de cada ticket desde la punta de esa rama: lo que quedó en el worktree de un **Run** frenado, incluidos commits locales sin pushear, se descarta. Un ticket que no llegó a integrarse vuelve a correr desde cero.
 

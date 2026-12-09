@@ -97,8 +97,8 @@ func (r *run) correct(ctx context.Context, worktree, start string, findings []fi
 // corrections of findings, and pushes it. It returns the short hash of the
 // commit.
 func (r *run) endReview(ctx context.Context, worktree string, findings []finding, fix implementerReport) (string, error) {
-	if err := r.commit(ctx, StageReview, worktree, r.reviewCommitMessage(len(findings), fix)); err != nil {
-		return "", err
+	if err := r.record(ctx, worktree, r.reviewEntry(len(findings), fix)); err != nil {
+		return "", stageErr(StageReview, "%v", err)
 	}
 	commit, err := gitOutput(ctx, worktree, "rev-parse", "--short", "HEAD")
 	if err != nil {
@@ -122,21 +122,21 @@ func (r *run) readOnlyRound(stage Stage, role Role, start string, data briefData
 	}
 }
 
-// reviewCommitMessage is the message of the commit that ends the round of
-// review, which corrects count Findings: Refs #<n>, the trailers
-// Factory-Run: <n> and Factory-Review: done, and a Behavior-Change: trailer
-// for each Behavior Change of the corrections.
-func (r *run) reviewCommitMessage(count int, fix implementerReport) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "Refs #%d: review de %s\n\n", r.issue.Number, oneLine(r.issue.Title))
-	if count == 0 {
-		b.WriteString("El Reviewer no devolvió Findings.\n\n")
-	} else {
-		fmt.Fprintf(&b, "Corrige los %d Findings del Reviewer. %s\n\n", count, strings.TrimSpace(fix.Summary))
+// reviewEntry is the entry of the Run Ledger of the commit that ends the
+// round of review, which corrects count Findings, with the Behavior Changes
+// of the corrections.
+func (r *run) reviewEntry(count int, fix implementerReport) ledgerEntry {
+	body := "El Reviewer no devolvió Findings."
+	if count > 0 {
+		body = fmt.Sprintf("Corrige los %d Findings del Reviewer. %s", count, strings.TrimSpace(fix.Summary))
 	}
-	writeTrailers(&b, r.issue.Number, fix.BehaviorChanges)
-	fmt.Fprintf(&b, "%s: %s\n", trailerReview, reviewDone)
-	return b.String()
+	return ledgerEntry{
+		ref:     r.issue.Number,
+		subject: "review de " + r.issue.Title,
+		body:    body,
+		changes: fix.BehaviorChanges,
+		review:  true,
+	}
 }
 
 // fixedPoint fetches origin and returns the fixed point of the Run (the

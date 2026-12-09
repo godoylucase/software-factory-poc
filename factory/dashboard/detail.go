@@ -239,7 +239,7 @@ func buildDetail(ctx context.Context, checkout string, run Run, choices []Run, d
 			d.Log = append(d.Log, LogEntry{Level: l.level, Msg: l.msg, Time: l.time.Local().Format("15:04:05")})
 		}
 	}
-	commits := runCommits(ctx, worktreeOf(run, checkout), run.Issue)
+	commits := runCommits(ctx, worktreeOf(run, checkout), baseRef(checkout), run.Issue)
 	alive := run.Status == StatusRunning
 	var summary *summaryData
 	if data != nil {
@@ -581,17 +581,12 @@ func issueURL(repo string, issue int) string {
 	return fmt.Sprintf("https://github.com/%s/issues/%d", repo, issue)
 }
 
-// The trailer of the commits of the Driver that names the Run.
-const trailerRun = "Factory-Run"
-
-// refsSubject matches the subject of a commit of the Driver: Refs #<x>.
-var refsSubject = regexp.MustCompile(`^Refs #([0-9]+)([^0-9]|$)`)
-
-// runCommits are the commits Refs #<t> with Factory-Run: <issue> of the
-// branch of the Run of issue, by t, the newest first. It reads the branch in
-// the remote (origin/factory/issue-<n>), the one the Driver integrates into,
-// or the local one if there is no remote. It is empty if git cannot read it.
-func runCommits(ctx context.Context, repoDir string, issue int) map[int][]Commit {
+// runCommits are the commits of the Run Ledger of the Run of issue, by the
+// issue of their subject, the newest first, from base, the ref of the base
+// branch. It reads the branch in the remote (origin/factory/issue-<n>), the
+// one the Driver integrates into, or the local one if there is no remote. It
+// is empty if git cannot read it.
+func runCommits(ctx context.Context, repoDir, base string, issue int) map[int][]Commit {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 	branch := driver.RunBranch(issue)
@@ -605,26 +600,26 @@ func runCommits(ctx context.Context, repoDir string, issue int) map[int][]Commit
 	if ref == "" {
 		return nil
 	}
-	out, err := exec.CommandContext(ctx, "git", "-C", repoDir, "log", //nolint:gosec // git on the repo the Dashboard shows
-		"--format=%h%x1f%(trailers:key="+trailerRun+",valueonly,separator=%x2C)%x1f%s", ref, "--").Output()
+	ledger, err := driver.ReadLedger(ctx, repoDir, base, issue, ref)
 	if err != nil {
 		return nil
 	}
 	commits := map[int][]Commit{}
-	for line := range strings.Lines(string(out)) {
-		parts := strings.SplitN(strings.TrimRight(line, "\n"), "\x1f", 3)
-		if len(parts) != 3 || parts[1] != strconv.Itoa(issue) {
-			continue
+	for t, cs := range ledger.Commits {
+		for _, c := range cs {
+			commits[t] = append(commits[t], Commit{SHA: c.SHA, Subject: c.Subject})
 		}
-		m := refsSubject.FindStringSubmatch(parts[2])
-		if m == nil {
-			continue
-		}
-		t, err := strconv.Atoi(m[1])
-		if err != nil {
-			continue
-		}
-		commits[t] = append(commits[t], Commit{SHA: parts[0], Subject: parts[2]})
 	}
 	return commits
+}
+
+// baseRef is the ref of the base branch of the factory.json of checkout:
+// origin/<base branch>. It is empty without a valid factory.json, and then
+// the Dashboard reads the whole branch of the Run.
+func baseRef(checkout string) string {
+	cfg, err := driver.LoadConfig(filepath.Join(checkout, configFile))
+	if err != nil {
+		return ""
+	}
+	return "origin/" + cfg.GitHub.BaseBranch
 }
