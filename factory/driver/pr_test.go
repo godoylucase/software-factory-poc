@@ -330,7 +330,7 @@ func TestPR_Scenarios(t *testing.T) {
 			unwantedErr:  []string{"Attempt"},
 			wantFailures: [][]string{{"Ninguna"}},
 			wantAttempts: []map[string]any{prAttempt(1, "ok", "")},
-			wantExit:     map[string]any{"stage": "pr", "cause": "gate", "target": "check"},
+			wantExit:     gateExit("pr", "check"),
 		},
 	}
 	for _, tt := range tests {

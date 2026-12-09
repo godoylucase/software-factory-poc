@@ -348,11 +348,15 @@ func (a attempt) sideEffect(detail string) attemptFailure {
 // exhausted is the error of a Stage whose role used up its maxAttempts, the
 // last one with failed.
 func (r *run) exhausted(stage Stage, role Role, maxAttempts int, failed attemptFailure, worktree string) error {
-	return withCause(exitCause(failed.cause), stopErr(stage, maxAttempts,
+	err := withCause(exitCause(failed.cause), stopErr(stage, maxAttempts,
 		fmt.Sprintf("se agotaron los %d Attempts del %s; el último falló por `%s`: %s", maxAttempts, role.title(), failed.cause, failed.detail),
 		fmt.Sprintf("revisá el worktree %s, que queda para auditar, y la auditoría de cada Attempt en %s; "+
 			"destrabá la causa y volvé a correr `make factory ISSUE=%d` para retomar el Run",
 			worktree, r.attemptsDir(), r.issue.Number)))
+	if failed.cause == causeGate {
+		return withGateTarget(failed.target, err)
+	}
+	return err
 }
 
 // runtimeFailed is the error of a Run that stops in Attempt n of stage

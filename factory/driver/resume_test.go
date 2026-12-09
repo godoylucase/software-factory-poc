@@ -43,6 +43,14 @@ func exit(stage, cause string) map[string]any {
 	return map[string]any{"stage": stage, "cause": cause}
 }
 
+// gateExit is the record of an exit from stage because the make target target
+// of the Gate failed.
+func gateExit(stage, target string) map[string]any {
+	e := exit(stage, "gate")
+	e["target"] = target
+	return e
+}
+
 // freshRuntime gives env a new fake runtime, as a new invocation of
 // `make factory` that starts with nothing scripted: the Reviewer finds nothing
 // and the PR Writer writes a valid pull request unless the test scripts them.
@@ -147,7 +155,7 @@ func TestResume_Scenarios(t *testing.T) {
 			first: func(rt *fakeRuntime) {
 				rt.script(impl, gateRed, gateRed, gateRed)
 			},
-			firstExit: exit("implementation", "gate"),
+			firstExit: gateExit("implementation", "test-integration"),
 			second: func(rt *fakeRuntime) {
 				rt.script(impl, implementationDone)
 			},
@@ -160,7 +168,7 @@ func TestResume_Scenarios(t *testing.T) {
 				rt.script(impl, implementationDone, fakeAttempt{edits: map[string]string{"fail-check": "x"}, report: fixReport}, fakeAttempt{report: fixReport})
 				rt.script(review, fakeAttempt{report: findingsReport})
 			},
-			firstExit: exit("review", "gate"),
+			firstExit: gateExit("review", "check"),
 			second: func(rt *fakeRuntime) {
 				rt.script(review, fakeAttempt{report: findingsReport})
 				rt.script(impl, fakeAttempt{edits: fixEdits, report: fixReport})

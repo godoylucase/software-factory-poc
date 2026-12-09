@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -73,6 +74,34 @@ func (r testRepo) pushRunBranch(t *testing.T, name string) {
 	runGit(t, r.dir, "push", "origin", branch)
 	runGit(t, r.dir, "checkout", "main")
 	runGit(t, r.dir, "branch", "-D", branch)
+}
+
+// rejectPushes installs a pre-receive hook in the remote that rejects every
+// push of a commit whose message contains text.
+func (r testRepo) rejectPushes(t *testing.T, text string) {
+	t.Helper()
+	hooks := filepath.Join(r.remote, "hooks")
+	// The local config wins over a core.hooksPath of the machine.
+	runGit(t, r.remote, "config", "core.hooksPath", hooks)
+	script := `#!/bin/sh
+while read -r old new ref; do
+	if git log -1 --format=%B "$new" | grep -qF '` + text + `'; then
+		echo "rechazado por el remoto"
+		exit 1
+	fi
+done
+`
+	require.NoError(t, writeExecutable(filepath.Join(hooks, "pre-receive"), script))
+}
+
+// writeExecutable writes an executable script while no other test of the
+// package can fork. A process forked during the write inherits the open file
+// until its exec, and Linux refuses to run a file that is open for writing
+// ("text file busy").
+func writeExecutable(path, script string) error {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	return os.WriteFile(path, []byte(script), 0o700) //nolint:gosec // the hook must be executable
 }
 
 // branches lists the branches of the git repo at dir.

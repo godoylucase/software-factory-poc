@@ -36,6 +36,10 @@ type runSummary struct {
 	Questions []ticketQuestions `json:"questions"`
 	// Findings counts the Findings of the Reviewer by axis.
 	Findings map[string]int `json:"findings"`
+	// ReviewFindings are the Findings of the Reviewer of every Resume, in
+	// the order they were returned. A Run Summary of a previous Driver,
+	// without them, reads as none.
+	ReviewFindings []reviewFinding `json:"review_findings"`
 	// CorrectionRounds counts the rounds in which the Implementer corrected
 	// Findings.
 	CorrectionRounds int          `json:"correction_rounds"`
@@ -113,15 +117,16 @@ func newFindingsCount() map[string]int {
 // in mode, with tickets.
 func newRunSummary(mode string, issue int, tickets []int) *runSummary {
 	return &runSummary{
-		Mode:      mode,
-		Issue:     issue,
-		Tickets:   tickets,
-		Attempts:  []attemptRecord{},
-		Questions: []ticketQuestions{},
-		Findings:  newFindingsCount(),
-		Tokens:    []roleTokens{},
-		Exits:     []exitRecord{},
-		Warnings:  []string{},
+		Mode:           mode,
+		Issue:          issue,
+		Tickets:        tickets,
+		Attempts:       []attemptRecord{},
+		Questions:      []ticketQuestions{},
+		Findings:       newFindingsCount(),
+		ReviewFindings: []reviewFinding{},
+		Tokens:         []roleTokens{},
+		Exits:          []exitRecord{},
+		Warnings:       []string{},
 		// The wall clock of the Run is real time: it is what the Retro
 		// measures.
 		StartedAt: time.Now().UTC(),
@@ -151,6 +156,7 @@ func parseSummary(body string) (*runSummary, error) {
 	}
 	s.Attempts = nonNil(s.Attempts)
 	s.Questions = nonNil(s.Questions)
+	s.ReviewFindings = nonNil(s.ReviewFindings)
 	s.Tokens = nonNil(s.Tokens)
 	s.Exits = nonNil(s.Exits)
 	s.Warnings = nonNil(s.Warnings)
@@ -173,11 +179,28 @@ func (s *runSummary) exit(err error) {
 		s.WallClockSeconds = &seconds
 		return
 	}
-	record := exitRecord{Cause: exitError}
+	s.Exits = append(s.Exits, exitOf(err))
+}
+
+// exitOf returns the exit of a Run that stops with err.
+func exitOf(err error) exitRecord {
 	if st, ok := errors.AsType[*stop](err); ok {
-		record = exitRecord{Stage: st.stage, Cause: st.cause, Target: st.target}
+		return exitRecord{Stage: st.stage, Cause: st.cause, Target: st.target}
 	}
-	s.Exits = append(s.Exits, record)
+	return exitRecord{Cause: exitError}
+}
+
+// render returns e as the comments of the Driver show it: the cause, the make
+// target that failed and the Stage.
+func (e exitRecord) render() string {
+	out := fmt.Sprintf("`%s`", e.Cause)
+	if e.Target != "" {
+		out += fmt.Sprintf(" (`make %s`)", e.Target)
+	}
+	if e.Stage != "" {
+		out += " en " + string(e.Stage)
+	}
+	return out
 }
 
 // addTokens adds the tokens of Attempt attempt of role in the Resume resume.
@@ -295,13 +318,7 @@ func (s *runSummary) renderExits() string {
 	}
 	exits := make([]string, len(s.Exits))
 	for i, e := range s.Exits {
-		exits[i] = fmt.Sprintf("`%s`", e.Cause)
-		if e.Target != "" {
-			exits[i] += fmt.Sprintf(" (`make %s`)", e.Target)
-		}
-		if e.Stage != "" {
-			exits[i] += " en " + string(e.Stage)
-		}
+		exits[i] = e.render()
 	}
 	return strings.Join(exits, ", ")
 }

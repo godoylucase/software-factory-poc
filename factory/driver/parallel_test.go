@@ -516,7 +516,7 @@ func TestParallel_Stops(t *testing.T) {
 				releases:    []string{"b", "a"},
 				wantStarted: []int{101, 102},
 				wantPeak:    2,
-				wantExit:    exit("integration", "gate"),
+				wantExit:    gateExit("integration", "check"),
 				wantCommits: []string{"Refs #102: Ticket b"},
 				order:       []int{102},
 				wantAttempts: []map[string]any{
@@ -538,7 +538,7 @@ func TestParallel_Stops(t *testing.T) {
 				releases:    []string{"a", "b"},
 				wantStarted: []int{101, 102},
 				wantPeak:    2,
-				wantExit:    exit("implementation", "gate"),
+				wantExit:    gateExit("implementation", "test-integration"),
 				wantCommits: []string{"Refs #102: Ticket b"},
 				order:       []int{102},
 				wantAttempts: []map[string]any{
@@ -639,7 +639,7 @@ func TestParallel_Stops(t *testing.T) {
 				releases:    []string{"a", "b"},
 				wantStarted: []int{101, 102},
 				wantPeak:    2,
-				wantExit:    exit("implementation", "gate"),
+				wantExit:    gateExit("implementation", "test-integration"),
 				wantAttempts: []map[string]any{
 					ticketGateRed(101, 1), ticketGateRed(101, 2), ticketGateRed(101, 3), ticketAttempt(102, "blocked"),
 				},

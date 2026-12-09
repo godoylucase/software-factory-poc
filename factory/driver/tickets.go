@@ -166,7 +166,7 @@ func (r *run) advanceBreakdown(ctx context.Context) (PullRequest, error) {
 		return PullRequest{}, err
 	}
 	if !ts.reviewed {
-		if err := r.review(ctx, worktree); err != nil {
+		if err := r.review(ctx, worktree, pr); err != nil {
 			return PullRequest{}, err
 		}
 	}

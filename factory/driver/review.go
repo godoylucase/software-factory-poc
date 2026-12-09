@@ -32,10 +32,12 @@ type finding struct {
 
 // review runs the Stage of review on worktree, which holds the commit of the
 // Implementer: it invokes the Reviewer with the fixed point and the issue and,
-// if there are Findings, the Implementer to correct all of them, verified by
-// the Gate of the ticket. There is a single round. It ends in a commit with
-// Factory-Review: done, empty without Findings, and pushes it.
-func (r *run) review(ctx context.Context, worktree string) error {
+// if there are Findings, publishes them on pr and invokes the Implementer to
+// correct all of them, verified by the Gate of the ticket. There is a single
+// round. It ends in a commit with Factory-Review: done, empty without
+// Findings, and pushes it. The comment of the Findings ends saying whether
+// they were corrected.
+func (r *run) review(ctx context.Context, worktree string, pr PullRequest) error {
 	fixedPoint, start, err := r.fixedPoint(ctx, StageReview, worktree)
 	if err != nil {
 		return err
@@ -50,23 +52,58 @@ func (r *run) review(ctx context.Context, worktree string) error {
 	r.measure(func(s *runSummary) {
 		for _, f := range report.Findings {
 			s.Findings[f.Axis]++
+			s.ReviewFindings = append(s.ReviewFindings, reviewFinding{
+				Resume: r.resume, Axis: f.Axis, File: f.File, Line: f.Line, Summary: f.Summary,
+			})
 		}
 	})
+	findings := report.Findings
 
 	var fix implementerReport
-	if len(report.Findings) > 0 {
-		r.measure(func(s *runSummary) { s.CorrectionRounds++ })
-		worktree, err = r.runAttempts(ctx,
-			r.implementerRound(StageReview, "review-implementer", start, findingsBrief(report.Findings), &fix), worktree)
-		if err != nil {
-			return err
-		}
+	if len(findings) > 0 {
+		r.publishFindings(ctx, pr, findings, "corrección pendiente.")
+		worktree, fix, err = r.correct(ctx, worktree, start, findings)
 	}
-
-	if err := r.commit(ctx, StageReview, worktree, r.reviewCommitMessage(len(report.Findings), fix)); err != nil {
+	var commit string
+	if err == nil {
+		commit, err = r.endReview(ctx, worktree, findings, fix)
+	}
+	if len(findings) == 0 {
 		return err
 	}
-	return r.push(ctx, StageReview, worktree)
+	if err != nil {
+		// Only the short cause: the message of err is for the terminal, with
+		// local paths and the end of the log of the Gate.
+		r.publishFindings(ctx, pr, findings, fmt.Sprintf("sin corregir: el **Run** frenó por %s.", exitOf(err).render()))
+		return err
+	}
+	r.publishFindings(ctx, pr, findings, fmt.Sprintf("corregidos en %s. %s", commit, oneLine(fix.Summary)))
+	return nil
+}
+
+// correct runs the round in which the Implementer corrects findings on
+// worktree, which starts from start. It returns the worktree it left and the
+// Report of the Implementer.
+func (r *run) correct(ctx context.Context, worktree, start string, findings []finding) (string, implementerReport, error) {
+	r.measure(func(s *runSummary) { s.CorrectionRounds++ })
+	var fix implementerReport
+	worktree, err := r.runAttempts(ctx,
+		r.implementerRound(StageReview, "review-implementer", start, findingsBrief(findings), &fix), worktree)
+	return worktree, fix, err
+}
+
+// endReview commits the end of the review on worktree, with fix, the
+// corrections of findings, and pushes it. It returns the short hash of the
+// commit.
+func (r *run) endReview(ctx context.Context, worktree string, findings []finding, fix implementerReport) (string, error) {
+	if err := r.commit(ctx, StageReview, worktree, r.reviewCommitMessage(len(findings), fix)); err != nil {
+		return "", err
+	}
+	commit, err := gitOutput(ctx, worktree, "rev-parse", "--short", "HEAD")
+	if err != nil {
+		return "", stageErr(StageReview, "no se pudo leer el commit del review: %v", err)
+	}
+	return commit, r.push(ctx, StageReview, worktree)
 }
 
 // readOnlyRound is a round of role, which does not edit code (the Reviewer
@@ -85,15 +122,16 @@ func (r *run) readOnlyRound(stage Stage, role Role, start string, data briefData
 }
 
 // reviewCommitMessage is the message of the commit that ends the round of
-// review: Refs #<n>, the trailers Factory-Run: <n> and Factory-Review: done,
-// and a Behavior-Change: trailer for each Behavior Change of the corrections.
-func (r *run) reviewCommitMessage(findings int, fix implementerReport) string {
+// review, which corrects count Findings: Refs #<n>, the trailers
+// Factory-Run: <n> and Factory-Review: done, and a Behavior-Change: trailer
+// for each Behavior Change of the corrections.
+func (r *run) reviewCommitMessage(count int, fix implementerReport) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Refs #%d: review de %s\n\n", r.issue.Number, oneLine(r.issue.Title))
-	if findings == 0 {
+	if count == 0 {
 		b.WriteString("El Reviewer no devolvió Findings.\n\n")
 	} else {
-		fmt.Fprintf(&b, "Corrige los %d Findings del Reviewer. %s\n\n", findings, strings.TrimSpace(fix.Summary))
+		fmt.Fprintf(&b, "Corrige los %d Findings del Reviewer. %s\n\n", count, strings.TrimSpace(fix.Summary))
 	}
 	writeTrailers(&b, r.issue.Number, fix.BehaviorChanges)
 	fmt.Fprintf(&b, "%s: %s\n", trailerReview, reviewDone)

@@ -170,7 +170,7 @@ func (r *run) advance(ctx context.Context, done progress) (PullRequest, error) {
 		return PullRequest{}, err
 	}
 	if !done.reviewed {
-		if err := r.review(ctx, worktree); err != nil {
+		if err := r.review(ctx, worktree, pr); err != nil {
 			return PullRequest{}, err
 		}
 	}

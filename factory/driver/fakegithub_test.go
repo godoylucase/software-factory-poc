@@ -12,23 +12,35 @@ import (
 )
 
 // fakeGitHub is the in-memory GitHub of the tests: issues with labels,
-// sub-issues, state, dependencies and comments, and pull requests. Every
-// write is recorded in writes, so a test can verify that nothing was
-// published.
+// sub-issues, state, dependencies and comments, and pull requests with
+// comments. Every write is recorded in writes, so a test can verify that
+// nothing was published.
 type fakeGitHub struct {
 	authErr   error
 	upsertErr error
+	// findingsErr, if set, makes UpsertComment fail only for the comment of
+	// the Findings of the Reviewer.
+	findingsErr error
+	// findingsUpdateErr, if set, makes UpsertComment fail only when it
+	// updates a comment of the Findings that already exists: creating it
+	// works.
+	findingsUpdateErr error
 	// createErr and dependencyErr, if set, make CreateSubIssue and
 	// AddDependency fail, to cut a publication half way.
 	createErr     error
 	dependencyErr error
 
-	mu        sync.Mutex
-	issues    map[int]*fakeIssue
-	prs       []*driver.PullRequest
-	writes    []string
-	nextPRID  int
-	nextIssue int
+	mu     sync.Mutex
+	issues map[int]*fakeIssue
+	prs    []*driver.PullRequest
+	// prComments are the comments of each pull request, by its number.
+	prComments map[int][]string
+	// prCommentWrites are the bodies of every comment written on each pull
+	// request, by its number, in order, including the ones later replaced.
+	prCommentWrites map[int][]string
+	writes          []string
+	nextPRID        int
+	nextIssue       int
 }
 
 type fakeIssue struct {
@@ -41,7 +53,29 @@ type fakeIssue struct {
 }
 
 func newFakeGitHub() *fakeGitHub {
-	return &fakeGitHub{issues: map[int]*fakeIssue{}, nextPRID: 1000, nextIssue: 100}
+	return &fakeGitHub{
+		issues:          map[int]*fakeIssue{},
+		prComments:      map[int][]string{},
+		prCommentWrites: map[int][]string{},
+		nextPRID:        1000,
+		nextIssue:       100,
+	}
+}
+
+// pullRequestComments returns the comments of the pull request number, in
+// order.
+func (g *fakeGitHub) pullRequestComments(number int) []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.prComments[number])
+}
+
+// pullRequestCommentWrites returns the body of every comment written on the
+// pull request number, in order, including the ones later replaced.
+func (g *fakeGitHub) pullRequestCommentWrites(number int) []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.prCommentWrites[number])
 }
 
 // addIssue stores issue, replacing any issue with the same number.
@@ -261,19 +295,41 @@ func (g *fakeGitHub) UpsertComment(_ context.Context, issue int, marker, body st
 	if g.upsertErr != nil {
 		return g.upsertErr
 	}
+	if strings.Contains(marker, "factory:review-findings") {
+		if g.findingsErr != nil {
+			return g.findingsErr
+		}
+		exists := slices.ContainsFunc(g.prComments[issue], func(c string) bool { return strings.Contains(c, marker) })
+		if g.findingsUpdateErr != nil && exists {
+			return g.findingsUpdateErr
+		}
+	}
+	// An issue and a pull request share their numbers on GitHub.
+	if _, err := g.pr(issue); err == nil {
+		g.record("upsert comment PR #%d", issue)
+		g.prComments[issue] = upsert(g.prComments[issue], marker, body)
+		g.prCommentWrites[issue] = append(g.prCommentWrites[issue], body)
+		return nil
+	}
 	is, err := g.issue(issue)
 	if err != nil {
 		return err
 	}
 	g.record("upsert comment #%d", issue)
-	for i, c := range is.comments {
+	is.comments = upsert(is.comments, marker, body)
+	return nil
+}
+
+// upsert replaces with body the first of comments that contains marker, or
+// appends body if there is none.
+func upsert(comments []string, marker, body string) []string {
+	for i, c := range comments {
 		if strings.Contains(c, marker) {
-			is.comments[i] = body
-			return nil
+			comments[i] = body
+			return comments
 		}
 	}
-	is.comments = append(is.comments, body)
-	return nil
+	return append(comments, body)
 }
 
 func (g *fakeGitHub) FindPullRequest(_ context.Context, branch string) (driver.PullRequest, bool, error) {

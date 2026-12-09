@@ -186,10 +186,39 @@ Después de la implementación, con el PR en draft, el **Driver**:
 
 1. Hace `git fetch` y calcula el punto fijo: el merge-base de la rama del **Run** con `origin/main`.
 2. Invoca al **Reviewer** ([`roles/reviewer/`](roles/reviewer)) en el worktree del **Run**, con el punto fijo y el issue como spec. Sus **Findings** traen `axis` (`standards` o `spec`), `file`, `line` opcional, `summary` y `suggestion`, sin severidad. Un **Attempt** del **Reviewer** falla por `side_effect` si cambia `HEAD` o la rama, o si deja el worktree sucio; el siguiente arranca de un worktree recreado.
-3. Si hay **Findings**, invoca al **Implementer** con todos ellos en la falla `findings`, con sus propios **Attempts** (`attempts.review`) y el **Gate** del ticket, que se agotan y frenan igual que en la implementación.
+3. Si hay **Findings**, los publica en el PR (ver abajo) y después invoca al **Implementer** con todos ellos en la falla `findings`, con sus propios **Attempts** (`attempts.review`) y el **Gate** del ticket, que se agotan y frenan igual que en la implementación.
 4. Commitea con `Refs #<n>`, `Factory-Run: <n>`, `Factory-Review: done` y un `Behavior-Change:` por cada **Behavior Change** de las correcciones (vacío si no hubo **Findings**) y pushea.
 
 Hay una sola ronda: después de corregir no se vuelve a revisar. Si el **Implementer** de la ronda devuelve `open_question`, la pregunta va al issue, `ready-for-agent` pasa a `needs-info`, el PR queda en draft y no se commitea ninguna corrección de esa ronda.
+
+### Los **Findings** en el PR
+
+Apenas acepta el **Report** del **Reviewer**, y antes de invocar al **Implementer**, el **Driver** publica los **Findings** en un comentario del PR del **Run**, igual en un **Direct Run** que en un **Run** con **Breakdown**. Los publica el **Driver**, nunca el **Reviewer**, y solo si hay **Findings**: sin ellos no hay comentario, y un **Attempt** fallido del **Reviewer** no publica nada.
+
+Es un comentario por cada **Resume** que hace review, con el marcador `<!-- factory:review-findings resume=<r> -->`: si un **Resume** repite el review, su comentario se suma al anterior, sin reemplazarlo. Tiene una lista numerada, separada por eje (un eje sin **Findings** no lleva título), con el archivo, la línea si la hay, el resumen y la sugerencia, y un estado para toda la lista, que el **Driver** actualiza en el mismo comentario:
+
+- «corrección pendiente», al publicarlo;
+- «corregidos en `<commit>`», con el resumen del **Implementer**, después del push;
+- «sin corregir: el **Run** frenó por `<causa>`», con la misma causa que la salida del [**Run Summary**](#run-summary) (por ejemplo, `gate` (`make check`) en review), si el **Stage** de review frena después de publicarlo. El detalle del error queda en la terminal y en el [log](#log).
+
+```markdown
+<!-- factory:review-findings resume=0 -->
+## Findings del Reviewer
+
+Estado: corregidos en abc1234. <resumen del Implementer>
+
+### Standards
+
+1. `driver/pr.go:42`: <qué está mal>
+   Sugerencia: <cómo corregirlo>
+
+### Spec
+
+2. `driver/pr_test.go`: <qué está mal>
+   Sugerencia: <cómo corregirlo>
+```
+
+No hay estado por **Finding**: el **Report** del **Implementer** trae un resumen general. Publicar los **Findings** nunca es un **Gate**: si el comentario no se puede crear o actualizar, o supera los 65536 caracteres que acepta GitHub (no se corta ni se divide), el **Driver** deja un aviso en el [**Run Summary**](#run-summary) y el **Run** sigue igual. Si el proceso muere antes de actualizar el estado, el comentario queda en «corrección pendiente» y un **Resume** no lo repara: lo que dice si la corrección se hizo es el commit con `Factory-Review: done`.
 
 ## Stage de PR
 
@@ -235,9 +264,9 @@ Un **Resume** funciona igual con `.factory/` borrada, salvo una publicación cor
 
 ## Run Summary
 
-Un único comentario en el issue, con el marcador `<!-- factory:run-summary -->`, un bloque legible y un JSON embebido. Registra el modo (**Direct Run** o **Breakdown**, con los tickets publicados), cada **Attempt** con su número de **Resume** (0 en la primera invocación, el de su carpeta `attempts/resume-<r>/`), su resultado y su causa (y su ticket, en los **Attempts** de implementación e integración de un **Run** con **Breakdown**), las preguntas abiertas del **Implementer** de cada ticket, los **Findings** por eje, las rondas de corrección, los tokens de entrada y de salida por **Role**, con el modelo y el runtime, la cantidad de **Resumes**, cada salida con su **Stage** y su causa (`pr_ready`, `blocked`, `open_question`, `runtime` cuando una falla del runtime frena sin reintentar, la causa del último **Attempt** de un **Stage** agotado o `error`), con el target que falló cuando la causa es `gate`, y el tiempo de reloj desde el primer arranque hasta el PR listo (`null` hasta entonces).
+Un único comentario en el issue, con el marcador `<!-- factory:run-summary -->`, un bloque legible y un JSON embebido. Registra el modo (**Direct Run** o **Breakdown**, con los tickets publicados), cada **Attempt** con su número de **Resume** (0 en la primera invocación, el de su carpeta `attempts/resume-<r>/`), su resultado y su causa (y su ticket, en los **Attempts** de implementación e integración de un **Run** con **Breakdown**), las preguntas abiertas del **Implementer** de cada ticket, los **Findings** por eje, las rondas de corrección, cada **Finding** del **Reviewer** en el campo `review_findings` del JSON (con `resume`, `axis`, `file`, `line` si la hay y `summary`; la sugerencia va solo en el [comentario del PR](#los-findings-en-el-pr)), los tokens de entrada y de salida por **Role**, con el modelo y el runtime, la cantidad de **Resumes**, cada salida con su **Stage** y su causa (`pr_ready`, `blocked`, `open_question`, `runtime` cuando una falla del runtime frena sin reintentar, la causa del último **Attempt** de un **Stage** agotado o `error`), con el target que falló cuando la causa es `gate`, y el tiempo de reloj desde el primer arranque hasta el PR listo (`null` hasta entonces).
 
-Se acumula entre **Resumes**: el **Driver** lee el comentario anterior solo para sumarle la medición, nunca para decidir un **Stage**. Si no lo puede leer, avisa y la medición arranca de cero, salvo el número de **Resume**, que sigue al de las carpetas de `attempts/`. Un **Run Summary** de un **Driver** anterior, sin el número de **Resume** de cada **Attempt**, se lee igual y esos **Attempts** quedan con 0. Si el runtime no informa los tokens, quedan en `null` con un aviso que dice el **Attempt** y su **Resume**. Si el comentario no se puede publicar, el **Driver** avisa y el **Run** sigue: la medición nunca es un **Gate**. Cada aviso del **Run Summary** sale además en el [log](#log) con nivel `WARN`.
+Se acumula entre **Resumes**: el **Driver** lee el comentario anterior solo para sumarle la medición, nunca para decidir un **Stage**. Si no lo puede leer, avisa y la medición arranca de cero, salvo el número de **Resume**, que sigue al de las carpetas de `attempts/`. Un **Run Summary** de un **Driver** anterior, sin el número de **Resume** de cada **Attempt**, se lee igual y esos **Attempts** quedan con 0; uno sin `review_findings` se lee, sin avisos, como una lista vacía. Si el runtime no informa los tokens, quedan en `null` con un aviso que dice el **Attempt** y su **Resume**. Si el comentario no se puede publicar, el **Driver** avisa y el **Run** sigue: la medición nunca es un **Gate**. Cada aviso del **Run Summary** sale además en el [log](#log) con nivel `WARN`.
 
 ## `FACTORY_RUNTIME`
 
