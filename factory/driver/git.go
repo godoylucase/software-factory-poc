@@ -12,9 +12,6 @@ import (
 	"strings"
 )
 
-// mainBranch is the remote branch a Run starts from.
-const mainBranch = "origin/main"
-
 // git runs git in dir. Its error carries the standard error of git.
 func git(ctx context.Context, dir string, args ...string) error {
 	_, err := gitOutput(ctx, dir, args...)

@@ -1,6 +1,6 @@
 # factory
 
-El **Driver** determinista de la software factory v2 ([ADR «Factory v2»](docs/adr/0001-deterministic-driver-and-atomic-agents.md), vocabulario en [`GLOSSARY.md`](GLOSSARY.md); la frontera con el resto del repo, en el [ADR «Frontera de la factory»](docs/adr/0002-factory-boundary.md)). Es un módulo Go aparte, con su propio `go.mod`, que no se versiona ni se publica. Tiene su propio `Makefile` y se verifica sola: quien la cambia lee primero [`AGENTS.md`](AGENTS.md). Lo que un proyecto necesita para usarla está en el [Contrato del cliente](#contrato-del-cliente).
+El **Driver** determinista de la software factory v2 ([ADR «Factory v2»](docs/adr/0001-deterministic-driver-and-atomic-agents.md), vocabulario en [`GLOSSARY.md`](GLOSSARY.md); la frontera con el resto del repo, en el [ADR «Frontera de la factory»](docs/adr/0002-factory-boundary.md)). Es un módulo Go aparte, con su propio `go.mod`, que no se publica: cada cliente tiene una copia en su `factory/`, con la versión en [`VERSION`](VERSION) (ver [Instalar y actualizar](#instalar-y-actualizar)). Tiene su propio `Makefile` y se verifica sola: quien la cambia lee primero [`AGENTS.md`](AGENTS.md). Lo que un proyecto necesita para usarla está en el [Contrato del cliente](#contrato-del-cliente) ([ADR «Contrato del cliente»](docs/adr/0003-client-contract.md)).
 
 > Estado: el **Driver** corre **Direct Runs** y **Runs** con **Breakdown** de punta a punta, desde el preflight hasta el PR listo para review, invocando a los **Atomic Agents** con `claude -p`. Volver a correr el comando es un **Resume**.
 
@@ -14,7 +14,7 @@ Desde la raíz del repo:
 make factory ISSUE=<n>
 ```
 
-Compila y corre el **Driver** desde el código fuente sobre el issue `<n>`. Sin `ISSUE` (o con un valor que no es un número de issue) falla con un mensaje de uso. No forma parte de `make check`.
+El target viene de [`factory.mk`](factory.mk), que el `Makefile` del cliente incluye (ver [Contrato del cliente](#contrato-del-cliente)). Compila y corre el **Driver** desde el código fuente sobre el issue `<n>`. Sin `ISSUE` (o con un valor que no es un número de issue) falla con un mensaje de uso. No forma parte de `make check`.
 
 ### Un Run no lanza otro
 
@@ -28,42 +28,142 @@ El exit code es 0 solo cuando el PR queda listo para review (o ya lo estaba). Si
 
 Todo lo que el **Driver** informa sale por un único logger (`log/slog`, formato texto): cada línea lleva su hora (`time=`), su nivel (`level=INFO`, `WARN` o `ERROR`) y el mensaje en español. El log se ve en la terminal y además se agrega al final de `.factory/issue-<n>/driver.log`, un archivo por issue que acumula todos los arranques: ninguno borra lo que escribió otro, y el **Driver** no lo rota ni lo borra.
 
-- Con nivel `INFO`: el preflight en verde, el PR listo, cada ticket que arranca en un **Run** con **Breakdown**, y el comienzo y el final de cada **Attempt**. Las dos líneas de un **Attempt** llevan su **Stage**, su **Role**, su ticket (el propio issue en un **Direct Run** y en los **Stages** de review y PR), su número y su **Resume**, y la del final suma su resultado (`outcome`) y, si falló, su causa (`cause`) y el target que falló (`target`). Un **Attempt** cortado antes de tener resultado, por ejemplo porque se canceló el **Run**, termina con `outcome=error` y el error.
-- Con nivel `WARN`: cada aviso que entra en el [**Run Summary**](#run-summary) y el aviso de un **Run Summary** que no se pudo publicar.
+- Con nivel `INFO`: el preflight en verde, el PR listo, cada ticket que arranca en un **Run** con **Breakdown**, y el comienzo y el final de cada **Attempt**. Las dos líneas de un **Attempt** llevan su **Stage**, su **Role**, su ticket (el propio issue en un **Direct Run** y en los **Stages** de review y PR), su número y su **Resume**, y la del final suma su resultado (`outcome`) y, si falló, su causa (`cause`) y, si la causa es el **Gate**, `target=factory-gate`. Un **Attempt** cortado antes de tener resultado, por ejemplo porque se canceló el **Run**, termina con `outcome=error` y el error.
+- Con nivel `WARN`: cada aviso que entra en el [**Run Summary**](#run-summary) el aviso de un **Run Summary** que no se pudo publicar y cada aviso del contrato del cliente en el preflight.
 - Con nivel `ERROR`: la causa por la que frena el **Run**, incluida una falla del preflight.
 
 Los errores anteriores a conocer el issue (argumentos inválidos o el [guard de un **Run** dentro de otro](#un-run-no-lanza-otro)) van solo a la terminal, sin formato de log, y no crean ningún archivo.
 
 El log nunca es un **Gate**: si `driver.log` no se puede abrir o escribir, el **Driver** avisa en la terminal, sigue solo con ella y el **Run** da el mismo resultado. El **Driver** nunca lee `driver.log` para decidir. El transcript de cada **Attempt** (`events.jsonl`) y los logs del **Gate** van aparte, en sus carpetas de [`.factory/`](#factory).
 
+## Instalar y actualizar
+
+La factory vive copiada en `factory/` de cada repo cliente. Desde el repo que tiene la versión que querés llevar, el mismo comando la instala en un cliente nuevo y la actualiza en uno que ya la tiene:
+
+```bash
+make -C factory deploy TO=<ruta absoluta del repo cliente>
+```
+
+`deploy` copia los archivos de la factory que git no ignora y reemplaza `factory/` del cliente entera: los archivos que la versión nueva ya no tiene desaparecen. No toca nada fuera de `factory/` ni crea los archivos del cliente (eso lo hace [`factory-init`](#crear-los-archivos-del-cliente)), y no commitea: el cambio queda sin commitear en el cliente, para revisarlo en un PR suyo. Al terminar dice qué versión instaló y, si actualizó, desde cuál.
+
+La copia incluye los cambios sin commitear de la factory de origen, para que quien la cambia pueda probarla en un cliente antes de commitear. En ese caso la copia no corresponde a ningún commit aunque `VERSION` diga una versión, y `deploy` lo avisa al terminar. Para instalar una versión, `deploy` se corre desde un checkout limpio.
+
+`TO` es la ruta absoluta de la raíz del repo cliente. Va absoluta porque `make -C` cambia de directorio antes de leerla, así que una ruta relativa no se resolvería contra el directorio desde el que se corrió `make`. Va la raíz porque `factory/` se instala al lado del `Makefile` del cliente, que la incluye como `factory/factory.mk`. `deploy` se niega con un mensaje y sin cambiar nada si:
+
+- falta `TO`, no es un directorio o es una ruta relativa;
+- `TO` no es un repo de git, o está dentro de uno pero no es su raíz;
+- `TO` es el propio repo de origen, o un worktree suyo;
+- `factory/` tiene cambios sin commitear en el cliente, incluidos archivos nuevos.
+
+El cliente no edita `factory/`: sus ajustes van en sus propios archivos, así una actualización no pisa nada suyo. Si hace falta cambiar la factory, el cambio va al repo de origen y llega con el próximo `deploy`.
+
+### Crear los archivos del cliente
+
+Con la factory ya en `factory/`, desde la raíz del cliente:
+
+```bash
+make -f factory/factory.mk factory-init
+```
+
+Crea, a partir de [`templates/`](templates/), los archivos del [Contrato del cliente](#contrato-del-cliente) que todavía no existen, y nombra cada uno. Lo que el cliente tiene que completar lleva la marca `TODO(factory):`:
+
+| Archivo del cliente | Template | Qué completa el cliente |
+| --- | --- | --- |
+| `Makefile` | [`templates/Makefile`](templates/Makefile) | Qué corre `factory-gate`. Hasta que lo completa, `make factory-gate` falla con la marca. |
+| `factory.json` | [`templates/factory.json`](templates/factory.json) | El repo de GitHub (`github.repo`); el resto trae valores iniciales. |
+| `AGENTS.md` | [`templates/AGENTS.md`](templates/AGENTS.md) | Qué es el proyecto, sus convenciones y sus comandos de calidad. Ya enlaza la regla de `/to-tickets`. |
+| `CODING_STANDARDS.md` | [`templates/CODING_STANDARDS.md`](templates/CODING_STANDARDS.md) | La guía de estilo y cuándo preguntar. |
+| `GLOSSARY.md` | [`templates/GLOSSARY.md`](templates/GLOSSARY.md) | Nada para empezar: un glosario sin términos es válido. |
+| `CLAUDE.md` | [`templates/CLAUDE.md`](templates/CLAUDE.md) | Nada: importa `AGENTS.md`. |
+| `.gitignore` | [`templates/gitignore`](templates/gitignore) | Nada: ignora `.factory/`. |
+| `.github/ISSUE_TEMPLATE/factory.yml` | [`templates/issue-form.yml`](templates/issue-form.yml) | Nada. Es un formulario de issue de GitHub que arma un spec con la sección *Testing Decisions*; es una ayuda, porque el requisito es la sección en el issue y la comprueba el preflight. |
+
+`factory-init` nunca modifica un archivo existente. Si a uno le falta una línea que la factory necesita, la muestra para que el cliente la pegue:
+
+- en `Makefile`, `include factory/factory.mk`;
+- en `.gitignore`, `.factory/`;
+- en `AGENTS.md`, el enlace a la [regla de `/to-tickets`](docs/to-tickets.md) (`factory/docs/to-tickets.md`);
+- en `CLAUDE.md`, `@AGENTS.md`.
+
+No habla con GitHub ni commitea, así que correrlo dos veces da el mismo resultado: la segunda vez no crea nada y vuelve a mostrar las líneas que siguen faltando. La marca [`FACTORY_RUN`](#un-run-no-lanza-otro) no lo frena. No necesita Go, pero si falta lo avisa, porque `make factory` sí lo necesita. Una vez incluido `factory.mk` en el `Makefile`, también se corre como `make factory-init`.
+
+### Comprobar el contrato
+
+Con los archivos del cliente completos, desde su raíz:
+
+```bash
+make factory-doctor
+```
+
+Comprueba el [Contrato del cliente](#contrato-del-cliente), en el checkout y fuera de él, y lista todas las fallas juntas en la misma corrida, cada una con su arreglo. Sale con error si hay alguna y, si no, termina con `factory-doctor: OK`. Los avisos van al final y no lo hacen fallar. Comprueba:
+
+- **Make:** que el `Makefile` incluya `factory/factory.mk` y defina `factory-gate`. Lo averigua leyendo la base de datos de make (`make -p -q`), sin correr `factory-gate` ni ninguna otra receta. Si todavía falta el `include`, se corre como `make -f factory/factory.mk factory-doctor`.
+- **Archivos:** que `factory.json` sea válido, que existan los context pointers de `context_pointers`, que `AGENTS.md` enlace la regla de `/to-tickets` (`factory/docs/to-tickets.md`), que `CLAUDE.md` importe `AGENTS.md` (una línea `@AGENTS.md`), que git ignore `.factory/` y que no quede ningún `TODO(factory):` en los archivos del cliente: los que git no ignora, fuera de `factory/`. La marca citada como código, con un backtick justo antes, no cuenta, así la documentación del cliente puede nombrarla. Un archivo que no puede leer, por ejemplo por permisos, es una falla.
+- **Git:** que existan el remoto `origin`, la rama base de `github.base_branch` en `origin` (mira `origin/<base>` tal como la conoce el checkout, sin `git fetch`) y una identidad (`user.name` y `user.email`).
+- **GitHub:** que exista el `gh` de `github.executable`, que esté autenticado (`gh auth status`) y que el repo de `github.repo` tenga las etiquetas `ready-for-agent` y `needs-info`. Busca cada etiqueta por su nombre con la API GraphQL, así que la encuentra aunque el repo tenga más etiquetas de las que lista `gh label list`. No crea las que faltan: muestra el comando para crearlas (`gh label create <etiqueta> --repo <owner/name>`). Si `gh` falta o no está autenticado, no comprueba las etiquetas.
+- **Runtime:** que exista el CLI de cada runtime de `runtimes` (hoy `claude`) y lo que pide su adapter. El de `claude` lee `claude plugin list --json` en la raíz del repo y exige el plugin `mattpocock-skills` instalado y activo en algún scope. Si está activo en una versión distinta de la que probó la factory (hoy la `1.3.1`), solo avisa. El **Driver** no conoce ese formato: el chequeo es del adapter.
+
+Si `factory.json` es inválido, no comprueba los context pointers salvo `AGENTS.md`, la rama base, GitHub ni el runtime, porque salen de la config; los comprueba la próxima corrida. Los chequeos corren sobre cualquier directorio (`go run ./cmd/doctor -dir <checkout> -config <config>`), no solo sobre el checkout. Con GitHub solo lee: no escribe nada. La marca [`FACTORY_RUN`](#un-run-no-lanza-otro) no lo frena. Como corre desde el código fuente, necesita Go; si falta, lo dice.
+
+`make factory` corre los mismos chequeos en su [preflight](#preflight), pero sobre la base del **Run** y no sobre el checkout: `factory-doctor` sirve para corregir antes de commitear, y el preflight frena un **Run** cuya base no cumple el contrato.
+
+### Versión
+
+[`VERSION`](VERSION) tiene la versión de la factory, que empezó en `0.1.0`. Nada la sube sola: quien cambia la factory la sube a mano, editando el archivo en el mismo PR del cambio, así cada versión que llega a un cliente tiene su número. Un cliente sabe qué versión tiene leyendo su `factory/VERSION`.
+
 ## Contrato del cliente
 
-Un cliente es el repo sobre el que corre el **Driver**: el que tiene los issues, la rama base y el **Gate**. El **Driver** da por hecho todo lo de esta lista y no lo configura. Lo que el preflight comprueba frena el **Run** antes de empezar; lo demás falla más tarde, o hace que los **Atomic Agents** trabajen sin las instrucciones que esperan.
+Un cliente es el repo sobre el que corre el **Driver**: el que tiene los issues, la rama base y el **Gate**. El **Driver** da por hecho todo lo de esta lista y no lo configura. La regla del contrato ([ADR «Contrato del cliente»](docs/adr/0003-client-contract.md)) es que **todo requisito obligatorio tiene un chequeo y, si es un archivo del cliente, también un template**: [`factory-doctor`](#comprobar-el-contrato) lo comprueba en el checkout y el [preflight](#preflight), en la base del **Run**, así que un requisito que falta frena el **Run** antes de invocar un modelo.
+
+Un cliente nuevo recorre estos pasos:
+
+1. Desde el repo de origen, `make -C factory deploy TO=<ruta absoluta del cliente>` copia `factory/` (ver [Instalar y actualizar](#instalar-y-actualizar)).
+2. En el cliente, `make -f factory/factory.mk factory-init` crea los archivos que faltan (ver [Crear los archivos del cliente](#crear-los-archivos-del-cliente)).
+3. Completa cada `TODO(factory):` y pega las líneas que le indicó `factory-init`.
+4. `make factory-doctor` lista todo lo que falta, con su arreglo, hasta terminar con `factory-doctor: OK` (ver [Comprobar el contrato](#comprobar-el-contrato)).
+5. Con los archivos commiteados en la rama base, corre `make factory ISSUE=<n>`.
+
+Para actualizar la factory, repite los pasos 1 y 4. Un test de la factory ([`contract_test.go`](contract_test.go)) hace este recorrido en un repo vacío, con `gh` y `claude` falsos, y comprueba que `factory-doctor` nombra cada requisito de esta lista cuando falta.
 
 **En el repo**
 
-- **Un target `make factory`** que reciba el issue en `ISSUE` y corra el **Driver** con `-issue`, `-repo` (la raíz del repo cliente) y `-config`. Los mensajes del **Driver** lo nombran para retomar un **Run** (`make factory ISSUE=<n>`), así que tiene que existir con ese nombre. Como el **Driver** corre desde el código fuente (`go run ./cmd/factory`), hace falta el toolchain de Go que pide `go.mod`. Sin `ISSUE`, o con un valor que no es un número de issue, conviene que falle con el mensaje de uso sin lanzar el **Driver**.
-- **La config del Driver**, versionada en el repo (por convención, `factory.json` en la raíz del repo cliente: es el valor por defecto de `-config`). Parte de [`config.example.json`](config.example.json); los campos están en [Config](#config).
-- **Los targets de `gate.targets`** en el `Makefile` de la raíz. El **Driver** corre `make <target>` en cada worktree y solo mira el exit code: un target que da verde sin verificar nada deja pasar cualquier cambio. El preflight los corre sobre la base, así que tienen que estar en verde ahí.
-- **`AGENTS.md` y `CODING_STANDARDS.md` en la raíz.** Son los context pointers de cada **Brief**, con `AGENTS.md` primero. Los **Roles** leen ahí las convenciones y los comandos de calidad del proyecto, y el **Implementer** decide con `CODING_STANDARDS.md` lo que el spec no fija. El **Driver** no comprueba que existan.
+- **Un `Makefile` en la raíz que incluye [`factory.mk`](factory.mk)** con una línea, sin copiar recetas:
+
+  ```make
+  include factory/factory.mk
+  ```
+
+  `factory.mk` trae `make factory`, que recibe el issue en `ISSUE` y corre el **Driver** con `-issue`, `-repo` (la raíz del repo cliente) y `-config` (`factory.json` de la raíz). Sin `ISSUE`, o con un valor que no es un número de issue, falla con el mensaje de uso sin lanzar el **Driver**. Incluido al principio del `Makefile`, no cambia su target por defecto, y sus recetas corren con `/bin/sh`, no con el `SHELL` del cliente. Como el **Driver** corre desde el código fuente (`go run ./cmd/factory`), hace falta en la máquina el toolchain de Go que pide `go.mod`, aunque el cliente use otro lenguaje; si falta, `make factory` lo dice.
+- **Un target `factory-gate`** en ese `Makefile`: es el **Gate** del ticket, y el cliente decide qué corre adentro, por ejemplo `factory-gate: check test-integration`. El **Driver** corre `make factory-gate` en cada worktree (después de cada **Attempt** del **Implementer**, después del merge de un ticket de un **Breakdown** y como **Gate** final del PR) y solo mira el exit code: un `factory-gate` que da verde sin verificar nada deja pasar cualquier cambio. `factory-doctor` comprueba que el `Makefile` incluya `factory.mk` y defina `factory-gate`, sin correrlo; el preflight lo corre sobre la base, así que tiene que existir y estar en verde ahí. El **Run Summary** y el PR nombran `factory-gate`; el target interno que falló se ve en su log.
+- **La config del Driver**, versionada en el repo (por convención, `factory.json` en la raíz del repo cliente: es el valor por defecto de `-config`). Parte del template [`templates/factory.json`](templates/factory.json), que crea `factory-init`; los campos están en [Config](#config). `factory-doctor` y el preflight comprueban que sea válida.
+- **Los context pointers de `context_pointers`** (por defecto `AGENTS.md`, `CODING_STANDARDS.md` y `GLOSSARY.md`), como rutas relativas a la raíz. Cada **Brief** los nombra en ese orden, con `AGENTS.md` siempre primero. Los **Roles** leen ahí las convenciones y los comandos de calidad del proyecto, y el **Implementer** decide con los estándares que apuntan lo que el spec no fija. [`factory-doctor`](#comprobar-el-contrato) comprueba que existan en el checkout y el [preflight](#preflight), en la base del **Run**.
+- **`CLAUDE.md` que importa `AGENTS.md`**, con una línea `@AGENTS.md`: así el runtime `claude` carga `AGENTS.md` en cada **Atomic Agent**.
 - **`.factory/` ignorada por git.** Ahí van los worktrees del **Run**, el **Breakdown** local y la auditoría de cada **Attempt**; sin ignorarla, quedan como cambios sin versionar del checkout.
+- **Ningún `TODO(factory):` pendiente** en los archivos del cliente fuera de `factory/`: es la marca de lo que un template deja por completar. Citada como código (`` `TODO(factory):` ``), por ejemplo en una guía del cliente, no está pendiente.
 
 **En GitHub**
 
-- **`main` como rama base.** El **Driver** crea la rama del **Run** desde `origin/main`, calcula el punto fijo del review contra `origin/main` y abre el PR contra `main`. El remoto se llama `origin`.
-- **Las etiquetas `ready-for-agent` y `needs-info`.** El preflight exige `ready-for-agent` en el issue; un ticket solo entra en la frontera con ella. El **Driver** la cambia por `needs-info` cuando un **Implementer** devuelve `open_question`.
+- **La rama base de `github.base_branch`** (por defecto `main`) en `origin`. El **Driver** crea la rama del **Run** desde `origin/<base>`, calcula el punto fijo del review contra `origin/<base>` y abre el PR contra `<base>`. El remoto se llama `origin`, y eso no se configura. `factory-doctor` comprueba que existan `origin` y `origin/<base>`.
+- **Las etiquetas `ready-for-agent` y `needs-info`.** El preflight exige `ready-for-agent` en el issue; un ticket solo entra en la frontera con ella. El **Driver** la cambia por `needs-info` cuando un **Implementer** devuelve `open_question`. [`factory-doctor`](#comprobar-el-contrato) comprueba que existan las dos.
 - **Una sección *Testing Decisions* en el issue**: un encabezado de markdown con ese texto, de cualquier nivel. El preflight rechaza el issue sin ella.
 
 **Si usa Breakdown**
 
-- **La regla de `/to-tickets`.** El skill `/to-tickets` publica los tickets por su cuenta; con la factory no tiene que publicar nada, sino escribir el **Breakdown** en `.factory/issue-<n>/tickets.json` según [`driver/tickets.schema.json`](driver/tickets.schema.json) (ver [Breakdown](#breakdown)). El cliente lo dice en su `AGENTS.md`, porque es lo que lee quien corre `/to-tickets`.
+- **La regla de `/to-tickets`.** El skill `/to-tickets` publica los tickets por su cuenta; con la factory no tiene que publicar nada, sino escribir el **Breakdown** en `.factory/issue-<n>/tickets.json` según [`driver/tickets.schema.json`](driver/tickets.schema.json) (ver [Breakdown](#breakdown)). La regla está en [`docs/to-tickets.md`](docs/to-tickets.md) y el `AGENTS.md` del cliente la enlaza (`factory/docs/to-tickets.md`), sin copiarla: es lo que lee quien corre `/to-tickets`, y así la regla se actualiza con la factory. `factory-doctor` y el preflight exigen el enlace aunque el cliente todavía no use **Breakdown**, porque cualquier issue puede pedirlo.
 
 **En la máquina de quien corre el Run**
 
-- **`gh` autenticado** contra el repo de `github.repo`. El preflight corre `gh auth status`.
-- **El CLI del runtime** de `FACTORY_RUNTIME` (hoy `claude`), en el ejecutable que declara la config. El preflight comprueba que exista.
-- **El plugin `mattpocock-skills`** en ese runtime. Los prompts de los **Roles** invocan sus skills por nombre: `mattpocock-skills:tdd` (**Implementer**), `mattpocock-skills:code-review` (**Reviewer**) y `mattpocock-skills:pr` (**PR Writer**). El **Driver** no comprueba que esté.
-- **Una identidad de git** (`user.name` y `user.email`) en el checkout: los commits del **Run** salen con ella.
+- **`gh` autenticado** contra el repo de `github.repo`. `factory-doctor` y el preflight corren `gh auth status`.
+- **El CLI del runtime** de `FACTORY_RUNTIME` (hoy `claude`), en el ejecutable que declara la config. `factory-doctor` y el preflight comprueban que exista.
+- **El plugin `mattpocock-skills`** en ese runtime. Los prompts de los **Roles** invocan sus skills por nombre: `mattpocock-skills:tdd` (**Implementer**), `mattpocock-skills:code-review` (**Reviewer**) y `mattpocock-skills:pr` (**PR Writer**). La factory se probó con la versión `1.3.1`. [`factory-doctor`](#comprobar-el-contrato) y el [preflight](#preflight) comprueban que esté activo; con otra versión solo avisan.
+- **Una identidad de git** (`user.name` y `user.email`) en el checkout: los commits del **Run** salen con ella. `factory-doctor` y el preflight comprueban que exista.
+
+**Sugerencias, sin chequeo**
+
+No son parte del contrato: el **Driver** termina con el PR listo para review, antes del merge, así que no las necesita. Cada cliente las decide en los ajustes de su repo en GitHub.
+
+- **Estrategia de merge:** solo squash, con el título y el cuerpo del PR como mensaje. El título del PR sale en Conventional Commits; los commits intermedios del **Run** (`Refs #<ticket>`) no.
+- **Borrar la rama al mergear,** para que no queden colgadas la rama del **Run** ni las de sus tickets.
 
 ## Preflight
 
@@ -76,9 +176,15 @@ Falla cerrado: no crea ramas ni publica nada en GitHub. Rechaza el issue si:
 - no se pueden leer sus sub-issues o el comentario que marca el **Breakdown** como publicado;
 - el runtime de `FACTORY_RUNTIME` no está disponible o `gh` no está autenticado;
 - la config es inválida;
-- el **Gate** del ticket da rojo sobre la base: la rama del **Run** (`origin/factory/issue-<n>`) si ya existe en el remoto, o `origin/main` si no.
+- la base no cumple el [Contrato del cliente](#contrato-del-cliente);
+- el **Gate** del ticket da rojo sobre la base.
 
-El **Gate** de la base corre en un worktree desprendido bajo `.factory/issue-<n>/worktrees/preflight`, que el **Driver** borra al terminar. Los logs de cada target quedan en `.factory/issue-<n>/preflight/<target>.log`.
+La base es la rama del **Run** (`origin/factory/issue-<n>`) si ya existe en el remoto, como en un **Resume**, o `origin/<base>` (la rama de `github.base_branch`) si no. El preflight la saca en un worktree desprendido bajo `.factory/issue-<n>/worktrees/preflight`, que el **Driver** borra al terminar, y ahí corre dos comprobaciones en orden:
+
+1. **El contrato.** Los mismos chequeos de [`factory-doctor`](#comprobar-el-contrato), con el mismo código y sin una segunda lista, pero sobre los archivos de la base, que es lo que leen los **Atomic Agents**, y no sobre el checkout. La config se sigue leyendo del checkout (`-config`). Un requisito que está en el checkout pero no en la base, por ejemplo un archivo sin commitear o sin pushear, frena el **Run**. Si falta alguno, el preflight frena antes de correr el **Gate**, sin invocar al runtime, crear ramas ni publicar nada en GitHub, y el mensaje lista todas las fallas con su arreglo, en la terminal y en `driver.log`. Los avisos, como una versión del plugin distinta de la que probó la factory, salen en el log con nivel `WARN` y no frenan el **Run**.
+2. **El Gate.** El log de `make factory-gate` queda en `.factory/issue-<n>/preflight/<k>/factory-gate.log`.
+
+Un **Run** abierto antes de que el preflight comprobara el contrato puede tener una rama sin los archivos que pide: el **Resume** frena hasta que se lleve la rama base a la rama del **Run**.
 
 ## Breakdown
 
@@ -138,7 +244,7 @@ Con el ticket hecho y su **Gate** en verde, el **Driver**:
 
 1. Commitea el worktree del ticket con `Refs #<t>`, `Factory-Run: <n>` y un `Behavior-Change:` por cada **Behavior Change**.
 2. Mergea la punta de la rama del **Run** en la rama del ticket (`--no-ff`), salvo que la rama del ticket ya la tenga.
-3. Si el merge no tiene conflictos, lo commitea (`Refs #<t>`, `Factory-Run: <n>`) y corre el **Gate** del ticket. En rojo, invoca al **Implementer** con la falla `gate`: el target, las últimas líneas del log, los SHAs de los dos lados y el **Report** de la implementación.
+3. Si el merge no tiene conflictos, lo commitea (`Refs #<t>`, `Factory-Run: <n>`) y corre el **Gate** del ticket. En rojo, invoca al **Implementer** con la falla `gate`: `make factory-gate`, las últimas líneas del log, los SHAs de los dos lados y el **Report** de la implementación.
 4. Si el merge tiene conflictos, lo deja a medias en el worktree e invoca al **Implementer** con la falla `conflict`: los archivos en conflicto, los SHAs de los dos lados y el **Report** de la implementación. El **Implementer** resuelve cada archivo y lo marca con `git add`, sin commitear. Un **Attempt** falla por `conflict` si queda una ruta sin resolver o un archivo con marcadores de conflicto, y por `side_effect` si aborta el merge; el siguiente **Attempt** arranca del merge recreado, con sus conflictos. Resuelto el merge, el **Driver** lo commitea con el resumen y los **Behavior Changes** del **Implementer** y corre el **Gate**.
 5. Si el **Implementer** cambió algo más para dejar el **Gate** en verde, lo commitea aparte con `Refs #<t>` y `Factory-Run: <n>`.
 6. Comprueba que la rama del ticket avanza por fast-forward desde la punta de la rama del **Run** y la pushea como la rama del **Run**, sin `--force`: el remoto solo la acepta como fast-forward.
@@ -184,7 +290,7 @@ Los commits salen con la identidad de git del checkout (`user.name` y `user.emai
 
 Después de la implementación, con el PR en draft, el **Driver**:
 
-1. Hace `git fetch` y calcula el punto fijo: el merge-base de la rama del **Run** con `origin/main`.
+1. Hace `git fetch` y calcula el punto fijo: el merge-base de la rama del **Run** con `origin/<base>`, la rama de `github.base_branch`.
 2. Invoca al **Reviewer** ([`roles/reviewer/`](roles/reviewer)) en el worktree del **Run**, con el punto fijo y el issue como spec. Sus **Findings** traen `axis` (`standards` o `spec`), `file`, `line` opcional, `summary` y `suggestion`, sin severidad. Un **Attempt** del **Reviewer** falla por `side_effect` si cambia `HEAD` o la rama, o si deja el worktree sucio; el siguiente arranca de un worktree recreado.
 3. Si hay **Findings**, los publica en el PR (ver abajo) y después invoca al **Implementer** con todos ellos en la falla `findings`, con sus propios **Attempts** (`attempts.review`) y el **Gate** del ticket, que se agotan y frenan igual que en la implementación.
 4. Commitea con `Refs #<n>`, `Factory-Run: <n>`, `Factory-Review: done` y un `Behavior-Change:` por cada **Behavior Change** de las correcciones (vacío si no hubo **Findings**) y pushea.
@@ -226,7 +332,7 @@ Después del review, el **Driver**:
 
 1. Invoca al **PR Writer** ([`roles/pr_writer/`](roles/pr_writer)) en el worktree del **Run**, con el issue, el punto fijo (para que lea el diff con `git diff`) y los trailers `Behavior-Change:` de los commits del **Run**, que el **Driver** lee de git. Su **Report** trae `title`, que el schema valida contra el formato Conventional Commits, y `summary`, `evidence` y `merge_danger` en markdown. Un **Attempt** del **PR Writer** falla por `side_effect` si cambia `HEAD` o la rama o si deja el worktree sucio, igual que el **Reviewer**. Sus **Attempts** son los de `attempts.pr`.
 2. Corre el **Gate** del ticket una última vez (logs en `.factory/issue-<n>/pr/gate/`).
-3. Pone el título y arma el cuerpo del PR con los títulos `## Summary`, `## Evidence` y `## Merge Danger`, cada uno una sola vez: si un texto del **PR Writer** empieza con su propio título, el **Driver** lo saca y conserva el resto, incluidos sus subtítulos. Al final de la Evidence, el **Driver** agrega el resultado del **Gate** final: con el **Gate** en verde, nombra cada target del `gate` de la config (`make check`, `make test-integration`); en rojo, dice que está en rojo y qué target falló, sin afirmar que esté en verde. El **PR Writer** no dice nada del **Gate**: su Evidence cuenta qué prueba el diff. Cierran el cuerpo las líneas `Closes` (`Closes #<n>` en un **Direct Run**; una por ticket y otra para el issue en un **Run** con **Breakdown**), que regenera el **Driver**.
+3. Pone el título y arma el cuerpo del PR con los títulos `## Summary`, `## Evidence` y `## Merge Danger`, cada uno una sola vez: si un texto del **PR Writer** empieza con su propio título, el **Driver** lo saca y conserva el resto, incluidos sus subtítulos. Al final de la Evidence, el **Driver** agrega el resultado del **Gate** final: con el **Gate** en verde, dice que `make factory-gate` quedó en verde; en rojo, dice que está en rojo y que falló `make factory-gate`, sin afirmar que esté en verde. El **PR Writer** no dice nada del **Gate**: su Evidence cuenta qué prueba el diff. Cierran el cuerpo las líneas `Closes` (`Closes #<n>` en un **Direct Run**; una por ticket y otra para el issue en un **Run** con **Breakdown**), que regenera el **Driver**.
 4. Con el **Gate** final en rojo, el **Run** frena con el PR en draft. En verde, marca el PR listo para review, sin esperar a CI.
 5. Borra el worktree.
 
@@ -249,7 +355,7 @@ En un **Run** con **Breakdown**, además:
 | Ticket en `needs-info` | siempre, mientras no vuelva a tener `ready-for-agent`: no entra en la frontera, y los que dependen de él siguen bloqueados. |
 | Review | la rama tiene el commit `Refs #<n>` con `Factory-Run: <n>` y `Factory-Review: done`. |
 
-En cada arranque el worktree se recrea desde la rama del remoto (`origin/factory/issue-<n>`, o `origin/main` si la rama todavía no existe), y el de cada ticket desde la punta de esa rama: lo que quedó en el worktree de un **Run** frenado, incluidos commits locales sin pushear, se descarta. Un ticket que no llegó a integrarse vuelve a correr desde cero.
+En cada arranque el worktree se recrea desde la rama del remoto (`origin/factory/issue-<n>`, o `origin/<base>` si la rama todavía no existe), y el de cada ticket desde la punta de esa rama: lo que quedó en el worktree de un **Run** frenado, incluidos commits locales sin pushear, se descarta. Un ticket que no llegó a integrarse vuelve a correr desde cero.
 
 Cómo retomar según la causa del freno:
 
@@ -264,7 +370,7 @@ Un **Resume** funciona igual con `.factory/` borrada, salvo una publicación cor
 
 ## Run Summary
 
-Un único comentario en el issue, con el marcador `<!-- factory:run-summary -->`, un bloque legible y un JSON embebido. Registra el modo (**Direct Run** o **Breakdown**, con los tickets publicados), cada **Attempt** con su número de **Resume** (0 en la primera invocación, el de su carpeta `attempts/resume-<r>/`), su resultado y su causa (y su ticket, en los **Attempts** de implementación e integración de un **Run** con **Breakdown**), las preguntas abiertas del **Implementer** de cada ticket, los **Findings** por eje, las rondas de corrección, cada **Finding** del **Reviewer** en el campo `review_findings` del JSON (con `resume`, `axis`, `file`, `line` si la hay y `summary`; la sugerencia va solo en el [comentario del PR](#los-findings-en-el-pr)), los tokens de entrada y de salida por **Role**, con el modelo y el runtime, la cantidad de **Resumes**, cada salida con su **Stage** y su causa (`pr_ready`, `blocked`, `open_question`, `runtime` cuando una falla del runtime frena sin reintentar, la causa del último **Attempt** de un **Stage** agotado o `error`), con el target que falló cuando la causa es `gate`, y el tiempo de reloj desde el primer arranque hasta el PR listo (`null` hasta entonces).
+Un único comentario en el issue, con el marcador `<!-- factory:run-summary -->`, un bloque legible y un JSON embebido. Registra el modo (**Direct Run** o **Breakdown**, con los tickets publicados), cada **Attempt** con su número de **Resume** (0 en la primera invocación, el de su carpeta `attempts/resume-<r>/`), su resultado y su causa (y su ticket, en los **Attempts** de implementación e integración de un **Run** con **Breakdown**), las preguntas abiertas del **Implementer** de cada ticket, los **Findings** por eje, las rondas de corrección, cada **Finding** del **Reviewer** en el campo `review_findings` del JSON (con `resume`, `axis`, `file`, `line` si la hay y `summary`; la sugerencia va solo en el [comentario del PR](#los-findings-en-el-pr)), los tokens de entrada y de salida por **Role**, con el modelo y el runtime, la cantidad de **Resumes**, cada salida con su **Stage** y su causa (`pr_ready`, `blocked`, `open_question`, `runtime` cuando una falla del runtime frena sin reintentar, la causa del último **Attempt** de un **Stage** agotado o `error`), con el target `factory-gate` cuando la causa es `gate`, y el tiempo de reloj desde el primer arranque hasta el PR listo (`null` hasta entonces).
 
 Se acumula entre **Resumes**: el **Driver** lee el comentario anterior solo para sumarle la medición, nunca para decidir un **Stage**. Si no lo puede leer, avisa y la medición arranca de cero, salvo el número de **Resume**, que sigue al de las carpetas de `attempts/`. Un **Run Summary** de un **Driver** anterior, sin el número de **Resume** de cada **Attempt**, se lee igual y esos **Attempts** quedan con 0; uno sin `review_findings` se lee, sin avisos, como una lista vacía. Si el runtime no informa los tokens, quedan en `null` con un aviso que dice el **Attempt** y su **Resume**. Si el comentario no se puede publicar, el **Driver** avisa y el **Run** sigue: la medición nunca es un **Gate**. Cada aviso del **Run Summary** sale además en el [log](#log) con nivel `WARN`.
 
@@ -318,17 +424,20 @@ Decisión acordada (#105): el aviso de un transcript que falla va como warning d
 
 La config del **Driver** es del repo cliente: va versionada en `factory.json`, en su raíz. `make factory` se la pasa con `-config`, y sin ese flag el **Driver** busca `factory.json` en el directorio en el que corre. El **Driver** la carga y valida al arrancar, y una config inválida frena el **Run** con un mensaje que nombra el campo.
 
-La factory trae [`config.example.json`](config.example.json) como punto de partida para un cliente nuevo. Es la config que validan los tests de la factory, que nunca leen la de un cliente.
+La factory trae el template [`templates/factory.json`](templates/factory.json) como punto de partida para un cliente nuevo: `factory-init` lo copia y el cliente completa `github.repo`. Los tests de la factory validan el template completado y nunca leen la config de un cliente.
 
 | Campo | Qué declara |
 | --- | --- |
 | `github.executable`, `github.repo` | El ejecutable de `gh` y el repo (`owner/name`) del adapter real de GitHub. |
+| `github.base_branch` | La rama base del **Run** en `origin`: de ahí sale la rama del **Run**, contra ella se calcula el punto fijo del review y se abre el PR. Si falta, es `main`. |
+| `context_pointers` | Las rutas, relativas a la raíz del repo, que nombra cada **Brief** en este orden, para los tres **Roles**. Tiene que empezar con `AGENTS.md`. Si falta, son `AGENTS.md`, `CODING_STANDARDS.md` y `GLOSSARY.md`. |
 | `runtimes.<runtime>.executable` | El ejecutable de cada runtime. Una ruta sin `/` se busca en el `PATH`. Los tests apuntan acá a un `claude` falso. |
 | `roles.<role>.<runtime>` | `model`, `effort` y `timeout` (duración de Go, como `45m`) de cada **Role** (`implementer`, `reviewer`, `pr_writer`) en cada runtime declarado. |
 | `concurrency.implementers` | Cuántos tickets de un **Breakdown** corren a la vez, contando las correcciones de su integración. Al menos 1; si falta, son 3. La integración tiene un solo carril. |
 | `attempts.<stage>` | **Attempts** de cada **Stage** (`implementation`, `integration`, `review`, `pr`). Si falta, son 2. Al menos 1. Los de `integration` son los del **Implementer** de un ticket para resolver los conflictos del merge de la rama del **Run** o dejar su **Gate** en verde después del merge. |
-| `gate.targets` | Los targets de `make` que forman el **Gate** del ticket. La factory solo mira sus exit codes. |
-| `gate.failure_log_lines` | Cuántas líneas del final del log de un target en rojo viajan en la falla. |
+| `gate.failure_log_lines` | Cuántas líneas del final del log de `make factory-gate` en rojo viajan en la falla. |
+
+Lo que corre el **Gate** no está en la config: es el target `factory-gate` del `Makefile` del cliente. Una config que todavía tiene `gate.targets` frena con un mensaje que muestra la regla de `factory-gate` que reemplaza a esa lista (por ejemplo, `factory-gate: check test-integration`); se la agrega al `Makefile` y se borra `gate.targets` de la config.
 
 ## `.factory/`
 
@@ -345,7 +454,7 @@ Para elegir la carpeta, el **Driver** solo mira qué carpetas existen, nunca lo 
 .factory/issue-<n>/
 ├── tickets.json                    # el Breakdown local que escribe /to-tickets
 ├── driver.log                      # el log del Driver, acumulado entre arranques
-├── preflight/<k>/<target>.log      # el Gate sobre la base de cada arranque (1 el primero)
+├── preflight/<k>/factory-gate.log  # el Gate sobre la base de cada arranque (1 el primero)
 ├── worktrees/
 │   ├── run/                        # el worktree del Run (se borra con el PR listo)
 │   └── ticket-<t>/                 # el worktree de cada ticket (se borra al integrarlo)
@@ -356,12 +465,12 @@ Para elegir la carpeta, el **Driver** solo mira qué carpetas existen, nunca lo 
         │   ├── events.jsonl            # el transcript en vivo del Attempt
         │   ├── report.json             # el Report crudo
         │   ├── tokens.json             # los tokens, o null
-        │   └── gate/<target>.log       # el Gate del ticket
+        │   └── gate/factory-gate.log   # el Gate del ticket
         ├── ticket-<t>-<k>/             # cada Attempt del Implementer del ticket <t>
         ├── ticket-<t>-merge/gate/      # el Gate del ticket <t> después del merge sin conflictos
         ├── ticket-<t>-integration-<k>/ # cada Attempt de la integración del ticket <t>
         ├── review-reviewer-<k>/        # cada Attempt del Reviewer (sin Gate)
         ├── review-implementer-<k>/     # cada Attempt de la ronda de correcciones
         ├── pr-pr_writer-<k>/           # cada Attempt del PR Writer (sin Gate)
-        └── pr/gate/<target>.log        # el Gate final
+        └── pr/gate/factory-gate.log    # el Gate final
 ```

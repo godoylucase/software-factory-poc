@@ -124,7 +124,7 @@ func TestFindings_ACorrectionThatStopsLeavesThemUncorrectedWithTheCause(t *testi
 	require.True(t, pr.Draft)
 	comments := env.github.pullRequestComments(pr.Number)
 	require.Len(t, comments, 1)
-	require.Equal(t, findingsCommentWith("sin corregir: el **Run** frenó por `gate` (`make check`) en review."), comments[0],
+	require.Equal(t, findingsCommentWith("sin corregir: el **Run** frenó por `gate` (`make factory-gate`) en review."), comments[0],
 		"the short cause, without the log of the Gate nor local paths, and every Finding")
 }
 

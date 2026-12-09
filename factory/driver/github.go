@@ -10,6 +10,9 @@ import (
 type GitHub interface {
 	// CheckAuth fails if the client is not authenticated.
 	CheckAuth(ctx context.Context) error
+	// HasLabel reports whether the repository has the label name, however
+	// many labels it has.
+	HasLabel(ctx context.Context, name string) (bool, error)
 	// Issue reads an issue: title, body, labels and state. It returns an error
 	// wrapping ErrNotFound if the issue does not exist.
 	Issue(ctx context.Context, number int) (Issue, error)

@@ -3,6 +3,7 @@ package driver_test
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +24,7 @@ const validConfig = `{
     "pr_writer": {"claude": {"model": "claude-sonnet-5-5", "effort": "low", "timeout": "10m"}}
   },
   "attempts": {"implementation": 3},
-  "gate": {"targets": ["check", "test-integration"], "failure_log_lines": 40}
+  "gate": {"failure_log_lines": 40}
 }`
 
 func writeConfig(t *testing.T, content string) string {
@@ -39,7 +40,7 @@ func TestLoadConfig_ReadsEveryDeclaredValue(t *testing.T) {
 	cfg, err := driver.LoadConfig(writeConfig(t, validConfig))
 	require.NoError(t, err)
 
-	require.Equal(t, driver.GitHubConfig{Executable: "gh", Repo: "owner/repo"}, cfg.GitHub)
+	require.Equal(t, driver.GitHubConfig{Executable: "gh", Repo: "owner/repo", BaseBranch: "main"}, cfg.GitHub)
 	require.Equal(t, "claude", cfg.Runtimes["claude"].Executable)
 	require.Equal(t, driver.RoleSettings{Model: "claude-opus-5-5", Effort: "medium", Timeout: 45 * time.Minute},
 		cfg.Role(driver.RoleImplementer, "claude"))
@@ -47,7 +48,6 @@ func TestLoadConfig_ReadsEveryDeclaredValue(t *testing.T) {
 		cfg.Role(driver.RoleReviewer, "claude"))
 	require.Equal(t, driver.RoleSettings{Model: "claude-sonnet-5-5", Effort: "low", Timeout: 10 * time.Minute},
 		cfg.Role(driver.RolePRWriter, "claude"))
-	require.Equal(t, []string{"check", "test-integration"}, cfg.Gate.Targets)
 	require.Equal(t, 40, cfg.Gate.FailureLogLines)
 	require.Equal(t, 3, cfg.Attempts(driver.StageImplementation))
 }
@@ -88,6 +88,28 @@ func TestLoadConfig_ConcurrencyOfTheImplementers(t *testing.T) {
 	}
 }
 
+func TestLoadConfig_BaseBranchAndContextPointersHaveDefaults(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := driver.LoadConfig(writeConfig(t, validConfig))
+	require.NoError(t, err)
+
+	require.Equal(t, "main", cfg.GitHub.BaseBranch)
+	require.Equal(t, []string{"AGENTS.md", "CODING_STANDARDS.md", "GLOSSARY.md"}, cfg.ContextPointers)
+}
+
+func TestLoadConfig_ReadsTheBaseBranchAndTheContextPointers(t *testing.T) {
+	t.Parallel()
+
+	content := strings.Replace(validConfig, `"repo": "owner/repo"}`, `"repo": "owner/repo", "base_branch": "develop"}`, 1)
+	content = strings.Replace(content, `"attempts":`, `"context_pointers": ["AGENTS.md", "docs/STYLE.md", "GLOSSARY-MAP.md"], "attempts":`, 1)
+	cfg, err := driver.LoadConfig(writeConfig(t, content))
+	require.NoError(t, err)
+
+	require.Equal(t, "develop", cfg.GitHub.BaseBranch)
+	require.Equal(t, []string{"AGENTS.md", "docs/STYLE.md", "GLOSSARY-MAP.md"}, cfg.ContextPointers)
+}
+
 func TestLoadConfig_ReadsTheAttemptsOfTheIntegration(t *testing.T) {
 	t.Parallel()
 
@@ -98,14 +120,24 @@ func TestLoadConfig_ReadsTheAttemptsOfTheIntegration(t *testing.T) {
 	require.Equal(t, 4, cfg.Attempts(driver.StageIntegration))
 }
 
-// TestLoadConfig_AcceptsTheExample checks that the example config the factory
-// ships is valid. The config of a client lives in its repo and the Driver
-// validates it when it starts: no test of the factory reads it.
-func TestLoadConfig_AcceptsTheExample(t *testing.T) {
+// TestLoadConfig_AcceptsTheCompletedTemplate checks that the factory.json
+// template the factory ships, once the client completes its TODO(factory):,
+// is valid. The config of a client lives in its repo and the Driver validates
+// it when it starts: no test of the factory reads it.
+func TestLoadConfig_AcceptsTheCompletedTemplate(t *testing.T) {
 	t.Parallel()
-
-	_, err := driver.LoadConfig(filepath.Join("..", "config.example.json"))
+	content, err := os.ReadFile(filepath.Join("..", "templates", "factory.json"))
 	require.NoError(t, err)
+	todo := regexp.MustCompile(`"TODO\(factory\):[^"]*"`)
+	require.Len(t, todo.FindAll(content, -1), 1, "the client completes only the repo")
+
+	completed := todo.ReplaceAllString(string(content), `"owner/name"`)
+	path := filepath.Join(t.TempDir(), "factory.json")
+	require.NoError(t, os.WriteFile(path, []byte(completed), 0o600)) //nolint:gosec // the test writes the template in its temporary directory
+	cfg, err := driver.LoadConfig(path)
+
+	require.NoError(t, err)
+	require.Equal(t, "owner/name", cfg.GitHub.Repo)
 }
 
 func TestLoadConfig_RejectsInvalidConfig(t *testing.T) {
@@ -127,11 +159,16 @@ func TestLoadConfig_RejectsInvalidConfig(t *testing.T) {
 		okRuntimes = `{"claude": {"executable": "claude"}}`
 		okRole     = `{"model": "m", "effort": "e", "timeout": "1m"}`
 		okAttempts = `{}`
-		okGate     = `{"targets": ["check"], "failure_log_lines": 10}`
+		okGate     = `{"failure_log_lines": 10}`
 	)
 	withConcurrency := func(concurrency string) string {
 		return `{"github": ` + okGitHub + `, "runtimes": ` + okRuntimes + `, ` + roles(okRole) +
 			`, "concurrency": ` + concurrency + `, "attempts": ` + okAttempts + `, "gate": ` + okGate + `}`
+	}
+
+	withPointers := func(pointers string) string {
+		return `{"github": ` + okGitHub + `, "runtimes": ` + okRuntimes + `, ` + roles(okRole) +
+			`, "context_pointers": ` + pointers + `, "attempts": ` + okAttempts + `, "gate": ` + okGate + `}`
 	}
 
 	tests := []struct {
@@ -161,9 +198,14 @@ func TestLoadConfig_RejectsInvalidConfig(t *testing.T) {
 		{"negative integration attempts", build(okGitHub, okRuntimes, roles(okRole), `{"integration": -1}`, okGate), "attempts.integration"},
 		{"negative attempts", build(okGitHub, okRuntimes, roles(okRole), `{"review": -1}`, okGate), "attempts.review"},
 		{"unknown stage", build(okGitHub, okRuntimes, roles(okRole), `{"merge": 2}`, okGate), "merge"},
-		{"no gate targets", build(okGitHub, okRuntimes, roles(okRole), okAttempts, `{"targets": [], "failure_log_lines": 10}`), "gate.targets"},
-		{"blank gate target", build(okGitHub, okRuntimes, roles(okRole), okAttempts, `{"targets": [" "], "failure_log_lines": 10}`), "gate.targets"},
-		{"no failure log lines", build(okGitHub, okRuntimes, roles(okRole), okAttempts, `{"targets": ["check"]}`), "gate.failure_log_lines"},
+		{"empty gate.targets", build(okGitHub, okRuntimes, roles(okRole), okAttempts, `{"targets": [], "failure_log_lines": 10}`), "factory-gate"},
+		{"no failure log lines", build(okGitHub, okRuntimes, roles(okRole), okAttempts, `{}`), "gate.failure_log_lines"},
+		{"unknown field in gate", build(okGitHub, okRuntimes, roles(okRole), okAttempts, `{"failure_log_lines": 10, "target": "check"}`), "target"},
+		{"context pointers without AGENTS.md first", withPointers(`["CODING_STANDARDS.md", "AGENTS.md"]`), "context_pointers"},
+		{"context pointers without AGENTS.md", withPointers(`["CODING_STANDARDS.md"]`), "context_pointers"},
+		{"empty context pointers", withPointers(`[]`), "context_pointers"},
+		{"blank context pointer", withPointers(`["AGENTS.md", " "]`), "context_pointers"},
+		{"blank base branch", build(`{"executable": "gh", "repo": "owner/repo", "base_branch": " "}`, okRuntimes, roles(okRole), okAttempts, okGate), "github.base_branch"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -174,6 +216,23 @@ func TestLoadConfig_RejectsInvalidConfig(t *testing.T) {
 			require.ErrorContains(t, err, tt.wantMsg)
 		})
 	}
+}
+
+// TestLoadConfig_ExplainsHowToMoveGateTargetsToFactoryGate checks that a
+// config from before factory-gate stops with the line its Makefile needs.
+func TestLoadConfig_ExplainsHowToMoveGateTargetsToFactoryGate(t *testing.T) {
+	t.Parallel()
+
+	content := strings.Replace(validConfig, `"gate": {"failure_log_lines": 40}`,
+		`"gate": {"targets": ["check", "test-integration"], "failure_log_lines": 40}`, 1)
+	require.NotEqual(t, validConfig, content, "the fixture has the gate")
+
+	_, err := driver.LoadConfig(writeConfig(t, content))
+
+	require.Error(t, err)
+	require.ErrorContains(t, err, "gate.targets")
+	require.ErrorContains(t, err, "factory-gate: check test-integration", "the line the Makefile needs")
+	require.ErrorContains(t, err, "Makefile")
 }
 
 func TestLoadConfig_MissingFile(t *testing.T) {

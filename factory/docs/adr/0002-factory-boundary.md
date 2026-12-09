@@ -19,6 +19,8 @@ La factory y el motor conviven en el mismo repo. El código de `factory/` ya era
    - los enlaces de la documentación.
 
    Cualquier otra dependencia de la raíz sobre el interior de `factory/`, o de `factory/` sobre la raíz, rompe la frontera.
+
+   **Actualizada por el [ADR 0003](0003-client-contract.md):** el `include factory/factory.mk` reemplaza al target `factory` y la lista suma lo que el contrato del cliente le pide a la raíz.
 5. **Las reglas de los Roles viajan en sus prompts.** Las reglas de la sección «Reglas para los Roles» valen para cualquier proyecto, así que pasan del `AGENTS.md` de la raíz a los prompts de `factory/roles/` a los que les corresponden, y esa sección desaparece. Los prompts dejan de nombrar lo propio de este proyecto.
 
 ## Por qué

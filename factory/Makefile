@@ -21,7 +21,7 @@ TREE_FINGERPRINT := git ls-files -co --exclude-standard -z | xargs -0 shasum 2>/
 .DEFAULT_GOAL := check
 
 .PHONY: check fmt fmt-check lint test test-race test-integration cover vuln \
-	generate generate-check tidy tidy-check build tools
+	generate generate-check tidy tidy-check build tools deploy
 
 ## check: gate completo (go.mod ordenado, formato sin reescribir, lint, tests con -race, vuln y generate sin diff)
 check: tidy-check fmt-check lint test-race vuln generate-check
@@ -94,3 +94,7 @@ tidy-check:
 ## build: compila todos los paquetes
 build:
 	@go build ./...
+
+## deploy: instala o actualiza la factory en un repo cliente (make -C factory deploy TO=<ruta absoluta>); reemplaza su factory/ entera y no commitea
+deploy:
+	@bash scripts/deploy.sh "$(TO)"

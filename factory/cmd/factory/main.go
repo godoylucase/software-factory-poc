@@ -87,13 +87,14 @@ func run() int {
 	// From here on the issue is known: the Driver logs everything it says,
 	// the cause of a Run that stops included, on Out and in driver.log.
 	err := driver.Run(ctx, driver.Options{
-		Issue:      *issue,
-		Runtime:    driver.RuntimeName(os.Getenv("FACTORY_RUNTIME")),
-		RepoDir:    *repo,
-		ConfigPath: *config,
-		NewGitHub:  func(cfg driver.GitHubConfig) driver.GitHub { return ghcli.New(cfg) },
-		NewRuntime: newRuntime,
-		Out:        os.Stdout,
+		Issue:        *issue,
+		Runtime:      driver.RuntimeName(os.Getenv("FACTORY_RUNTIME")),
+		RepoDir:      *repo,
+		ConfigPath:   *config,
+		NewGitHub:    func(cfg driver.GitHubConfig) driver.GitHub { return ghcli.New(cfg) },
+		NewRuntime:   newRuntime,
+		CheckRuntime: claudecli.CheckRuntime,
+		Out:          os.Stdout,
 	})
 	if err != nil {
 		return 1

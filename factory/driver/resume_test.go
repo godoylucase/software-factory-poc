@@ -43,11 +43,11 @@ func exit(stage, cause string) map[string]any {
 	return map[string]any{"stage": stage, "cause": cause}
 }
 
-// gateExit is the record of an exit from stage because the make target target
-// of the Gate failed.
-func gateExit(stage, target string) map[string]any {
+// gateExit is the record of an exit from stage because the Gate, make
+// factory-gate, failed.
+func gateExit(stage string) map[string]any {
 	e := exit(stage, "gate")
-	e["target"] = target
+	e["target"] = "factory-gate"
 	return e
 }
 
@@ -155,7 +155,7 @@ func TestResume_Scenarios(t *testing.T) {
 			first: func(rt *fakeRuntime) {
 				rt.script(impl, gateRed, gateRed, gateRed)
 			},
-			firstExit: gateExit("implementation", "test-integration"),
+			firstExit: gateExit("implementation"),
 			second: func(rt *fakeRuntime) {
 				rt.script(impl, implementationDone)
 			},
@@ -168,7 +168,7 @@ func TestResume_Scenarios(t *testing.T) {
 				rt.script(impl, implementationDone, fakeAttempt{edits: map[string]string{"fail-check": "x"}, report: fixReport}, fakeAttempt{report: fixReport})
 				rt.script(review, fakeAttempt{report: findingsReport})
 			},
-			firstExit: gateExit("review", "check"),
+			firstExit: gateExit("review"),
 			second: func(rt *fakeRuntime) {
 				rt.script(review, fakeAttempt{report: findingsReport})
 				rt.script(impl, fakeAttempt{edits: fixEdits, report: fixReport})
@@ -394,7 +394,7 @@ func TestResume_KeepsTheAuditOfEveryInvocation(t *testing.T) {
 			require.Error(t, driver.Run(t.Context(), env.opts), "the first invocation uses up the Attempts")
 			first := auditFiles(t, env)
 			require.Contains(t, first, filepath.Join("attempts", "resume-0", "implementation-1", "brief.md"))
-			require.Contains(t, first, filepath.Join("preflight", "1", "check.log"))
+			require.Contains(t, first, filepath.Join("preflight", "1", "factory-gate.log"))
 			require.Contains(t, runSummaries(env)[0], "| 0 | implementation | #42 | 1 | implementer | failed |",
 				"the readable block says the Resume of each Attempt")
 			if tt.unreadable {
@@ -418,8 +418,8 @@ func TestResume_KeepsTheAuditOfEveryInvocation(t *testing.T) {
 			require.JSONEq(t, `{"input": 7, "output": 1}`, second[filepath.Join(resumed, "tokens.json")],
 				"the Resume writes its Attempt in a folder of its own")
 			require.Equal(t, doneReport, second[filepath.Join(resumed, "report.json")])
-			require.Contains(t, second, filepath.Join("preflight", "2", "check.log"), "the preflight of the Resume has a folder of its own")
-			require.Contains(t, second, filepath.Join("attempts", "resume-1", "pr", "gate", "check.log"),
+			require.Contains(t, second, filepath.Join("preflight", "2", "factory-gate.log"), "the preflight of the Resume has a folder of its own")
+			require.Contains(t, second, filepath.Join("attempts", "resume-1", "pr", "gate", "factory-gate.log"),
 				"the final Gate of the Resume goes to the folder of the Resume")
 
 			summary := runSummaryJSON(t, env)
@@ -466,7 +466,7 @@ func TestResume_PointsToTheAuditOfItsInvocation(t *testing.T) {
 
 	require.ErrorContains(t, err, filepath.Join(attempts, "resume-1"), "the exit message points to the audit of the Resume")
 	require.Contains(t, rt.received(driver.RoleImplementer)[1].Brief,
-		filepath.Join(attempts, "resume-1", "implementation-1", "gate", "test-integration.log"),
+		filepath.Join(attempts, "resume-1", "implementation-1", "gate", "factory-gate.log"),
 		"the Falla points to the log of the Attempt of the Resume")
 }
 

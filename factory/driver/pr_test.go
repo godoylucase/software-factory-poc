@@ -75,7 +75,7 @@ func TestPR_TheDriverWritesThePullRequestAndMarksItReady(t *testing.T) {
 	require.GreaterOrEqual(t, edit, 0, writes)
 	require.Less(t, edit, ready, "edits the pull request before marking it ready")
 
-	gateLog := filepath.Join(env.repo.dir, ".factory", "issue-42", "attempts", "resume-0", "pr", "gate", "check.log")
+	gateLog := filepath.Join(env.repo.dir, ".factory", "issue-42", "attempts", "resume-0", "pr", "gate", "factory-gate.log")
 	log, err := os.ReadFile(gateLog) //nolint:gosec // the test reads the audit the Driver made
 	require.NoError(t, err, "runs the Gate one last time")
 	require.Contains(t, string(log), "check: verde")
@@ -115,7 +115,7 @@ func TestPR_TheBodyHasEachHeadingOnce(t *testing.T) {
 	require.Contains(t, body, "## Merge Danger\n\nRun devuelve un error nuevo.")
 }
 
-func TestPR_TheEvidenceNamesTheGreenTargetsOfTheFinalGate(t *testing.T) {
+func TestPR_TheEvidenceNamesFactoryGateGreen(t *testing.T) {
 	t.Parallel()
 	env := newPreflightEnv(t)
 	env.runtime.script(driver.RoleImplementer, implementationDone)
@@ -127,27 +127,8 @@ func TestPR_TheEvidenceNamesTheGreenTargetsOfTheFinalGate(t *testing.T) {
 	require.False(t, pr.Draft)
 	evidence := evidenceOf(t, pr.Body)
 	require.Contains(t, evidence, "- `feature_test.go` cubre el caso nuevo.", "keeps what the PR Writer wrote")
-	require.Contains(t, evidence, "**Gate** final")
-	require.Contains(t, evidence, "verde")
-	require.Contains(t, evidence, "`make check`")
-	require.Contains(t, evidence, "`make test-integration`")
-}
-
-func TestPR_TheEvidenceNamesTheTargetsOfTheConfiguredGate(t *testing.T) {
-	t.Parallel()
-	env := newPreflightEnv(t)
-	config := configWith(env.runtimeExe, "")
-	onlyIntegration := strings.Replace(config, `"targets": ["check", "test-integration"]`, `"targets": ["test-integration"]`, 1)
-	require.NotEqual(t, config, onlyIntegration, "the fixture has the default Gate")
-	env.opts.ConfigPath = writeConfig(t, onlyIntegration)
-	env.runtime.script(driver.RoleImplementer, implementationDone)
-	env.runtime.script(driver.RolePRWriter, fakeAttempt{report: prWriterReport})
-
-	require.NoError(t, driver.Run(t.Context(), env.opts))
-
-	evidence := evidenceOf(t, runPullRequest(t, env).Body)
-	require.Contains(t, evidence, "verde: `make test-integration`.", "names exactly the targets of gate.targets")
-	require.NotContains(t, evidence, "`make check`", "no target outside gate.targets")
+	require.Contains(t, evidence, "El **Gate** final del **Driver** quedó en verde: `make factory-gate`.")
+	require.NotContains(t, evidence, "`make check`", "the targets inside factory-gate are the client's")
 }
 
 func TestPR_WithTheFinalGateRedTheBodyDoesNotClaimItIsGreen(t *testing.T) {
@@ -168,7 +149,7 @@ func TestPR_WithTheFinalGateRedTheBodyDoesNotClaimItIsGreen(t *testing.T) {
 	require.Contains(t, evidence, "- `feature_test.go` cubre el caso nuevo.")
 	require.Contains(t, evidence, "**Gate** final")
 	require.Contains(t, evidence, "rojo")
-	require.Contains(t, evidence, "`make check`", "names the target that failed")
+	require.Contains(t, evidence, "`make factory-gate`", "names the Gate that failed")
 }
 
 func TestPR_InvokesThePRWriterWithTheIssueTheFixedPointAndTheBehaviorChanges(t *testing.T) {
@@ -195,8 +176,6 @@ func TestPR_InvokesThePRWriterWithTheIssueTheFixedPointAndTheBehaviorChanges(t *
 	require.Contains(t, changes, "Run devuelve un error nuevo", "read from the Behavior-Change: trailers")
 	require.Contains(t, changes, "Config acepta un campo más")
 	require.Contains(t, section(t, inv.Brief, "Falla"), "Ninguna")
-	pointers := section(t, inv.Brief, "Context pointers")
-	require.Less(t, strings.Index(pointers, "`AGENTS.md`"), strings.Index(pointers, "`CODING_STANDARDS.md`"))
 
 	dir := filepath.Join(env.repo.dir, ".factory", "issue-42", "attempts", "resume-0", "pr-pr_writer-1")
 	brief, err := os.ReadFile(filepath.Join(dir, "brief.md")) //nolint:gosec // the test reads the audit it just made
@@ -326,11 +305,11 @@ func TestPR_Scenarios(t *testing.T) {
 			// The PR Writer writes outside its worktree, so the worktree
 			// stays clean and only the final Gate turns red.
 			prWriter:     []fakeAttempt{{edits: map[string]string{"../../../../" + outsideRed: "x"}, report: prWriterReport}},
-			wantErr:      []string{"Stage pr", "Gate final", "make check", "check: algo salió mal", "draft", "Qué hacer"},
+			wantErr:      []string{"Stage pr", "Gate final", "make factory-gate", "check: algo salió mal", "draft", "Qué hacer"},
 			unwantedErr:  []string{"Attempt"},
 			wantFailures: [][]string{{"Ninguna"}},
 			wantAttempts: []map[string]any{prAttempt(1, "ok", "")},
-			wantExit:     gateExit("pr", "check"),
+			wantExit:     gateExit("pr"),
 		},
 	}
 	for _, tt := range tests {

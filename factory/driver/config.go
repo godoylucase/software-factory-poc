@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Role is the inference responsibility an Atomic Agent fulfills.
@@ -62,6 +63,17 @@ const defaultAttempts = 2
 // leaves concurrency.implementers out.
 const defaultImplementers = 3
 
+// defaultBaseBranch is the branch of origin a Run starts from when the config
+// leaves github.base_branch out.
+const defaultBaseBranch = "main"
+
+// firstContextPointer is the context pointer every Brief names first.
+const firstContextPointer = "AGENTS.md"
+
+// defaultContextPointers are the context pointers of every Brief when the
+// config leaves context_pointers out.
+var defaultContextPointers = []string{firstContextPointer, "CODING_STANDARDS.md", "GLOSSARY.md"}
+
 // RuntimeName is the name of a runtime of the Atomic Agents, as
 // FACTORY_RUNTIME and the config name it.
 type RuntimeName string
@@ -87,6 +99,9 @@ type Config struct {
 	Runtimes    map[RuntimeName]RuntimeConfig
 	Gate        GateConfig
 	Concurrency ConcurrencyConfig
+	// ContextPointers are the paths of the repo every Brief points at, in
+	// order: AGENTS.md always goes first.
+	ContextPointers []string
 
 	roles    map[Role]map[RuntimeName]RoleSettings
 	attempts map[Stage]int
@@ -100,11 +115,13 @@ type ConcurrencyConfig struct {
 	Implementers int
 }
 
-// GitHubConfig says how the real GitHub adapter reaches GitHub: the path of
-// the gh executable and the repository, as owner/name.
+// GitHubConfig says how the real GitHub adapter reaches GitHub (the path of
+// the gh executable and the repository, as owner/name) and the branch of
+// origin a Run starts from and opens its PR against.
 type GitHubConfig struct {
 	Executable string `json:"executable"`
 	Repo       string `json:"repo"`
+	BaseBranch string `json:"base_branch"`
 }
 
 // RuntimeConfig says how to run the Atomic Agents of a runtime.
@@ -112,11 +129,21 @@ type RuntimeConfig struct {
 	Executable string `json:"executable"`
 }
 
-// GateConfig declares the make targets of the Gate of the ticket and how many
-// lines of a failed log travel with the failure.
+// GateConfig says how many lines of the log of a red Gate travel with the
+// failure. What the Gate runs is the client's: its Makefile defines
+// gateTarget.
 type GateConfig struct {
-	Targets         []string `json:"targets"`
-	FailureLogLines int      `json:"failure_log_lines"`
+	FailureLogLines int
+}
+
+// gateTarget is the make target the Driver runs as the Gate of the ticket.
+const gateTarget = "factory-gate"
+
+type fileGate struct {
+	// Targets is the list of make targets of the Gate before gateTarget: a
+	// config that still has it stops with how to move it to the Makefile.
+	Targets         *[]string `json:"targets"`
+	FailureLogLines int       `json:"failure_log_lines"`
 }
 
 // RoleSettings are the model, effort and timeout of a Role in one runtime.
@@ -129,6 +156,12 @@ type RoleSettings struct {
 // Role returns the settings of role in runtime.
 func (c Config) Role(role Role, runtime RuntimeName) RoleSettings {
 	return c.roles[role][runtime]
+}
+
+// baseRef is the remote-tracking ref of the base branch: the branch a Run
+// starts from and the fixed point of the review is computed against.
+func (c Config) baseRef() string {
+	return "origin/" + c.GitHub.BaseBranch
 }
 
 // Attempts returns how many Attempts stage has: the configured value, or
@@ -145,8 +178,10 @@ type fileConfig struct {
 	Runtimes    map[RuntimeName]RuntimeConfig              `json:"runtimes"`
 	Roles       map[string]map[RuntimeName]fileRoleSetting `json:"roles"`
 	Attempts    map[string]int                             `json:"attempts"`
-	Gate        GateConfig                                 `json:"gate"`
+	Gate        fileGate                                   `json:"gate"`
 	Concurrency fileConcurrency                            `json:"concurrency"`
+	// ContextPointers is nil when the config leaves it out.
+	ContextPointers *[]string `json:"context_pointers"`
 }
 
 type fileConcurrency struct {
@@ -187,6 +222,17 @@ func (fc fileConfig) validate() (Config, error) {
 	if owner, name, ok := strings.Cut(fc.GitHub.Repo, "/"); !ok || owner == "" || name == "" {
 		return Config{}, fmt.Errorf("github.repo %q no tiene la forma owner/name", fc.GitHub.Repo)
 	}
+	github := fc.GitHub
+	if github.BaseBranch == "" {
+		github.BaseBranch = defaultBaseBranch
+	}
+	if strings.ContainsFunc(github.BaseBranch, unicode.IsSpace) {
+		return Config{}, fmt.Errorf("github.base_branch %q no es un nombre de rama", github.BaseBranch)
+	}
+	pointers, err := fc.contextPointers()
+	if err != nil {
+		return Config{}, err
+	}
 	if len(fc.Runtimes) == 0 {
 		return Config{}, errors.New("runtimes no declara ningún runtime")
 	}
@@ -201,12 +247,13 @@ func (fc fileConfig) validate() (Config, error) {
 	}
 
 	cfg := Config{
-		GitHub:      fc.GitHub,
-		Runtimes:    fc.Runtimes,
-		Gate:        fc.Gate,
-		Concurrency: ConcurrencyConfig{Implementers: defaultImplementers},
-		roles:       make(map[Role]map[RuntimeName]RoleSettings, len(allRoles)),
-		attempts:    make(map[Stage]int, len(fc.Attempts)),
+		GitHub:          github,
+		Runtimes:        fc.Runtimes,
+		Gate:            GateConfig{FailureLogLines: fc.Gate.FailureLogLines},
+		Concurrency:     ConcurrencyConfig{Implementers: defaultImplementers},
+		ContextPointers: pointers,
+		roles:           make(map[Role]map[RuntimeName]RoleSettings, len(allRoles)),
+		attempts:        make(map[Stage]int, len(fc.Attempts)),
 	}
 	if n := fc.Concurrency.Implementers; n != nil {
 		if *n < 1 {
@@ -247,18 +294,42 @@ func (fc fileConfig) validate() (Config, error) {
 		}
 		cfg.attempts[Stage(name)] = fc.Attempts[name]
 	}
-	if len(fc.Gate.Targets) == 0 {
-		return Config{}, errors.New("gate.targets no declara ningún target de make")
-	}
-	for _, target := range fc.Gate.Targets {
-		if strings.TrimSpace(target) == "" {
-			return Config{}, errors.New("gate.targets tiene un target vacío")
-		}
+	if fc.Gate.Targets != nil {
+		return Config{}, gateTargetsErr(*fc.Gate.Targets)
 	}
 	if fc.Gate.FailureLogLines < 1 {
 		return Config{}, errors.New("gate.failure_log_lines debe ser al menos 1")
 	}
 	return cfg, nil
+}
+
+// gateTargetsErr explains how to move the targets of gate.targets to
+// gateTarget in the Makefile.
+func gateTargetsErr(targets []string) error {
+	prereqs := strings.Join(slices.DeleteFunc(slices.Clone(targets), func(t string) bool { return strings.TrimSpace(t) == "" }), " ")
+	if prereqs == "" {
+		prereqs = "<targets>"
+	}
+	return fmt.Errorf("gate.targets ya no existe: el Gate del ticket es `make %[1]s`. "+
+		"Definí en el Makefile del repo la regla `%[1]s: %[2]s` y borrá gate.targets de la config", gateTarget, prereqs)
+}
+
+// contextPointers returns the context pointers of the config, or
+// defaultContextPointers when it leaves them out.
+func (fc fileConfig) contextPointers() ([]string, error) {
+	if fc.ContextPointers == nil {
+		return slices.Clone(defaultContextPointers), nil
+	}
+	pointers := *fc.ContextPointers
+	if len(pointers) == 0 || pointers[0] != firstContextPointer {
+		return nil, fmt.Errorf("context_pointers tiene que empezar con %s", firstContextPointer)
+	}
+	for _, p := range pointers {
+		if strings.TrimSpace(p) == "" {
+			return nil, errors.New("context_pointers tiene una ruta vacía")
+		}
+	}
+	return slices.Clone(pointers), nil
 }
 
 func (s fileRoleSetting) validate(field string) (RoleSettings, error) {

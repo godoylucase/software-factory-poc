@@ -1,8 +1,10 @@
 {
   "github": {
     "executable": "gh",
-    "repo": "owner/name"
+    "repo": "TODO(factory): owner/name del repo en GitHub",
+    "base_branch": "main"
   },
+  "context_pointers": ["AGENTS.md", "CODING_STANDARDS.md", "GLOSSARY.md"],
   "runtimes": {
     "claude": {
       "executable": "claude"
@@ -29,7 +31,6 @@
     "pr": 2
   },
   "gate": {
-    "targets": ["check", "test-integration"],
     "failure_log_lines": 80
   }
 }

@@ -205,18 +205,38 @@ func (c *Client) CreateSubIssue(ctx context.Context, parent int, issue driver.Ne
 
 // labelID returns the node id of the label of the repository named label.
 func (c *Client) labelID(ctx context.Context, label string) (string, error) {
+	id, ok, err := c.findLabel(ctx, label)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", fmt.Errorf("el repo %s no tiene la etiqueta %q", c.repo, label)
+	}
+	return id, nil
+}
+
+// HasLabel implements driver.GitHub with the GraphQL API, which finds the
+// label by its name instead of listing a page of labels.
+func (c *Client) HasLabel(ctx context.Context, label string) (bool, error) {
+	_, ok, err := c.findLabel(ctx, label)
+	return ok, err
+}
+
+// findLabel returns the node id of the label of the repository named label,
+// and whether there is one.
+func (c *Client) findLabel(ctx context.Context, label string) (string, bool, error) {
 	owner, name := c.ownerAndName()
 	out, err := c.run(ctx, "", "api", "graphql",
 		"-F", "owner="+owner, "-F", "name="+name, "-f", "label="+label,
 		"-f", "query="+labelIDQuery, "--jq", ".data.repository.label.id")
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	id := strings.TrimSpace(string(out))
 	if id == "" || id == "null" {
-		return "", fmt.Errorf("el repo %s no tiene la etiqueta %q", c.repo, label)
+		return "", false, nil
 	}
-	return id, nil
+	return id, true, nil
 }
 
 // AddDependency implements driver.GitHub with the dependencies endpoint of

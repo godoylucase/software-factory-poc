@@ -533,3 +533,41 @@ func TestClient_MissingExecutable(t *testing.T) {
 	require.Error(t, err)
 	require.NotErrorIs(t, err, driver.ErrNotFound)
 }
+
+func TestClient_HasLabel(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.respond(t, 1, "LA_1\n")
+
+	ok, err := newClient(f).HasLabel(t.Context(), "needs-info")
+
+	require.NoError(t, err)
+	require.True(t, ok)
+	calls := f.calls(t)
+	require.Len(t, calls, 1)
+	require.Equal(t, []string{"api", "graphql"}, calls[0].args[:2])
+	require.Contains(t, calls[0].args, "label=needs-info", "busca la etiqueta por su nombre, no en la lista paginada")
+	require.Contains(t, calls[0].args, "owner=owner")
+	require.Contains(t, calls[0].args, "name=repo")
+}
+
+func TestClient_HasLabel_Missing(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.respond(t, 1, "null\n")
+
+	ok, err := newClient(f).HasLabel(t.Context(), "needs-info")
+
+	require.NoError(t, err)
+	require.False(t, ok)
+}
+
+func TestClient_HasLabel_Fails(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.fail(t, 1, 1, "HTTP 401: Bad credentials")
+
+	_, err := newClient(f).HasLabel(t.Context(), "needs-info")
+
+	require.ErrorContains(t, err, "Bad credentials")
+}

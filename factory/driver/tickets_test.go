@@ -248,7 +248,7 @@ func TestBreakdown_Scenarios(t *testing.T) {
 			tickets:    ticketsJSON(ticket("a"), ticket("b", "a"), ticket("c")),
 			impl:       []fakeAttempt{ticketDone("a"), gateRed, gateRed, gateRed},
 			wantErr:    []string{"se agotaron los 3 Attempts del Implementer", "ticket-102"},
-			wantExit:   gateExit("implementation", "test-integration"),
+			wantExit:   gateExit("implementation"),
 			ids:        map[int]string{101: "a", 102: "b", 103: "c"},
 			integrated: []int{101},
 			wantLabels: map[int][]string{101: ready, 102: ready, 103: ready},

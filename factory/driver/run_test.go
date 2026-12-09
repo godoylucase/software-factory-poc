@@ -114,6 +114,38 @@ func TestRun_DoneWithTheGateGreenOpensADraftPullRequest(t *testing.T) {
 	require.Contains(t, env.out.String(), pr.URL)
 }
 
+func TestRun_UsesTheBaseBranchOfTheConfig(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.opts.ConfigPath = writeConfig(t, strings.Replace(configWith(env.runtimeExe, ""),
+		`"repo": "owner/repo"}`, `"repo": "owner/repo", "base_branch": "develop"}`, 1))
+	env.runtime.script(driver.RoleImplementer, fakeAttempt{edits: featureEdits, report: doneReport})
+	// develop and main diverge, so a Run that used main would be seen.
+	runGit(t, env.repo.dir, "checkout", "-b", "develop", "main")
+	env.repo.commitFile(t, "develop.txt", "x", "chore: develop")
+	runGit(t, env.repo.dir, "push", "origin", "develop")
+	runGit(t, env.repo.dir, "checkout", "main")
+	env.repo.commitFile(t, "main.txt", "x", "chore: main sigue")
+	runGit(t, env.repo.dir, "push", "origin", "main")
+	developHead := strings.TrimSpace(runGit(t, env.repo.remote, "rev-parse", "develop"))
+	mainHead := strings.TrimSpace(runGit(t, env.repo.remote, "rev-parse", "main"))
+
+	require.NoError(t, driver.Run(t.Context(), env.opts))
+
+	require.Equal(t, developHead, implementationLog(t, env, "%P"), "the run branch starts from origin/develop")
+	for _, role := range []driver.Role{driver.RoleReviewer, driver.RolePRWriter} {
+		fixedPoint := section(t, env.runtime.received(role)[0].Brief, "Punto fijo")
+		require.Contains(t, fixedPoint, developHead, "the fixed point of the %s", role)
+		require.Contains(t, fixedPoint, "`origin/develop`", "the fixed point of the %s", role)
+		require.NotContains(t, fixedPoint, mainHead, "the fixed point of the %s", role)
+		require.NotContains(t, fixedPoint, "origin/main", "the fixed point of the %s", role)
+	}
+	pr, ok, err := env.github.FindPullRequest(t.Context(), runBranch)
+	require.NoError(t, err)
+	require.True(t, ok, "opened the pull request")
+	require.Equal(t, "develop", pr.Base)
+}
+
 func TestRun_DoneWithoutADiffIsAnEmptyCommit(t *testing.T) {
 	t.Parallel()
 	env := newPreflightEnv(t)
@@ -267,8 +299,9 @@ func TestRun_KeepsTheAuditOfEachAttempt(t *testing.T) {
 	require.Equal(t, env.runtime.received(driver.RoleImplementer)[0].Brief, read("brief.md"))
 	require.Equal(t, doneReport, read("report.json"))
 	require.JSONEq(t, `{"input": 10, "output": 5}`, read("tokens.json"))
-	require.Contains(t, read(filepath.Join("gate", "check.log")), "check: verde")
-	require.Contains(t, read(filepath.Join("gate", "test-integration.log")), "test-integration: verde")
+	gateLog := read(filepath.Join("gate", "factory-gate.log"))
+	require.Contains(t, gateLog, "check: verde", "the Gate is make factory-gate, with what the Makefile runs inside")
+	require.Contains(t, gateLog, "test-integration: verde")
 }
 
 func TestRun_InvokesTheImplementerInTheWorktreeOfTheRun(t *testing.T) {

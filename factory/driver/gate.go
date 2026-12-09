@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// gateFailure is a red Gate: the first target that failed and its log.
+// gateFailure is a red Gate: the make target that failed and its log.
 type gateFailure struct {
 	target  string
 	err     error
@@ -18,25 +18,23 @@ type gateFailure struct {
 	tail string
 }
 
-// runGate runs the targets of the Gate of the ticket in dir, in order, and
-// keeps the log of each one in logDir/<target>.log. It returns the failure of
-// the first red target, or nil if the Gate is green. Its error is for what
-// keeps it from running the Gate at all.
+// runGate runs the Gate of the ticket, make gateTarget, in dir and keeps its
+// log in logDir/<gateTarget>.log. It returns the failure when the Gate is
+// red, or nil if it is green. Its error is for what keeps it from running the
+// Gate at all.
 func runGate(ctx context.Context, dir string, gate GateConfig, logDir string) (*gateFailure, error) {
 	if err := os.MkdirAll(logDir, 0o750); err != nil {
 		return nil, fmt.Errorf("no se pudo crear %s: %w", logDir, err)
 	}
-	for _, target := range gate.Targets {
-		cmd := exec.CommandContext(ctx, "make", target) //nolint:gosec // the targets of the Gate come from the versioned config
-		cmd.Dir = dir
-		log, runErr := cmd.CombinedOutput()
-		logPath := filepath.Join(logDir, target+".log")
-		if err := os.WriteFile(logPath, log, 0o600); err != nil {
-			return nil, fmt.Errorf("no se pudo guardar el log del Gate en %s: %w", logPath, err)
-		}
-		if runErr != nil {
-			return &gateFailure{target: target, err: runErr, logPath: logPath, tail: tail(log, gate.FailureLogLines)}, nil
-		}
+	cmd := exec.CommandContext(ctx, "make", gateTarget)
+	cmd.Dir = dir
+	log, runErr := cmd.CombinedOutput()
+	logPath := filepath.Join(logDir, gateTarget+".log")
+	if err := os.WriteFile(logPath, log, 0o600); err != nil {
+		return nil, fmt.Errorf("no se pudo guardar el log del Gate en %s: %w", logPath, err)
+	}
+	if runErr != nil {
+		return &gateFailure{target: gateTarget, err: runErr, logPath: logPath, tail: tail(log, gate.FailureLogLines)}, nil
 	}
 	return nil, nil
 }

@@ -70,9 +70,9 @@ const openQuestionReport = `{
 func gateFailure(attempt int) []string {
 	return []string{
 		"`gate`",
-		"make test-integration",
+		"make factory-gate",
 		"test-integration: algo salió mal",
-		filepath.Join(".factory", "issue-42", "attempts", "resume-0", fmt.Sprintf("implementation-%d", attempt), "gate", "test-integration.log"),
+		filepath.Join(".factory", "issue-42", "attempts", "resume-0", fmt.Sprintf("implementation-%d", attempt), "gate", "factory-gate.log"),
 		`"summary": "Agrega feature.go con su test."`,
 	}
 }
@@ -83,10 +83,10 @@ func failedAttempt(n int, cause string) map[string]any {
 }
 
 // failedGate is the record of an Attempt of the Implementer with the Gate red
-// on test-integration.
+// on test-integration: the Run Summary names factory-gate.
 func failedGate(n int) map[string]any {
 	a := failedAttempt(n, "gate")
-	a["target"] = "test-integration"
+	a["target"] = "factory-gate"
 	return a
 }
 
@@ -139,7 +139,7 @@ func TestRun_AttemptsOfTheImplementer(t *testing.T) {
 			name:           "Gate exhausted",
 			attempts:       []fakeAttempt{gateRed, gateRed, gateRed},
 			withPR:         true,
-			wantErr:        []string{"Stage implementation, Attempt 3", "se agotaron los 3 Attempts", "`gate`", "make test-integration", "Qué hacer", "make factory ISSUE=42"},
+			wantErr:        []string{"Stage implementation, Attempt 3", "se agotaron los 3 Attempts", "`gate`", "make factory-gate", "Qué hacer", "make factory ISSUE=42"},
 			wantFailures:   [][]string{{"Ninguna"}, gateFailure(1), gateFailure(2)},
 			wantAttempts:   []map[string]any{failedGate(1), failedGate(2), failedGate(3)},
 			wantInWorktree: "fail-test-integration",

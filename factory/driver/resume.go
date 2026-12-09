@@ -67,17 +67,19 @@ type driverCommit struct {
 	review bool
 }
 
-// driverCommits returns the commits of the Driver for the Run between main
-// and its base, the newest first; none if the base is main.
+// driverCommits returns the commits of the Driver for the Run between the
+// base branch of the config and its base, the newest first; none if the base
+// is the base branch.
 func (r *run) driverCommits(ctx context.Context) ([]driverCommit, error) {
-	if r.base == mainBranch {
+	baseBranch := r.cfg.baseRef()
+	if r.base == baseBranch {
 		return nil, nil
 	}
 	// One line per commit: its Factory-Run and Factory-Review trailers and
 	// its subject.
 	log, err := gitOutput(ctx, r.repoDir, "log",
 		"--format=%(trailers:key="+trailerRun+",valueonly,separator=%x2C)|%(trailers:key="+trailerReview+",valueonly,separator=%x2C)|%s",
-		mainBranch+".."+r.base)
+		baseBranch+".."+r.base)
 	if err != nil {
 		return nil, fmt.Errorf("no se pudieron leer los commits de %s: %w", r.base, err)
 	}

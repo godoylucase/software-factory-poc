@@ -19,7 +19,7 @@
 
 ## Punto fijo
 
-`{{.FixedPoint}}`: el merge-base de la rama del **Run** con `origin/main`, calculado por el **Driver** después de `git fetch`. El PR son los cambios desde ese commit hasta `HEAD`: leelos con `git diff {{.FixedPoint}}..HEAD` y `git log {{.FixedPoint}}..HEAD`.
+`{{.FixedPoint}}`: el merge-base de la rama del **Run** con `{{.BaseRef}}`, calculado por el **Driver** después de `git fetch`. El PR son los cambios desde ese commit hasta `HEAD`: leelos con `git diff {{.FixedPoint}}..HEAD` y `git log {{.FixedPoint}}..HEAD`.
 
 ## Behavior Changes
 

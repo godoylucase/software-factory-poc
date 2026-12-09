@@ -147,8 +147,6 @@ func TestReview_InvokesTheReviewerWithTheFixedPointAndTheIssue(t *testing.T) {
 	require.Contains(t, section(t, inv.Brief, "Ticket"), "#42: Algo")
 	require.Contains(t, section(t, inv.Brief, "Ticket"), "- Tests externos.", "the issue as the spec")
 	require.Contains(t, section(t, inv.Brief, "Falla"), "Ninguna")
-	pointers := section(t, inv.Brief, "Context pointers")
-	require.Less(t, strings.Index(pointers, "`AGENTS.md`"), strings.Index(pointers, "`CODING_STANDARDS.md`"))
 	dir := filepath.Join(env.repo.dir, ".factory", "issue-42", "attempts", "resume-0", "review-reviewer-1")
 	brief, err := os.ReadFile(filepath.Join(dir, "brief.md")) //nolint:gosec // the test reads the audit it just made
 	require.NoError(t, err)
@@ -327,13 +325,13 @@ func TestReview_Scenarios(t *testing.T) {
 			wantReviewerFailures: [][]string{{"Ninguna"}},
 			wantFailures: [][]string{
 				{"`findings`", "Falta el comentario del paquete."},
-				{"`findings`", "Falta el comentario del paquete.", "`gate`", "make check", "check: algo salió mal", `"summary": "Corrige los Findings."`},
+				{"`findings`", "Falta el comentario del paquete.", "`gate`", "make factory-gate", "check: algo salió mal", `"summary": "Corrige los Findings."`},
 			},
 			wantAttempts: []map[string]any{
 				reviewedBy("reviewer", 1, "ok"),
 				func() map[string]any {
 					a := failedReview("implementer", 1, "gate")
-					a["target"] = "check"
+					a["target"] = "factory-gate"
 					return a
 				}(),
 				reviewedBy("implementer", 2, "ok"),
@@ -344,19 +342,19 @@ func TestReview_Scenarios(t *testing.T) {
 			name:                 "Gate exhausted in the correction round",
 			reviewer:             []fakeAttempt{{report: findingsReport}},
 			implementer:          []fakeAttempt{{edits: map[string]string{"fail-check": "x"}, report: fixReport}, {report: fixReport}},
-			wantErr:              []string{"Stage review, Attempt 2", "se agotaron los 2 Attempts del Implementer", "`gate`", "make check", "Qué hacer"},
+			wantErr:              []string{"Stage review, Attempt 2", "se agotaron los 2 Attempts del Implementer", "`gate`", "make factory-gate", "Qué hacer"},
 			wantReviewerFailures: [][]string{{"Ninguna"}},
 			wantFailures:         [][]string{{"`findings`"}, {"`findings`", "`gate`"}},
 			wantAttempts: []map[string]any{
 				reviewedBy("reviewer", 1, "ok"),
 				func() map[string]any {
 					a := failedReview("implementer", 1, "gate")
-					a["target"] = "check"
+					a["target"] = "factory-gate"
 					return a
 				}(),
 				func() map[string]any {
 					a := failedReview("implementer", 2, "gate")
-					a["target"] = "check"
+					a["target"] = "factory-gate"
 					return a
 				}(),
 			},
@@ -467,9 +465,7 @@ func TestBrief_PromptOfTheReviewer(t *testing.T) {
 	require.Contains(t, role, "**Reviewer**")
 	agents := strings.Index(role, "`AGENTS.md`")
 	require.GreaterOrEqual(t, agents, 0, "names AGENTS.md")
-	for _, later := range []string{"`CODING_STANDARDS.md`", "`mattpocock-skills:code-review`"} {
-		require.Less(t, agents, strings.Index(role, later), "names AGENTS.md before %s", later)
-	}
+	require.Less(t, agents, strings.Index(role, "`mattpocock-skills:code-review`"), "names AGENTS.md before the skill")
 	require.Contains(t, role, "punto fijo")
 	require.Contains(t, role, "issue como spec")
 	require.Contains(t, role, "un test que falle si ese comportamiento falta", "every behavior of the spec has a test")

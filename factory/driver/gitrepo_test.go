@@ -11,27 +11,46 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// scriptedMakefile is the Makefile of the temporary repos: each target of the
-// Gate fails when the file fail-<target> is in the tree, so a test makes the
-// Gate red on a commit by committing that file. check also fails when
-// outsideRed is in the checkout of the HumanEngineer, four levels above a
-// worktree of the Driver: that turns the Gate red without touching the
-// branch.
-const scriptedMakefile = `check:
+// scriptedMakefile is the Makefile of the temporary repos. It includes
+// factory.mk, as the client contract asks. Its factory-gate,
+// the Gate of the ticket, runs check and test-integration; each fails when
+// the file fail-<target> is in the tree, so a test makes the Gate red on a
+// commit by committing that file. check also fails when outsideRed is in the
+// checkout of the HumanEngineer, four levels above a worktree of the Driver:
+// that turns the Gate red without touching the branch.
+const scriptedMakefile = `include factory/factory.mk
+
+check:
 	@if [ -f fail-check ] || [ -f ../../../../` + outsideRed + ` ]; then echo "check: algo salió mal"; exit 1; fi
 	@echo "check: verde"
 
 test-integration:
 	@if [ -f fail-test-integration ]; then echo "test-integration: algo salió mal"; exit 1; fi
 	@echo "test-integration: verde"
-`
+
+` + factoryGateRule
+
+// factoryGateRule is the rule of factory-gate in scriptedMakefile.
+const factoryGateRule = "factory-gate: check test-integration\n"
 
 // outsideRed is the file of the checkout that turns check red in the
 // worktrees of the Driver.
 const outsideRed = "fail-check-outside"
 
+// clientFiles are the files of the client contract in the temporary repos,
+// besides the scripted Makefile: with them, main meets the contract the
+// preflight checks.
+var clientFiles = map[string]string{
+	"factory/factory.mk":  "# factory.mk de los tests: el Makefile solo tiene que incluirlo.\n",
+	"AGENTS.md":           "# Agentes\n\n- **Breakdown**: `/to-tickets` sigue la [regla](factory/docs/to-tickets.md).\n",
+	"CLAUDE.md":           "@AGENTS.md\n",
+	"CODING_STANDARDS.md": "# Estándares\n",
+	"GLOSSARY.md":         "# Glosario\n",
+	".gitignore":          ".factory/\n",
+}
+
 // testRepo is a real git repo for a test: a bare remote and a clone of it,
-// whose main has the scripted Makefile.
+// whose main has the scripted Makefile and the files of the client contract.
 type testRepo struct {
 	dir    string
 	remote string
@@ -51,7 +70,13 @@ func newTestRepo(t *testing.T) testRepo {
 	runGit(t, r.dir, "config", "user.email", "driver@example.com")
 	runGit(t, r.dir, "config", "commit.gpgsign", "false")
 	runGit(t, r.dir, "checkout", "-B", "main")
-	r.commitFile(t, "Makefile", scriptedMakefile, "chore: Makefile guionado")
+	for name, content := range clientFiles {
+		path := filepath.Join(r.dir, name)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		runGit(t, r.dir, "add", name)
+	}
+	r.commitFile(t, "Makefile", scriptedMakefile, "chore: cliente de la factory con el Makefile guionado")
 	runGit(t, r.dir, "push", "origin", "main")
 	return r
 }

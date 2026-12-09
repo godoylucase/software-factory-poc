@@ -166,6 +166,12 @@ func (g *fakeGitHub) CheckAuth(context.Context) error {
 	return g.authErr
 }
 
+// HasLabel reports every label as present: the tests of the Driver do not
+// check the labels of the repository.
+func (g *fakeGitHub) HasLabel(context.Context, string) (bool, error) {
+	return true, nil
+}
+
 func (g *fakeGitHub) Issue(_ context.Context, number int) (driver.Issue, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()

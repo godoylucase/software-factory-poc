@@ -250,7 +250,8 @@ func (r *run) runAttempt(ctx context.Context, round attemptRound, worktree strin
 		data.Ticket = *round.ticket
 	}
 	data.Failure = failure
-	data.ContextPointers = contextPointers
+	data.BaseRef = r.cfg.baseRef()
+	data.ContextPointers = r.cfg.ContextPointers
 	brief, err := renderBrief(def, data)
 	if err != nil {
 		return nil, stageErr(round.stage, "%v", err)

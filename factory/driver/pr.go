@@ -71,22 +71,18 @@ func (r *run) pullRequestBody(report prWriterReport, gate *gateFailure) string {
 	}
 	return fmt.Sprintf("## Summary\n\n%s\n\n## Evidence\n\n%s\n\n%s\n\n## Merge Danger\n\n%s\n\n%s",
 		withoutHeading(report.Summary, "Summary"),
-		withoutHeading(report.Evidence, "Evidence"), r.finalGateEvidence(gate),
+		withoutHeading(report.Evidence, "Evidence"), finalGateEvidence(gate),
 		withoutHeading(report.MergeDanger, "Merge Danger"),
 		closesLines(closes))
 }
 
-// finalGateEvidence is what the Evidence says about the final Gate: the
-// targets of the Gate when it is green, or the target that failed.
-func (r *run) finalGateEvidence(gate *gateFailure) string {
+// finalGateEvidence is what the Evidence says about the final Gate: green or
+// red, naming the target of the Gate.
+func finalGateEvidence(gate *gateFailure) string {
 	if gate != nil {
 		return fmt.Sprintf("El **Gate** final del **Driver** está en rojo: falló `make %s`.", gate.target)
 	}
-	targets := make([]string, len(r.cfg.Gate.Targets))
-	for i, target := range r.cfg.Gate.Targets {
-		targets[i] = "`make " + target + "`"
-	}
-	return "El **Gate** final del **Driver** quedó en verde: " + strings.Join(targets, ", ") + "."
+	return fmt.Sprintf("El **Gate** final del **Driver** quedó en verde: `make %s`.", gateTarget)
 }
 
 // withoutHeading is text, trimmed, without its first line when that line,

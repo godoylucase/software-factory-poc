@@ -2,6 +2,7 @@ package driver_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -10,9 +11,37 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/godoylucase/event-handlers/factory/driver"
 )
+
+// issueFormBody renders the issue form of the templates as GitHub does when
+// someone submits it: a "### <label>" heading per field, followed by its
+// answer.
+func issueFormBody(t *testing.T) string {
+	t.Helper()
+	content, err := os.ReadFile(filepath.Join("..", "templates", "issue-form.yml"))
+	require.NoError(t, err)
+	var form struct {
+		Body []struct {
+			Type       string `yaml:"type"`
+			Attributes struct {
+				Label string `yaml:"label"`
+			} `yaml:"attributes"`
+		} `yaml:"body"`
+	}
+	require.NoError(t, yaml.Unmarshal(content, &form))
+
+	var body strings.Builder
+	for _, field := range form.Body {
+		if field.Type == "markdown" {
+			continue
+		}
+		fmt.Fprintf(&body, "### %s\n\nRespuesta.\n\n", field.Attributes.Label)
+	}
+	return body.String()
+}
 
 const issueNumber = 42
 
@@ -36,6 +65,9 @@ type preflightEnv struct {
 	opts       driver.Options
 	out        *bytes.Buffer
 	runtimeExe string
+	// runtimeCheckup is what the check of the runtime finds: nothing unless a
+	// test says so.
+	runtimeCheckup driver.Checkup
 }
 
 func newPreflightEnv(t *testing.T) *preflightEnv {
@@ -64,7 +96,10 @@ func newPreflightEnv(t *testing.T) *preflightEnv {
 		ConfigPath: env.writeConfig(t, env.runtimeExe),
 		NewGitHub:  func(driver.GitHubConfig) driver.GitHub { return env.github },
 		NewRuntime: func(driver.RuntimeName, driver.RuntimeConfig) (driver.Runtime, error) { return env.runtime, nil },
-		Out:        env.out,
+		CheckRuntime: func(context.Context, driver.RuntimeName, driver.RuntimeConfig, string) driver.Checkup {
+			return env.runtimeCheckup
+		},
+		Out: env.out,
 	}
 	return env
 }
@@ -88,9 +123,11 @@ func (env *preflightEnv) setConcurrency(t *testing.T, n int) {
 }
 
 // configWith is validConfig with runtime as the executable of claude and
-// concurrency before the attempts.
+// concurrency before the attempts. runtime is also the executable of gh: the
+// preflight only looks it up, since the tests hand it the fake GitHub.
 func configWith(runtime, concurrency string) string {
 	content := strings.Replace(validConfig, `"executable": "claude"`, `"executable": "`+runtime+`"`, 1)
+	content = strings.Replace(content, `"executable": "gh"`, `"executable": "`+runtime+`"`, 1)
 	return strings.Replace(content, `"attempts":`, concurrency+`"attempts":`, 1)
 }
 
@@ -304,7 +341,7 @@ func TestPreflight_RejectsTheIssue(t *testing.T) {
 				env.repo.commitFile(t, "fail-check", "x", "test: check en rojo")
 				runGit(t, env.repo.dir, "push", "origin", "main")
 			},
-			wantMsg: []string{"Gate", "make check", "origin/main", "check: algo salió mal"},
+			wantMsg: []string{"Gate", "make factory-gate", "origin/main", "check: algo salió mal"},
 		},
 		{
 			name: "with the Gate red on origin/main (second target)",
@@ -313,7 +350,29 @@ func TestPreflight_RejectsTheIssue(t *testing.T) {
 				env.repo.commitFile(t, "fail-test-integration", "x", "test: integración en rojo")
 				runGit(t, env.repo.dir, "push", "origin", "main")
 			},
-			wantMsg: []string{"make test-integration", "test-integration: algo salió mal"},
+			wantMsg: []string{"make factory-gate", "test-integration: algo salió mal"},
+		},
+		{
+			name: "with a Makefile on origin/main without factory-gate",
+			arrange: func(t *testing.T, env *preflightEnv) {
+				t.Helper()
+				env.repo.commitFile(t, "Makefile", strings.Replace(scriptedMakefile, factoryGateRule, "", 1), "chore: sin factory-gate")
+				runGit(t, env.repo.dir, "push", "origin", "main")
+			},
+			wantMsg: []string{"Gate", "factory-gate", "origin/main"},
+		},
+		{
+			name: "with the Gate red on the base branch of the config",
+			arrange: func(t *testing.T, env *preflightEnv) {
+				t.Helper()
+				env.opts.ConfigPath = writeConfig(t, strings.Replace(configWith(env.runtimeExe, ""),
+					`"repo": "owner/repo"}`, `"repo": "owner/repo", "base_branch": "develop"}`, 1))
+				runGit(t, env.repo.dir, "checkout", "--quiet", "--detach", "main")
+				env.repo.commitFile(t, "fail-check", "x", "test: develop en rojo")
+				runGit(t, env.repo.dir, "push", "origin", "HEAD:refs/heads/develop")
+				runGit(t, env.repo.dir, "checkout", "--quiet", "main")
+			},
+			wantMsg: []string{"make factory-gate", "origin/develop"},
 		},
 		{
 			name: "with the Gate red on the branch of a Run already started",
@@ -321,7 +380,7 @@ func TestPreflight_RejectsTheIssue(t *testing.T) {
 				t.Helper()
 				env.repo.pushRunBranch(t, "fail-check")
 			},
-			wantMsg: []string{"make check", "factory/issue-42"},
+			wantMsg: []string{"make factory-gate", "factory/issue-42"},
 		},
 	}
 	for _, tt := range tests {
@@ -360,6 +419,18 @@ func TestPreflight_Passes(t *testing.T) {
 			name: "with FACTORY_RUNTIME empty, which means claude",
 			arrange: func(_ *testing.T, env *preflightEnv) {
 				env.opts.Runtime = ""
+			},
+		},
+		{
+			name: "issue written with the issue form of the templates",
+			arrange: func(t *testing.T, env *preflightEnv) {
+				t.Helper()
+				env.github.addIssue(driver.Issue{
+					Number: issueNumber,
+					Title:  "Algo",
+					Body:   issueFormBody(t),
+					Labels: []string{"ready-for-agent"},
+				})
 			},
 		},
 		{
@@ -417,4 +488,98 @@ func TestPreflight_FailsIfTheRuntimeCannotBeBuilt(t *testing.T) {
 	require.Empty(t, env.github.published(), "published on GitHub")
 	require.Equal(t, []string{"main"}, branches(t, env.repo.dir), "local branches")
 	require.Equal(t, []string{"main"}, branches(t, env.repo.remote), "remote branches")
+}
+
+// removeOnBranch commits on branch, created from main, the removal of names,
+// pushes it and leaves the clone on main, as the remote has it.
+func (r testRepo) removeOnBranch(t *testing.T, branch string, names ...string) {
+	t.Helper()
+	runGit(t, r.dir, "checkout", "--quiet", "--detach", "main")
+	runGit(t, r.dir, append([]string{"rm", "--quiet"}, names...)...)
+	runGit(t, r.dir, "commit", "-m", "test: sin "+strings.Join(names, ", "))
+	runGit(t, r.dir, "push", "origin", "HEAD:refs/heads/"+branch)
+	runGit(t, r.dir, "checkout", "--quiet", "main")
+	runGit(t, r.dir, "reset", "--quiet", "--hard", "origin/main")
+}
+
+// requireStoppedBeforeTheGate checks that the Run stopped in the preflight
+// before the Gate of the base: without invoking the runtime, creating
+// branches nor publishing on GitHub.
+func requireStoppedBeforeTheGate(t *testing.T, env *preflightEnv, remoteBefore []string) {
+	t.Helper()
+	for _, role := range []driver.Role{driver.RoleImplementer, driver.RoleReviewer, driver.RolePRWriter} {
+		require.Empty(t, env.runtime.received(role), "invoked the %s", role)
+	}
+	require.Empty(t, env.github.published(), "published on GitHub")
+	require.Equal(t, []string{"main"}, branches(t, env.repo.dir), "local branches")
+	require.Equal(t, remoteBefore, branches(t, env.repo.remote), "remote branches")
+	require.Len(t, worktrees(t, env.repo.dir), 1, "worktrees")
+	require.NoDirExists(t, filepath.Join(env.repo.dir, ".factory", "issue-42", "preflight"), "ran the Gate of the base")
+}
+
+func TestPreflight_StopsIfTheBaseLacksARequirementTheCheckoutHas(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.repo.removeOnBranch(t, "main", "CLAUDE.md")
+	// The checkout has it, uncommitted: the Atomic Agents would not see it.
+	require.NoError(t, os.WriteFile(filepath.Join(env.repo.dir, "CLAUDE.md"), []byte("@AGENTS.md\n"), 0o600))
+	remoteBefore := branches(t, env.repo.remote)
+
+	err := driver.Run(t.Context(), env.opts)
+
+	require.ErrorContains(t, err, "preflight")
+	require.ErrorContains(t, err, "origin/main")
+	require.ErrorContains(t, err, "falta `CLAUDE.md`")
+	require.ErrorContains(t, err, "Arreglo: crealo desde el template")
+	requireStoppedBeforeTheGate(t, env, remoteBefore)
+}
+
+func TestPreflight_ListsEveryMissingRequirementWithItsFixInTheLog(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.repo.removeOnBranch(t, "main", "GLOSSARY.md", ".gitignore")
+	env.runtimeCheckup = driver.Checkup{Problems: []driver.Problem{{Requirement: "el plugin no está instalado", Fix: "instalalo"}}}
+	remoteBefore := branches(t, env.repo.remote)
+
+	err := driver.Run(t.Context(), env.opts)
+
+	require.Error(t, err)
+	log, readErr := os.ReadFile(filepath.Join(env.repo.dir, ".factory", "issue-42", "driver.log"))
+	require.NoError(t, readErr)
+	for _, msg := range []string{
+		"faltan 3 requisitos", "falta `GLOSSARY.md`", "git no ignora `.factory/`", "pegá en `.gitignore`",
+		"el plugin no está instalado", "Arreglo: instalalo",
+	} {
+		require.ErrorContains(t, err, msg)
+		require.Contains(t, env.out.String(), msg, "the terminal")
+		require.Contains(t, string(log), msg, "driver.log")
+	}
+	requireStoppedBeforeTheGate(t, env, remoteBefore)
+}
+
+func TestPreflight_AWarningOfTheRuntimeDoesNotStopTheRun(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.runtimeCheckup = driver.Checkup{Warnings: []string{"el plugin está en otra versión"}}
+	env.runtime.script(driver.RoleImplementer, fakeAttempt{report: doneReport})
+
+	err := driver.Run(t.Context(), env.opts)
+
+	require.NoError(t, err)
+	require.Contains(t, env.out.String(), "level=WARN")
+	require.Contains(t, env.out.String(), "el plugin está en otra versión")
+	require.Len(t, env.runtime.received(driver.RoleImplementer), 1, "the Run went past the preflight")
+}
+
+func TestPreflight_ChecksTheBranchOfARunAlreadyStarted(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.repo.removeOnBranch(t, runBranch, "CLAUDE.md")
+	remoteBefore := branches(t, env.repo.remote)
+
+	err := driver.Run(t.Context(), env.opts)
+
+	require.ErrorContains(t, err, "origin/factory/issue-42")
+	require.ErrorContains(t, err, "falta `CLAUDE.md`")
+	requireStoppedBeforeTheGate(t, env, remoteBefore)
 }

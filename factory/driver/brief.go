@@ -11,10 +11,6 @@ import (
 	"github.com/godoylucase/event-handlers/factory/roles"
 )
 
-// contextPointers are the paths of the repo every Brief points at, in order:
-// AGENTS.md always goes first.
-var contextPointers = []string{"AGENTS.md", "CODING_STANDARDS.md"}
-
 // briefData fills the template of a Brief.
 type briefData struct {
 	// Instructions are the instructions of the Role, which open the Brief.
@@ -22,6 +18,9 @@ type briefData struct {
 	// FixedPoint is the commit the Reviewer reviews from; empty for the
 	// Implementer.
 	FixedPoint string
+	// BaseRef is the remote-tracking ref of the base branch of the Run, the
+	// one the fixed point is computed against.
+	BaseRef string
 	// BehaviorChanges are the Behavior-Change: trailers of the commits of
 	// the Run; only the PR Writer gets them.
 	BehaviorChanges []string
@@ -33,7 +32,9 @@ type briefData struct {
 	// Direct says that the Run is a Direct Run, so the ticket is the issue.
 	Direct bool
 	// Failure is what the Attempt has to fix; empty in the first Attempt.
-	Failure         string
+	Failure string
+	// ContextPointers are the paths of the repo the Brief points at, in the
+	// order of the config.
 	ContextPointers []string
 }
 

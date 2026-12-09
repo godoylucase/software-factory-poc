@@ -78,7 +78,7 @@ func integrationAttempt(n int, outcome, cause string) map[string]any {
 // in the integration with the Gate red on check.
 func integrationGateRed(n int) map[string]any {
 	a := integrationAttempt(n, "failed", "gate")
-	a["target"] = "check"
+	a["target"] = "factory-gate"
 	return a
 }
 
@@ -516,7 +516,7 @@ func TestParallel_Stops(t *testing.T) {
 				releases:    []string{"b", "a"},
 				wantStarted: []int{101, 102},
 				wantPeak:    2,
-				wantExit:    gateExit("integration", "check"),
+				wantExit:    gateExit("integration"),
 				wantCommits: []string{"Refs #102: Ticket b"},
 				order:       []int{102},
 				wantAttempts: []map[string]any{
@@ -538,7 +538,7 @@ func TestParallel_Stops(t *testing.T) {
 				releases:    []string{"a", "b"},
 				wantStarted: []int{101, 102},
 				wantPeak:    2,
-				wantExit:    gateExit("implementation", "test-integration"),
+				wantExit:    gateExit("implementation"),
 				wantCommits: []string{"Refs #102: Ticket b"},
 				order:       []int{102},
 				wantAttempts: []map[string]any{
@@ -639,7 +639,7 @@ func TestParallel_Stops(t *testing.T) {
 				releases:    []string{"a", "b"},
 				wantStarted: []int{101, 102},
 				wantPeak:    2,
-				wantExit:    gateExit("implementation", "test-integration"),
+				wantExit:    gateExit("implementation"),
 				wantAttempts: []map[string]any{
 					ticketGateRed(101, 1), ticketGateRed(101, 2), ticketGateRed(101, 3), ticketAttempt(102, "blocked"),
 				},
@@ -790,7 +790,7 @@ func TestBrief_TheFailureGateAfterTheMergeCarriesTheLog(t *testing.T) {
 				invs := env.runtime.received(driver.RoleImplementer)
 				require.Len(t, invs, 3)
 				brief = invs[2].Brief
-				logPath = filepath.Join(attempts, tt.wantResume, "ticket-101-merge", "gate", "check.log")
+				logPath = filepath.Join(attempts, tt.wantResume, "ticket-101-merge", "gate", "factory-gate.log")
 				data, err := os.ReadFile(logPath) //nolint:gosec // the test reads the audit the Driver made
 				require.NoError(t, err, "keeps the log of the Gate after the merge in the folder of the invocation")
 				log = string(data)
@@ -800,7 +800,7 @@ func TestBrief_TheFailureGateAfterTheMergeCarriesTheLog(t *testing.T) {
 			require.Contains(t, section(t, brief, "Attempt"), "1 de 2")
 			failure := section(t, brief, "Falla")
 			require.Contains(t, failure, "Falla `gate`")
-			require.Contains(t, failure, "`make check`")
+			require.Contains(t, failure, "`make factory-gate`")
 			require.Contains(t, failure, "Log completo: `"+logPath+"`", "points to the log in the folder of the invocation")
 			require.Contains(t, failure, "check: algo salió mal", "the end of the log")
 			require.Contains(t, failure, "Hace el ticket a.", "the previous Report")

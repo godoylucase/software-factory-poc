@@ -20,7 +20,7 @@ const runtimeConfig = `{
     "reviewer": {"claude": {"model": "m", "effort": "medium", "timeout": "1m"}},
     "pr_writer": {"claude": {"model": "m", "effort": "medium", "timeout": "1m"}}
   },
-  "gate": {"targets": ["check"], "failure_log_lines": 10}
+  "gate": {"failure_log_lines": 10}
 }`
 
 // runFactory runs the factory command on issue 42 with the given value of

@@ -34,6 +34,10 @@ type Options struct {
 	// runtime of the Run and its validated config. An error fails the
 	// preflight.
 	NewRuntime func(name RuntimeName, cfg RuntimeConfig) (Runtime, error)
+	// CheckRuntime checks, with the adapter of each runtime of the config,
+	// what the preflight checks of it on the base of the Run, as
+	// factory-doctor does on the checkout.
+	CheckRuntime RuntimeCheck
 	// Out is the terminal: it receives the log of the Run, which also goes
 	// to .factory/issue-<n>/driver.log; nil discards it.
 	Out io.Writer
@@ -114,7 +118,7 @@ func Run(ctx context.Context, opts Options) error {
 
 // runIssue is Run on log.
 func runIssue(ctx context.Context, opts Options, log *runLog) error {
-	st, err := preflight(ctx, opts)
+	st, err := preflight(ctx, opts, log)
 	if err != nil {
 		return err
 	}

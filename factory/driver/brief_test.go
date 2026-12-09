@@ -1,6 +1,8 @@
 package driver_test
 
 import (
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -72,26 +74,71 @@ func TestBrief_HasTheFixedSectionsInOrder(t *testing.T) {
 	require.Contains(t, section(t, brief, "Falla"), "Ninguna")
 }
 
-func TestBrief_ContextPointersArePathsWithAgentsMDFirst(t *testing.T) {
+// contextPointersOf returns the paths of the Context pointers section of
+// brief, in order.
+func contextPointersOf(t *testing.T, brief string) []string {
+	t.Helper()
+	matches := regexp.MustCompile("(?m)^- `([^`]+)`$").FindAllStringSubmatch(section(t, brief, "Context pointers"), -1)
+	paths := make([]string, 0, len(matches))
+	for _, m := range matches {
+		paths = append(paths, m[1])
+	}
+	return paths
+}
+
+func TestBrief_ContextPointersDefaultToAgentsMDCodingStandardsAndGlossary(t *testing.T) {
 	t.Parallel()
 
 	brief := implementerBrief(t, func(*preflightEnv) {})
 
-	pointers := regexp.MustCompile("(?m)^- `([^`]+)`$").FindAllStringSubmatch(section(t, brief, "Context pointers"), -1)
-	require.NotEmpty(t, pointers)
-	require.Equal(t, "AGENTS.md", pointers[0][1])
-	paths := make([]string, 0, len(pointers))
-	for _, p := range pointers {
-		paths = append(paths, p[1])
+	require.Equal(t, []string{"AGENTS.md", "CODING_STANDARDS.md", "GLOSSARY.md"}, contextPointersOf(t, brief))
+}
+
+func TestBrief_TheThreeRolesGetTheContextPointersOfTheConfigInOrder(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	want := []string{"AGENTS.md", "docs/STYLE.md", "GLOSSARY-MAP.md"}
+	env.opts.ConfigPath = writeConfig(t, strings.Replace(configWith(env.runtimeExe, ""), `"attempts":`,
+		`"context_pointers": ["AGENTS.md", "docs/STYLE.md", "GLOSSARY-MAP.md"], "attempts":`, 1))
+	// The preflight checks that every context pointer is on the base.
+	require.NoError(t, os.MkdirAll(filepath.Join(env.repo.dir, "docs"), 0o750))
+	env.repo.commitFile(t, "docs/STYLE.md", "# Estilo\n", "docs: estilo")
+	env.repo.commitFile(t, "GLOSSARY-MAP.md", "# Mapa\n", "docs: mapa")
+	runGit(t, env.repo.dir, "push", "origin", "main")
+	env.runtime.script(driver.RoleImplementer, fakeAttempt{edits: featureEdits, report: doneReport})
+
+	require.NoError(t, driver.Run(t.Context(), env.opts))
+
+	for _, role := range []driver.Role{driver.RoleImplementer, driver.RoleReviewer, driver.RolePRWriter} {
+		invs := env.runtime.received(role)
+		require.NotEmpty(t, invs, "invoked the %s", role)
+		for _, inv := range invs {
+			require.Equal(t, want, contextPointersOf(t, inv.Brief), "the context pointers of the %s", role)
+		}
 	}
-	require.Contains(t, paths, "CODING_STANDARDS.md")
+}
+
+// The prompts of the Roles talk about the standards the context pointers
+// point at, not about a fixed file.
+func TestBrief_PromptsDoNotNameAFixedStandardsFile(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.runtime.script(driver.RoleImplementer, fakeAttempt{edits: featureEdits, report: doneReport})
+
+	require.NoError(t, driver.Run(t.Context(), env.opts))
+
+	for _, role := range []driver.Role{driver.RoleImplementer, driver.RoleReviewer, driver.RolePRWriter} {
+		prompt := section(t, env.runtime.received(role)[0].Brief, "Role")
+		require.NotContains(t, prompt, "CODING_STANDARDS.md", "the prompt of the %s", role)
+		require.Contains(t, prompt, "context pointers", "the prompt of the %s", role)
+	}
 }
 
 func TestBrief_DoesNotCopyTheRepoNorCarryOtherTicketsOrTheStateOfTheRun(t *testing.T) {
 	t.Parallel()
 
 	brief := implementerBrief(t, func(env *preflightEnv) {
-		env.repo.commitFile(t, "AGENTS.md", "regla-que-no-se-copia\n", "docs: AGENTS.md")
+		env.repo.commitFile(t, "AGENTS.md", clientFiles["AGENTS.md"]+"regla-que-no-se-copia\n", "docs: AGENTS.md")
 		runGit(t, env.repo.dir, "push", "origin", "main")
 		env.github.addIssue(driver.Issue{Number: 43, Title: "Ticket ajeno", Body: "cuerpo-ajeno", Labels: []string{"ready-for-agent"}})
 	})
@@ -111,7 +158,7 @@ func TestBrief_PromptOfTheImplementer(t *testing.T) {
 	require.Contains(t, role, "**Implementer**")
 	agents := strings.Index(role, "`AGENTS.md`")
 	require.GreaterOrEqual(t, agents, 0, "names AGENTS.md")
-	require.Less(t, agents, strings.Index(role, "`CODING_STANDARDS.md`"), "names AGENTS.md first")
+	require.Contains(t, role, "los estándares que apuntan los context pointers", "decides with the standards of the context pointers")
 	require.Contains(t, role, "`tdd`")
 	require.Contains(t, role, "un test que falla si ese comportamiento falta", "every behavior of the spec has a test")
 	require.Contains(t, role, "test que pasaría con una implementación vacía no cuenta", "every behavior of the spec has a test")
@@ -133,7 +180,9 @@ func TestBrief_PromptOfTheImplementer_CarriesTheRulesOfTheRole(t *testing.T) {
 		"only what the ticket asks": "Cambiá solo lo que pide tu ticket: lo que corresponde a otro ticket del **Breakdown** queda para ese ticket.",
 		"ticket already covered":    "Si tu ticket ya está cubierto, no cambies nada y decilo en el **Report**.",
 		"contradicting tickets":     "Cuando dos tickets se contradicen, o tu ticket",
-		"contradicting integrated":  "lo ya integrado, devolvé `open_question` con las dos ", // the two versions; the word trips misspell
+		"contradicting integrated":  "lo ya integrado, devolvé `open_question` con las dos ",                                       // the two versions; the word trips misspell
+		"Gate before done":          "Antes de devolver `done`, corré `make factory-gate`, el **Gate** del ticket, además de los ", // and the quality commands of AGENTS.md; the word trips misspell
+		"quality commands":          " de calidad que pide `AGENTS.md`.",
 	} {
 		require.Equal(t, 1, strings.Count(role, text), "carries the rule %q once", rule)
 	}

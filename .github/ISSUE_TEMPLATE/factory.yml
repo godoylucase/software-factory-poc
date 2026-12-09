@@ -1,0 +1,34 @@
+name: Spec para la software factory
+description: Un issue que la software factory puede llevar a un PR con make factory ISSUE=<n>.
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Statement
+      description: Qué problema hay hoy, desde el punto de vista de quien lo sufre.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Solution
+      description: Qué cambia para resolverlo.
+    validations:
+      required: true
+  - type: textarea
+    id: implementation
+    attributes:
+      label: Implementation Decisions
+      description: Las decisiones ya tomadas que el Implementer no tiene que volver a abrir.
+  - type: textarea
+    id: testing
+    attributes:
+      label: Testing Decisions
+      description: Qué comprueban los tests y por qué seams. Sin esta sección, el preflight de la factory rechaza el issue.
+    validations:
+      required: true
+  - type: textarea
+    id: out-of-scope
+    attributes:
+      label: Out of Scope
+      description: Lo que este issue no cambia.

@@ -155,13 +155,13 @@ func findingsBrief(findings []finding) string {
 }
 
 // fixedPoint fetches origin and returns the fixed point of the Run (the
-// merge-base of worktree with origin/main) and start, the commit worktree is
+// merge-base of worktree with the base branch of the config) and start, the commit worktree is
 // on, where a recreated worktree starts.
 func (r *run) fixedPoint(ctx context.Context, stage Stage, worktree string) (fixedPoint, start string, err error) {
 	if err := git(ctx, r.repoDir, "fetch", "--quiet", "origin"); err != nil {
 		return "", "", stageErr(stage, "no se pudo hacer git fetch de origin: %v", err)
 	}
-	fixedPoint, err = gitOutput(ctx, worktree, "merge-base", "HEAD", mainBranch)
+	fixedPoint, err = gitOutput(ctx, worktree, "merge-base", "HEAD", r.cfg.baseRef())
 	if err != nil {
 		return "", "", stageErr(stage, "no se pudo obtener el punto fijo: %v", err)
 	}

@@ -30,15 +30,16 @@ type runSetup struct {
 	runtimeName RuntimeName
 	issue       Issue
 	// base is the remote branch the Run starts from: the branch of the Run if
-	// it is already in the remote, origin/main if not.
+	// it is already in the remote, the base branch of the config if not.
 	base string
 	// breakdown is the Breakdown of the issue; nil for a Direct Run.
 	breakdown *breakdown
 }
 
 // preflight decides whether the Run of opts.Issue can start. It fails closed
-// and publishes nothing: it does not create branches nor write on GitHub.
-func preflight(ctx context.Context, opts Options) (runSetup, error) {
+// and publishes nothing: it does not create branches nor write on GitHub. It
+// logs on log the warnings of the client contract, which do not stop it.
+func preflight(ctx context.Context, opts Options, log *runLog) (runSetup, error) {
 	cfg, err := LoadConfig(opts.ConfigPath)
 	if err != nil {
 		return runSetup{}, preflightErr("la config del Driver es inválida: %v. Corregila y volvé a correr", err)
@@ -83,7 +84,7 @@ func preflight(ctx context.Context, opts Options) (runSetup, error) {
 		return runSetup{}, err
 	}
 
-	base, err := checkGateOnBase(ctx, opts.RepoDir, issue.Number, cfg.Gate)
+	base, err := checkBase(ctx, opts, cfg, log)
 	if err != nil {
 		return runSetup{}, err
 	}
@@ -121,14 +122,18 @@ func findBreakdown(ctx context.Context, gh GitHub, repoDir string, issue int) (*
 	return &breakdown{tickets: tickets, published: published, unmarked: unmarked, done: done}, nil
 }
 
-// checkGateOnBase runs the Gate of the ticket on the base of the Run (the
-// branch of the Run if it is already in the remote, origin/main if not) in a
-// detached worktree that it removes before returning. It returns the base.
-func checkGateOnBase(ctx context.Context, repoDir string, issue int, gate GateConfig) (string, error) {
+// checkBase checks the base of the Run (the branch of the Run if it is
+// already in the remote, the base branch of cfg if not) in a detached
+// worktree that it removes before returning: first the client contract, as
+// factory-doctor checks it, and then the Gate of the ticket. The contract is
+// checked on the base, which is what the Atomic Agents read, with the config
+// of the checkout. It returns the base.
+func checkBase(ctx context.Context, opts Options, cfg Config, log *runLog) (string, error) {
+	repoDir, issue, gate := opts.RepoDir, opts.Issue, cfg.Gate
 	if err := git(ctx, repoDir, "fetch", "--quiet", "--prune", "origin"); err != nil {
 		return "", preflightErr("no se pudo hacer git fetch de origin: %v", err)
 	}
-	base := mainBranch
+	base := cfg.baseRef()
 	runBranch := fmt.Sprintf("origin/factory/issue-%d", issue)
 	if err := git(ctx, repoDir, "rev-parse", "--verify", "--quiet", "refs/remotes/"+runBranch); err == nil {
 		base = runBranch
@@ -143,6 +148,16 @@ func checkGateOnBase(ctx context.Context, repoDir string, issue int, gate GateCo
 		return "", preflightErr("no se pudo crear el worktree del preflight sobre %s: %v", base, err)
 	}
 	defer func() { _ = removeWorktree(context.WithoutCancel(ctx), repoDir, worktree) }()
+
+	checkup := CheckContract(ctx, worktree, opts.ConfigPath, EnvironmentAdapters{NewGitHub: opts.NewGitHub, CheckRuntime: opts.CheckRuntime})
+	for _, w := range checkup.Warnings {
+		log.WarnContext(ctx, fmt.Sprintf("aviso del contrato del cliente: %s.", w))
+	}
+	if n := len(checkup.Problems); n > 0 {
+		return "", preflightErr("la base %s no cumple el contrato del cliente: %s. "+
+			"Los Atomic Agents leen la base, no tu checkout: arreglá la base y volvé a correr. `make factory-doctor` comprueba tu checkout antes de commitear.\n%s",
+			base, MissingRequirements(n), FormatProblems(checkup.Problems))
+	}
 
 	// The preflight runs before the Run Summary says the Resume of this
 	// invocation: its logs go to the first folder of preflight/ no other

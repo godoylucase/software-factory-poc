@@ -176,7 +176,7 @@ func (r *run) findPullRequest(ctx context.Context, stage Stage) (PullRequest, bo
 func (r *run) createDraftPullRequest(ctx context.Context, body string) (PullRequest, error) {
 	pr, err := r.github.CreateDraftPullRequest(ctx, NewPullRequest{
 		Branch: r.branch(),
-		Base:   strings.TrimPrefix(mainBranch, "origin/"),
+		Base:   r.cfg.GitHub.BaseBranch,
 		Title:  r.issue.Title,
 		Body:   body,
 	})
