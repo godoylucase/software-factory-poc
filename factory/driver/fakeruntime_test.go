@@ -16,6 +16,20 @@ import (
 	"github.com/godoylucase/event-handlers/factory/driver"
 )
 
+// cachedTokens are the tokens of an Attempt whose runtime reports the cache.
+func cachedTokens(uncached, cacheWrite, cacheRead, output int) *driver.Tokens {
+	return &driver.Tokens{UncachedInput: uncached, CacheWrite: &cacheWrite, CacheRead: &cacheRead, Output: output}
+}
+
+// implementerTokens is the row of tokens of the Implementer in the JSON of
+// the Run Summary, with the model of the default config; nil counts are null.
+func implementerTokens(uncached, cacheWrite, cacheRead, output any) map[string]any {
+	return map[string]any{
+		"role": "implementer", "runtime": "claude", "model": "claude-opus-5-5",
+		"uncached_input": uncached, "cache_write": cacheWrite, "cache_read": cacheRead, "output": output,
+	}
+}
+
 // fakeAttempt is what the fake runtime does in one Attempt of a Role: it applies
 // edits and removals to the worktree, commits any forbidden side effect, and
 // returns report as the raw Report, with tokens.

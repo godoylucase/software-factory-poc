@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"time"
 )
@@ -97,8 +98,56 @@ type Response struct {
 	Tokens *Tokens
 }
 
-// Tokens are the input and output tokens of one Attempt.
+// Tokens are the input and output tokens of one Attempt. The input comes in
+// three kinds, each billed on its own: the uncached tokens, the ones that
+// write the cache and the ones read from it. A runtime that does not report
+// the cache records the whole input as UncachedInput, with CacheWrite and
+// CacheRead nil. Its JSON, the tokens.json of the Attempt, is the one of its
+// Counts.
 type Tokens struct {
-	Input  int `json:"input"`
-	Output int `json:"output"`
+	UncachedInput int
+	CacheWrite    *int
+	CacheRead     *int
+	Output        int
+}
+
+// Counts returns t as TokenCounts.
+func (t Tokens) Counts() TokenCounts {
+	return TokenCounts{UncachedInput: &t.UncachedInput, CacheWrite: t.CacheWrite, CacheRead: t.CacheRead, Output: &t.Output}
+}
+
+// MarshalJSON writes t as its Counts.
+func (t Tokens) MarshalJSON() ([]byte, error) {
+	return json.Marshal(t.Counts())
+}
+
+// TokenCounts are the tokens as the Driver writes them, in the tokens.json of
+// an Attempt and in each row of tokens of the Run Summary, for whoever reads
+// them. A count is nil when it is unknown: in null, or missing, as the input
+// of a previous Driver, which added it all up in input.
+type TokenCounts struct {
+	UncachedInput *int `json:"uncached_input"`
+	CacheWrite    *int `json:"cache_write"`
+	CacheRead     *int `json:"cache_read"`
+	Output        *int `json:"output"`
+}
+
+// Add returns the sum of t and u, count by count: a count unknown in either
+// is unknown.
+func (t TokenCounts) Add(u TokenCounts) TokenCounts {
+	return TokenCounts{
+		UncachedInput: addCount(t.UncachedInput, u.UncachedInput),
+		CacheWrite:    addCount(t.CacheWrite, u.CacheWrite),
+		CacheRead:     addCount(t.CacheRead, u.CacheRead),
+		Output:        addCount(t.Output, u.Output),
+	}
+}
+
+// addCount returns total plus n: nil, unknown, if either is.
+func addCount(total, n *int) *int {
+	if total == nil || n == nil {
+		return nil
+	}
+	sum := *total + *n
+	return &sum
 }

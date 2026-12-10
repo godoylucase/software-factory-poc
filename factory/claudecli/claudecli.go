@@ -276,20 +276,26 @@ type output struct {
 
 // tokens is what the invocation of out consumed: the sum of every model of
 // ModelUsage, or Usage if ModelUsage is missing or empty; nil if neither has
-// them. The input adds up the uncached, cache creation and cache read tokens.
+// them. The uncached, cache creation and cache read tokens each add up on
+// their own.
 func (out output) tokens() *driver.Tokens {
 	if len(out.ModelUsage) > 0 {
-		var t driver.Tokens
+		var uncached, cacheWrite, cacheRead, outTokens int
 		for _, u := range out.ModelUsage {
-			t.Input += u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens
-			t.Output += u.OutputTokens
+			uncached += u.InputTokens
+			cacheWrite += u.CacheCreationInputTokens
+			cacheRead += u.CacheReadInputTokens
+			outTokens += u.OutputTokens
 		}
-		return &t
+		return &driver.Tokens{UncachedInput: uncached, CacheWrite: &cacheWrite, CacheRead: &cacheRead, Output: outTokens}
 	}
 	if u := out.Usage; u != nil && u.InputTokens != nil && u.OutputTokens != nil {
+		cacheWrite, cacheRead := u.CacheCreationInputTokens, u.CacheReadInputTokens
 		return &driver.Tokens{
-			Input:  *u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens,
-			Output: *u.OutputTokens,
+			UncachedInput: *u.InputTokens,
+			CacheWrite:    &cacheWrite,
+			CacheRead:     &cacheRead,
+			Output:        *u.OutputTokens,
 		}
 	}
 	return nil

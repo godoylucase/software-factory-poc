@@ -169,7 +169,7 @@ func TestRun_RunSummary(t *testing.T) {
 	t.Parallel()
 	env := newPreflightEnv(t)
 	env.runtime.script(driver.RoleImplementer,
-		fakeAttempt{edits: featureEdits, report: doneReport, tokens: &driver.Tokens{Input: 1200, Output: 340}})
+		fakeAttempt{edits: featureEdits, report: doneReport, tokens: cachedTokens(200, 300, 700, 340)})
 
 	err := driver.Run(t.Context(), env.opts)
 
@@ -186,29 +186,64 @@ func TestRun_RunSummary(t *testing.T) {
 		{"stage": "review", "resume": float64(0), "attempt": float64(1), "role": "reviewer", "outcome": "ok"},
 		prWritten,
 	}, data.Attempts)
-	require.Equal(t, map[string]any{
-		"role": "implementer", "runtime": "claude", "model": "claude-opus-5-5",
-		"input": float64(1200), "output": float64(340),
-	}, data.Tokens[0])
+	require.Equal(t, implementerTokens(float64(200), float64(300), float64(700), float64(340)), data.Tokens[0],
+		"the input split in uncached, cache write and cache read, with no total")
+}
+
+func TestRun_RunSummaryTableSplitsTheInputTokens(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.runtime.script(driver.RoleImplementer,
+		fakeAttempt{edits: gateRedEdits, report: doneReport, tokens: cachedTokens(10, 20, 30, 4)},
+		fakeAttempt{removals: []string{"fail-test-integration"}, report: doneReport, tokens: cachedTokens(1, 2, 3, 5)})
+	env.runtime.script(driver.RoleReviewer, fakeAttempt{report: noFindingsReport, tokens: &driver.Tokens{UncachedInput: 7, Output: 3}})
+
+	err := driver.Run(t.Context(), env.opts)
+
+	require.NoError(t, err)
+	data := runSummaryJSON(t, env)
+	require.Equal(t, implementerTokens(float64(11), float64(22), float64(33), float64(9)), data.Tokens[0],
+		"two Attempts of the same Role add up each field on its own")
+	summary := runSummaries(env)[0]
+	require.Contains(t, summary,
+		"| Role | Runtime | Modelo | Nuevos | Escritura de cache | Lectura de cache | Salida |\n"+
+			"| --- | --- | --- | --- | --- | --- | --- |\n"+
+			"| implementer | claude | claude-opus-5-5 | 11 | 22 | 33 | 9 |\n"+
+			"| reviewer | claude | claude-opus-5-5 | 7 | null | null | 3 |\n",
+		"the seven columns, without a total, and null as null")
+}
+
+func TestRun_RunSummaryRecordsTheCacheAsNullWhenTheRuntimeDoesNotReportIt(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.runtime.script(driver.RoleImplementer, fakeAttempt{edits: featureEdits, report: doneReport, tokens: &driver.Tokens{UncachedInput: 50, Output: 6}})
+	env.runtime.script(driver.RoleReviewer, fakeAttempt{report: noFindingsReport, tokens: cachedTokens(7, 0, 0, 3)})
+	env.runtime.script(driver.RolePRWriter, fakeAttempt{report: prWriterReport, tokens: cachedTokens(5, 0, 0, 2)})
+
+	err := driver.Run(t.Context(), env.opts)
+
+	require.NoError(t, err)
+	data := runSummaryJSON(t, env)
+	require.Equal(t, implementerTokens(float64(50), nil, nil, float64(6)), data.Tokens[0],
+		"the whole input as uncached and the cache in null")
+	require.Equal(t, []string{
+		"el runtime claude no informó el cache del Attempt 1 del Resume 0 del implementer: su escritura y su lectura de cache quedan en null",
+	}, data.Warnings)
 }
 
 func TestRun_RunSummaryRecordsNullWhenTheRuntimeReportsNoTokens(t *testing.T) {
 	t.Parallel()
 	env := newPreflightEnv(t)
 	env.runtime.script(driver.RoleImplementer, fakeAttempt{edits: featureEdits, report: doneReport})
-	env.runtime.script(driver.RoleReviewer, fakeAttempt{report: noFindingsReport, tokens: &driver.Tokens{Input: 7, Output: 3}})
-	env.runtime.script(driver.RolePRWriter, fakeAttempt{report: prWriterReport, tokens: &driver.Tokens{Input: 5, Output: 2}})
+	env.runtime.script(driver.RoleReviewer, fakeAttempt{report: noFindingsReport, tokens: cachedTokens(7, 0, 0, 3)})
+	env.runtime.script(driver.RolePRWriter, fakeAttempt{report: prWriterReport, tokens: cachedTokens(5, 0, 0, 2)})
 
 	err := driver.Run(t.Context(), env.opts)
 
 	require.NoError(t, err)
 	data := runSummaryJSON(t, env)
 	require.Len(t, data.Tokens, 3)
-	tokens := data.Tokens[0]
-	require.Equal(t, "implementer", tokens["role"])
-	require.Nil(t, tokens["input"])
-	require.Nil(t, tokens["output"])
-	require.Contains(t, tokens, "input", "null, not left out")
+	require.Equal(t, implementerTokens(nil, nil, nil, nil), data.Tokens[0], "null, not left out")
 	require.Len(t, data.Warnings, 1)
 	require.Contains(t, data.Warnings[0], "tokens")
 	require.False(t, runPullRequest(t, env).Draft, "the Run still reaches the pull request ready")
@@ -230,18 +265,18 @@ func TestRun_RunSummaryRecordsAFailureOfTheRuntime(t *testing.T) {
 			attempts:        []fakeAttempt{stoppingRuntimeError, {edits: featureEdits, report: doneReport}},
 			wantInvocations: 1,
 			wantAttempts:    []map[string]any{failedAttempt(1, "runtime")},
-			wantTokens:      map[string]any{"input": float64(11), "output": float64(4)},
+			wantTokens:      implementerTokens(float64(1), float64(3), float64(7), float64(4)),
 		},
 		{
 			name: "that might not repeat uses up the Attempts",
 			attempts: []fakeAttempt{
-				{err: &driver.RetryableError{Err: errors.New("API Error: 529 Overloaded")}, tokens: &driver.Tokens{Input: 3, Output: 1}},
-				{err: &driver.RetryableError{Err: errors.New("API Error: 529 Overloaded")}, tokens: &driver.Tokens{Input: 5, Output: 2}},
-				{err: &driver.RetryableError{Err: errors.New("API Error: 529 Overloaded")}, tokens: &driver.Tokens{Input: 7, Output: 3}},
+				{err: &driver.RetryableError{Err: errors.New("API Error: 529 Overloaded")}, tokens: cachedTokens(1, 2, 3, 1)},
+				{err: &driver.RetryableError{Err: errors.New("API Error: 529 Overloaded")}, tokens: cachedTokens(2, 3, 4, 2)},
+				{err: &driver.RetryableError{Err: errors.New("API Error: 529 Overloaded")}, tokens: cachedTokens(3, 4, 5, 3)},
 			},
 			wantInvocations: 3,
 			wantAttempts:    []map[string]any{failedAttempt(1, "runtime"), failedAttempt(2, "runtime"), failedAttempt(3, "runtime")},
-			wantTokens:      map[string]any{"input": float64(15), "output": float64(6)},
+			wantTokens:      implementerTokens(float64(6), float64(9), float64(12), float64(6)),
 		},
 	}
 	for _, tt := range tests {
@@ -258,10 +293,7 @@ func TestRun_RunSummaryRecordsAFailureOfTheRuntime(t *testing.T) {
 			data := runSummaryJSON(t, env)
 			require.Equal(t, tt.wantAttempts, data.Attempts)
 			require.Equal(t, []map[string]any{{"stage": "implementation", "cause": "runtime"}}, data.Exits)
-			require.Equal(t, map[string]any{
-				"role": "implementer", "runtime": "claude", "model": "claude-opus-5-5",
-				"input": tt.wantTokens["input"], "output": tt.wantTokens["output"],
-			}, data.Tokens[0], "the tokens of an Attempt that failed in the runtime count")
+			require.Equal(t, tt.wantTokens, data.Tokens[0], "the tokens of an Attempt that failed in the runtime count")
 		})
 	}
 }
@@ -284,7 +316,7 @@ func TestRun_KeepsTheAuditOfEachAttempt(t *testing.T) {
 	t.Parallel()
 	env := newPreflightEnv(t)
 	env.runtime.script(driver.RoleImplementer,
-		fakeAttempt{edits: featureEdits, report: doneReport, tokens: &driver.Tokens{Input: 10, Output: 5}})
+		fakeAttempt{edits: featureEdits, report: doneReport, tokens: cachedTokens(10, 20, 30, 5)})
 
 	err := driver.Run(t.Context(), env.opts)
 
@@ -298,7 +330,7 @@ func TestRun_KeepsTheAuditOfEachAttempt(t *testing.T) {
 	}
 	require.Equal(t, env.runtime.received(driver.RoleImplementer)[0].Brief, read("brief.md"))
 	require.Equal(t, doneReport, read("report.json"))
-	require.JSONEq(t, `{"input": 10, "output": 5}`, read("tokens.json"))
+	require.JSONEq(t, `{"uncached_input": 10, "cache_write": 20, "cache_read": 30, "output": 5}`, read("tokens.json"))
 	gateLog := read(filepath.Join("gate", "factory-gate.log"))
 	require.Contains(t, gateLog, "check: verde", "the Gate is make factory-gate, with what the Makefile runs inside")
 	require.Contains(t, gateLog, "test-integration: verde")

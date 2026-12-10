@@ -60,3 +60,12 @@ El HumanEngineer retiró la v1 completa sin esperar los tres **Runs** de la deci
 
 - Los adapters de Antigravity y Codex siguen pendientes. Hasta que existan, la factory corre solo con Claude Code.
 - No queda ningún camino alternativo si el **Driver** falla: el issue se implementa fuera de la factory.
+
+## Actualización (2026-12-10): los tokens de entrada se miden por tipo
+
+La decisión 11 calcula el costo como «el total de tokens dividido por los PRs mergeados». Ese total juntaba en la entrada tres tipos de tokens que se cobran muy distinto: los nuevos, los que escriben el cache y los que se leen del cache. Un **Atomic Agent** que trabaja muchos turnos vuelve a mandar el contexto entero en cada uno, y casi todo sale del cache: en los 14 **Runs** con transcript local (#110 a #164), la entrada se reparte en 94,7 % de lectura de cache, 5,0 % de escritura de cache y 0,3 % de tokens nuevos. Con la entrada sumada no se sabe si un **Run** fue caro por trabajo nuevo o por releer el mismo contexto, y un costo que trata los tres tipos como iguales no tiene relación con el real.
+
+- El seam de runtime, el `tokens.json` de cada **Attempt**, el **Run Summary** y el **Dashboard** llevan la entrada separada en nuevos, escritura de cache y lectura de cache, además de la salida. Un runtime que no separa el cache registra toda la entrada como nuevos y el cache sin dato.
+- El total de entrada deja de guardarse: quien lo necesite lo calcula.
+- El costo de la decisión 11 se calcula con cada tipo de entrada por separado, y sigue siendo por runtime y por modelo.
+- Los **Run Summaries** anteriores no se reconstruyen desde `.factory/`, porque el **Driver** no lo lee para medir (decisión 5). En un **Resume**, su entrada queda sin dato, con un aviso, y la salida se conserva.

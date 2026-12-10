@@ -330,6 +330,25 @@ func TestResume_RunSummaryStartsOverIfThePreviousOneCannotBeRead(t *testing.T) {
 	require.Equal(t, 0, resumeSummaryOf(t, env).Resumes)
 }
 
+func TestResume_ReadsARunSummaryWithoutTheSplitOfTheInput(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.runtime.script(driver.RoleImplementer, fakeAttempt{edits: featureEdits, report: doneReport, tokens: cachedTokens(5, 6, 7, 8)})
+	// The Run Summary of a Driver that added up the whole input in input.
+	legacy := summaryMarker + "\n```json\n" + `{"mode":"direct","issue":42,"started_at":"2026-12-09T10:00:00Z","tokens":[` +
+		`{"role":"implementer","runtime":"claude","model":"claude-opus-5-5","input":1000,"output":200}]}` + "\n```\n"
+	require.NoError(t, env.github.UpsertComment(t.Context(), issueNumber, summaryMarker, legacy))
+
+	require.NoError(t, driver.Run(t.Context(), env.opts), "the measurement is never a Gate")
+
+	summary := runSummaryJSON(t, env)
+	require.Equal(t, implementerTokens(nil, nil, nil, float64(208)), summary.Tokens[0],
+		"the three kinds of input in null, the output kept and added up")
+	require.Contains(t, summary.Warnings,
+		"el Run Summary anterior no separaba el cache: los tokens de entrada de este Run quedan incompletos, en null")
+	require.Equal(t, 1, resumeSummaryOf(t, env).Resumes, "accumulates the previous Run Summary")
+}
+
 // TestResume_TheOpenQuestionsOfThePRDoNotDependOnTheRunSummary resumes a
 // Breakdown with a ticket in needs-info whose previous Run Summary cannot be
 // read: the pull request still lists the ticket in its open questions.
@@ -428,7 +447,7 @@ func TestResume_KeepsTheAuditOfEveryInvocation(t *testing.T) {
 				require.NoError(t, env.github.UpsertComment(t.Context(), issueNumber, summaryMarker, summaryMarker+"\nroto, sin JSON"))
 			}
 			freshRuntime(env).script(driver.RoleImplementer,
-				fakeAttempt{edits: featureEdits, report: doneReport, tokens: &driver.Tokens{Input: 7, Output: 1}})
+				fakeAttempt{edits: featureEdits, report: doneReport, tokens: cachedTokens(7, 0, 0, 1)})
 
 			require.NoError(t, driver.Run(t.Context(), env.opts))
 
@@ -442,7 +461,7 @@ func TestResume_KeepsTheAuditOfEveryInvocation(t *testing.T) {
 				require.Equal(t, content, second[path], "the Resume keeps %s of the first invocation", path)
 			}
 			resumed := filepath.Join("attempts", "resume-1", "implementation-1")
-			require.JSONEq(t, `{"input": 7, "output": 1}`, second[filepath.Join(resumed, "tokens.json")],
+			require.JSONEq(t, `{"uncached_input": 7, "cache_write": 0, "cache_read": 0, "output": 1}`, second[filepath.Join(resumed, "tokens.json")],
 				"the Resume writes its Attempt in a folder of its own")
 			require.Equal(t, doneReport, second[filepath.Join(resumed, "report.json")])
 			require.Contains(t, second, filepath.Join("preflight", "2", "factory-gate.log"), "the preflight of the Resume has a folder of its own")

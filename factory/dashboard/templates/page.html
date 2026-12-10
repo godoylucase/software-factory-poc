@@ -103,12 +103,12 @@
 
 <h2>Línea de tiempo</h2>
 {{with .Timeline -}}
-<p class="run-total">Run: tiempo <span class="run-time mono">{{.Time}}</span> · tokens (entrada / salida) <span class="run-tokens mono">{{.Tokens}}</span></p>
+<p class="run-total">Run: tiempo <span class="run-time mono">{{.Time}}</span> · tokens (nuevos / escritura de cache / lectura de cache / salida) <span class="run-tokens mono">{{.Tokens}}</span></p>
 {{range .Resumes -}}
 <h3 class="resume">Resume <span class="mono">{{.Number}}</span></h3>
 <table class="timeline">
 <thead>
-<tr><th>Stage</th><th>Role</th><th>ticket</th><th>Attempt</th><th>resultado</th><th>causa</th><th>tiempo</th><th>tokens (entrada / salida)</th></tr>
+<tr><th>Stage</th><th>Role</th><th>ticket</th><th>Attempt</th><th>resultado</th><th>causa</th><th>tiempo</th><th>tokens (nuevos / escritura de cache / lectura de cache / salida)</th></tr>
 </thead>
 <tbody>
 {{- $resume := .Number}}

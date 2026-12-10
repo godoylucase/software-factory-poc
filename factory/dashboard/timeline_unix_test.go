@@ -106,13 +106,15 @@ func twoResumes(t *testing.T, repo string) {
 		ended("pr", "pr_writer", 42, 1, 1, "ok", ""),
 		prReady,
 	)
-	writeAudit(t, repo, 42, "attempts/resume-0/implementation-1/tokens.json", `{"input":1000,"output":200}`)
+	writeAudit(t, repo, 42, "attempts/resume-0/implementation-1/tokens.json", `{"uncached_input":10,"cache_write":90,"cache_read":900,"output":200}`)
 	writeAudit(t, repo, 42, "attempts/resume-0/implementation-2/tokens.json", `null`)
+	// The tokens.json of a previous Driver, with the whole input in input.
 	writeAudit(t, repo, 42, "attempts/resume-0/review-reviewer-1/tokens.json", `{"input":50,"output":20}`)
 	writeAudit(t, repo, 42, "attempts/resume-0/review-reviewer-1/report.json", reviewerReport)
 	writeAudit(t, repo, 42, "attempts/resume-0/review-implementer-1/brief.md", "el Brief")
 	writeAudit(t, repo, 42, "attempts/resume-0/pr/gate/factory-gate.log", "ok")
-	writeAudit(t, repo, 42, "attempts/resume-1/pr-pr_writer-1/tokens.json", `{"input":10,"output":5}`)
+	// The tokens.json of a runtime that does not report the cache.
+	writeAudit(t, repo, 42, "attempts/resume-1/pr-pr_writer-1/tokens.json", `{"uncached_input":10,"cache_write":null,"cache_read":null,"output":5}`)
 }
 
 func TestHandler_ShowsTheAttemptsOfEveryResumeInOrder(t *testing.T) {
@@ -125,14 +127,14 @@ func TestHandler_ShowsTheAttemptsOfEveryResumeInOrder(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, status)
 	require.Equal(t, []string{
-		"0 | implementation | Implementer | #42 | 1 | failed | gate | 1s | 1000 / 200",
+		"0 | implementation | Implementer | #42 | 1 | failed | gate | 1s | 10 / 90 / 900 / 200",
 		"0 | implementation | Implementer | #42 | 2 | ok | — | 1s | sin datos",
-		"0 | review | Reviewer | #42 | 1 | ok | — | 1s | 50 / 20",
+		"0 | review | Reviewer | #42 | 1 | ok | — | 1s | sin datos / sin datos / sin datos / 20",
 		"0 | Reviewer → 2 Findings → Implementer",
 		"0 | review | Implementer | #42 | 1 | failed | timeout | 2s | sin datos",
 		"0 | pr | — | #42 | Gate | sin datos | — | sin datos | —",
 		"1 | Implementer → sin datos → PR Writer",
-		"1 | pr | PR Writer | #42 | 1 | ok | — | 1s | 10 / 5",
+		"1 | pr | PR Writer | #42 | 1 | ok | — | 1s | 10 / sin datos / sin datos / 5",
 	}, timeline(t, body))
 	require.Contains(t, body, `Resume <span class="mono">0</span>`)
 	require.Contains(t, body, `Resume <span class="mono">1</span>`)
@@ -190,24 +192,37 @@ func TestHandler_ShowsTheTimeAndTheTokensOfTheRunFromTheRunSummary(t *testing.T)
 	}{
 		"a Run with its pull request ready": {
 			summary: `{"mode":"direct","issue":42,"started_at":"2026-12-09T10:00:00Z","wall_clock_seconds":3725,"tokens":[
-			  {"role":"implementer","runtime":"claude","model":"m","input":1000,"output":200},
-			  {"role":"reviewer","runtime":"claude","model":"m","input":50,"output":20},
-			  {"role":"pr_writer","runtime":"claude","model":"m","input":10,"output":5}]}`,
+			  {"role":"implementer","runtime":"claude","model":"m","uncached_input":10,"cache_write":90,"cache_read":900,"output":200},
+			  {"role":"reviewer","runtime":"claude","model":"m","uncached_input":5,"cache_write":5,"cache_read":40,"output":20},
+			  {"role":"pr_writer","runtime":"claude","model":"m","uncached_input":10,"cache_write":0,"cache_read":0,"output":5}]}`,
 			wantTime:  "1h 02m 05s",
-			wantSpent: "1060 / 225",
+			wantSpent: "25 / 95 / 940 / 225",
 		},
 		"a Role whose tokens the runtime did not report": {
 			summary: `{"mode":"direct","issue":42,"started_at":"2026-12-09T10:00:00Z","wall_clock_seconds":59,"tokens":[
-			  {"role":"implementer","runtime":"claude","model":"m","input":null,"output":null},
-			  {"role":"reviewer","runtime":"claude","model":"m","input":50,"output":20}]}`,
+			  {"role":"implementer","runtime":"claude","model":"m","uncached_input":null,"cache_write":null,"cache_read":null,"output":null},
+			  {"role":"reviewer","runtime":"claude","model":"m","uncached_input":5,"cache_write":5,"cache_read":40,"output":20}]}`,
 			wantTime:  "59s",
-			wantSpent: "sin datos",
+			wantSpent: "sin datos / sin datos / sin datos / sin datos",
+		},
+		"a Role whose cache the runtime did not report": {
+			summary: `{"mode":"direct","issue":42,"started_at":"2026-12-09T10:00:00Z","wall_clock_seconds":59,"tokens":[
+			  {"role":"implementer","runtime":"claude","model":"m","uncached_input":7,"cache_write":null,"cache_read":null,"output":3},
+			  {"role":"reviewer","runtime":"claude","model":"m","uncached_input":5,"cache_write":5,"cache_read":40,"output":20}]}`,
+			wantTime:  "59s",
+			wantSpent: "12 / sin datos / sin datos / 23",
+		},
+		"a Run Summary of a previous Driver, with the whole input in input": {
+			summary: `{"mode":"direct","issue":42,"started_at":"2026-12-09T10:00:00Z","wall_clock_seconds":59,"tokens":[
+			  {"role":"implementer","runtime":"claude","model":"m","input":1000,"output":200}]}`,
+			wantTime:  "59s",
+			wantSpent: "sin datos / sin datos / sin datos / 200",
 		},
 		"a Run without its pull request ready yet": {
 			summary: `{"mode":"direct","issue":42,"started_at":"2026-12-09T10:00:00Z","wall_clock_seconds":null,"tokens":[
-			  {"role":"implementer","runtime":"claude","model":"m","input":7,"output":3}]}`,
+			  {"role":"implementer","runtime":"claude","model":"m","uncached_input":7,"cache_write":1,"cache_read":2,"output":3}]}`,
 			wantTime:  "14s hasta el último evento",
-			wantSpent: "7 / 3",
+			wantSpent: "7 / 1 / 2 / 3",
 		},
 	}
 	for name, tt := range tests {
@@ -272,7 +287,7 @@ func TestHandler_ShowsTheAttemptsOfAnOldFolderWithWhatItCanRead(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, status)
 	require.Equal(t, []string{
-		"0 | implementation | Implementer | #11 | 1 | sin datos | — | sin datos | 4 / 2",
+		"0 | implementation | Implementer | #11 | 1 | sin datos | — | sin datos | sin datos / sin datos / sin datos / 2",
 		"0 | implementation | Implementer | #12 | 1 | failed | schema | sin datos | sin datos",
 		"0 | integration | — | #11 | Gate | sin datos | — | sin datos | —",
 		"0 | Implementer → sin datos → Implementer",
@@ -475,20 +490,21 @@ func TestHandler_AddsUpTheTokensOfEveryAttemptBeforeTheRunSummaryCatchesUp(t *te
 		began("implementation", "implementer", 42, 2, 1),
 		ended("implementation", "implementer", 42, 2, 1, "ok", ""),
 	)
-	writeAudit(t, repo, 42, "attempts/resume-0/implementation-1/tokens.json", `{"input":1000,"output":200}`)
-	writeAudit(t, repo, 42, "attempts/resume-1/implementation-2/tokens.json", `{"input":10,"output":5}`)
+	writeAudit(t, repo, 42, "attempts/resume-0/implementation-1/tokens.json", `{"uncached_input":10,"cache_write":90,"cache_read":900,"output":200}`)
+	writeAudit(t, repo, 42, "attempts/resume-1/implementation-2/tokens.json", `{"uncached_input":1,"cache_write":null,"cache_read":null,"output":5}`)
 	writeAudit(t, repo, 42, "attempts/resume-0/pr/gate/factory-gate.log", "ok")
 	gh := newFakeGitHub()
 	gh.issue(driver.Issue{Number: 42, Labels: ready})
 	// The Run Summary of the first start: the second one has not left yet.
 	gh.comment(42, runSummary(`{"mode":"direct","issue":42,"started_at":"2026-12-09T10:00:00Z","wall_clock_seconds":null,"tokens":[
-	  {"role":"implementer","runtime":"claude","model":"m","input":1000,"output":200}]}`))
+	  {"role":"implementer","runtime":"claude","model":"m","uncached_input":10,"cache_write":90,"cache_read":900,"output":200}]}`))
 	srv := newServerWith(t, repo, gh)
 
 	_, body := get(t, srv, "/issues/42", nil)
 
-	require.Equal(t, "1010 / 205", runTotal(t, body)[1],
-		"the tokens.json of every Attempt, the ones of the start after the Run Summary included; a Gate outside an Attempt has none")
+	require.Equal(t, "11 / sin datos / sin datos / 205", runTotal(t, body)[1],
+		"the tokens.json of every Attempt, the ones of the start after the Run Summary included; a Gate outside an Attempt has none; "+
+			"only the columns some Attempt lacks are unknown")
 }
 
 func TestHandler_ShowsTheTokensOfTheRunWithoutTheRunSummary(t *testing.T) {
@@ -499,5 +515,6 @@ func TestHandler_ShowsTheTokensOfTheRunWithoutTheRunSummary(t *testing.T) {
 
 	_, body := get(t, srv, "/issues/42", nil)
 
-	require.Equal(t, "7 / 3", runTotal(t, body)[1])
+	require.Equal(t, "sin datos / sin datos / sin datos / 3", runTotal(t, body)[1],
+		"a tokens.json of a previous Driver, with the whole input in input, has no split input")
 }

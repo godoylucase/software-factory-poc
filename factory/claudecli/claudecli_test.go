@@ -36,6 +36,11 @@ const successOutput = `{"type":"system","subtype":"init","session_id":"s"}` + "\
 	successResult + "\n" +
 	`{"type":"system","subtype":"hook_response"}` + "\n"
 
+// tokens are the tokens of an Attempt whose runtime reports the cache.
+func tokens(uncached, cacheWrite, cacheRead, output int) *driver.Tokens {
+	return &driver.Tokens{UncachedInput: uncached, CacheWrite: &cacheWrite, CacheRead: &cacheRead, Output: output}
+}
+
 // lines is a transcript that records what it receives.
 type lines struct {
 	mu  sync.Mutex
@@ -175,8 +180,8 @@ func TestRuntime_Invoke_ReadsTheReportAndTheTokens(t *testing.T) {
 
 	require.NoError(t, err)
 	require.JSONEq(t, `{"status":"done","summary":"listo"}`, string(res.Report), "the structured output is the Report")
-	require.Equal(t, &driver.Tokens{Input: 1106, Output: 128}, res.Tokens,
-		"the input tokens add up the uncached, cache creation and cache read tokens")
+	require.Equal(t, tokens(6, 100, 1000, 128), res.Tokens,
+		"the uncached, cache creation and cache read tokens, each on its own")
 }
 
 func TestRuntime_Invoke_WritesEveryEventInTheTranscript(t *testing.T) {
@@ -238,7 +243,7 @@ func TestRuntime_Invoke_TheLastResultEventCounts(t *testing.T) {
 
 	require.NoError(t, err)
 	require.JSONEq(t, `{"status":"done","summary":"listo"}`, string(res.Report))
-	require.Equal(t, &driver.Tokens{Input: 1106, Output: 128}, res.Tokens)
+	require.Equal(t, tokens(6, 100, 1000, 128), res.Tokens)
 }
 
 func TestRuntime_Invoke_AResultInProseDoesNotHideAnEarlierStructuredOutput(t *testing.T) {
@@ -256,7 +261,7 @@ func TestRuntime_Invoke_AResultInProseDoesNotHideAnEarlierStructuredOutput(t *te
 	require.NoError(t, err)
 	require.JSONEq(t, `{"status":"done","summary":"listo"}`, string(res.Report),
 		"the last structured output is the Report, not the prose of a later result")
-	require.Equal(t, &driver.Tokens{Input: 3, Output: 4}, res.Tokens, "the tokens are still those of the last result")
+	require.Equal(t, tokens(3, 0, 0, 4), res.Tokens, "the tokens are still those of the last result")
 }
 
 // modelUsageResult is a result event of claude 2.1.319 for an Attempt whose
@@ -276,8 +281,8 @@ func TestRuntime_Invoke_TheTokensAddUpEveryModelOfTheInvocation(t *testing.T) {
 	res, err := newRuntime(f).Invoke(t.Context(), invocation(t, driver.RoleImplementer))
 
 	require.NoError(t, err)
-	require.Equal(t, &driver.Tokens{Input: 10 + 3000 + 400 + 5 + 60, Output: 200 + 7}, res.Tokens,
-		"modelUsage, subagents included, and not usage")
+	require.Equal(t, tokens(10+5, 400+0, 3000+60, 200+7), res.Tokens,
+		"modelUsage, subagents included, and not usage: each kind of input added up on its own")
 }
 
 func TestRuntime_Invoke_TheModelUsageOfTheLastResultEventCounts(t *testing.T) {
@@ -291,7 +296,7 @@ func TestRuntime_Invoke_TheModelUsageOfTheLastResultEventCounts(t *testing.T) {
 	res, err := newRuntime(f).Invoke(t.Context(), invocation(t, driver.RoleImplementer))
 
 	require.NoError(t, err)
-	require.Equal(t, &driver.Tokens{Input: 3475, Output: 207}, res.Tokens,
+	require.Equal(t, tokens(15, 400, 3060, 207), res.Tokens,
 		"the last modelUsage already carries the whole invocation: the earlier one does not add up")
 }
 
@@ -316,7 +321,7 @@ func TestRuntime_Invoke_WithoutModelUsageTheTokensComeFromUsage(t *testing.T) {
 			res, err := newRuntime(f).Invoke(t.Context(), invocation(t, driver.RoleImplementer))
 
 			require.NoError(t, err)
-			require.Equal(t, &driver.Tokens{Input: 1106, Output: 128}, res.Tokens)
+			require.Equal(t, tokens(6, 100, 1000, 128), res.Tokens)
 		})
 	}
 }
@@ -441,7 +446,7 @@ func TestRuntime_Invoke_WithoutStructuredOutputTheResultIsTheReport(t *testing.T
 
 			require.NoError(t, err, "a Report out of schema is not an error of the adapter: the Driver validates it")
 			require.Equal(t, tt.wantReport, string(res.Report))
-			require.Equal(t, &driver.Tokens{Input: 1, Output: 2}, res.Tokens)
+			require.Equal(t, tokens(1, 0, 0, 2), res.Tokens)
 		})
 	}
 }
@@ -528,21 +533,21 @@ func TestRuntime_Invoke_ReturnsTheErrorsOfTheExecutable(t *testing.T) {
 				`"result":"There's an issue with the selected model (claude-nope).","usage":{"input_tokens":0,"output_tokens":0}}`,
 			exit:       1,
 			wantMsg:    []string{"404", "There's an issue with the selected model (claude-nope).", "exit status 1"},
-			wantTokens: &driver.Tokens{},
+			wantTokens: tokens(0, 0, 0, 0),
 		},
 		{
 			name:       "an API error 400",
 			stdout:     `{"type":"result","subtype":"success","is_error":true,"api_error_status":400,"result":"Bad request","usage":{"input_tokens":1,"output_tokens":2}}`,
 			exit:       1,
 			wantMsg:    []string{"400", "Bad request", "exit status 1"},
-			wantTokens: &driver.Tokens{Input: 1, Output: 2},
+			wantTokens: tokens(1, 0, 0, 2),
 		},
 		{
 			name:       "an API error 499",
 			stdout:     `{"type":"result","subtype":"success","is_error":true,"api_error_status":499,"result":"Client closed","usage":{"input_tokens":2,"output_tokens":3}}`,
 			exit:       1,
 			wantMsg:    []string{"499", "Client closed", "exit status 1"},
-			wantTokens: &driver.Tokens{Input: 2, Output: 3},
+			wantTokens: tokens(2, 0, 0, 3),
 		},
 		{
 			name:       "an API error 500",
@@ -550,14 +555,14 @@ func TestRuntime_Invoke_ReturnsTheErrorsOfTheExecutable(t *testing.T) {
 			exit:       1,
 			wantMsg:    []string{"500", "Internal error", "exit status 1"},
 			wantRetry:  true,
-			wantTokens: &driver.Tokens{Input: 4, Output: 5},
+			wantTokens: tokens(4, 0, 0, 5),
 		},
 		{
 			name:       "an API error 401",
 			stdout:     `{"type":"result","subtype":"success","is_error":true,"api_error_status":401,"result":"Invalid API key","usage":{"input_tokens":1,"output_tokens":2}}`,
 			exit:       1,
 			wantMsg:    []string{"401", "Invalid API key"},
-			wantTokens: &driver.Tokens{Input: 1, Output: 2},
+			wantTokens: tokens(1, 0, 0, 2),
 		},
 		{
 			name:       "an API error 408",
@@ -565,7 +570,7 @@ func TestRuntime_Invoke_ReturnsTheErrorsOfTheExecutable(t *testing.T) {
 			exit:       1,
 			wantMsg:    []string{"408", "Request timeout"},
 			wantRetry:  true,
-			wantTokens: &driver.Tokens{Input: 1, Output: 2},
+			wantTokens: tokens(1, 0, 0, 2),
 		},
 		{
 			name:       "an API error 429",
@@ -573,7 +578,7 @@ func TestRuntime_Invoke_ReturnsTheErrorsOfTheExecutable(t *testing.T) {
 			exit:       1,
 			wantMsg:    []string{"429", "Rate limited"},
 			wantRetry:  true,
-			wantTokens: &driver.Tokens{Input: 3, Output: 4},
+			wantTokens: tokens(3, 0, 0, 4),
 		},
 		{
 			name:       "an API error 5xx",
@@ -581,14 +586,14 @@ func TestRuntime_Invoke_ReturnsTheErrorsOfTheExecutable(t *testing.T) {
 			exit:       1,
 			wantMsg:    []string{"529", "Overloaded"},
 			wantRetry:  true,
-			wantTokens: &driver.Tokens{Input: 5, Output: 6},
+			wantTokens: tokens(5, 0, 0, 6),
 		},
 		{
 			name:       "an error without status",
 			stdout:     `{"type":"result","subtype":"error_max_turns","is_error":true,"result":"Reached max turns","usage":{"input_tokens":1,"output_tokens":2}}`,
 			wantMsg:    []string{"error_max_turns", "Reached max turns"},
 			wantRetry:  true,
-			wantTokens: &driver.Tokens{Input: 1, Output: 2},
+			wantTokens: tokens(1, 0, 0, 2),
 		},
 		{
 			name:       "a non-zero exit code with a JSON output",
@@ -596,7 +601,7 @@ func TestRuntime_Invoke_ReturnsTheErrorsOfTheExecutable(t *testing.T) {
 			exit:       2,
 			wantMsg:    []string{"exit status 2"},
 			wantRetry:  true,
-			wantTokens: &driver.Tokens{Input: 1106, Output: 128},
+			wantTokens: tokens(6, 100, 1000, 128),
 		},
 		{
 			name: "an error with modelUsage",
@@ -606,7 +611,7 @@ func TestRuntime_Invoke_ReturnsTheErrorsOfTheExecutable(t *testing.T) {
 				`"claude-haiku-5-5":{"inputTokens":8,"outputTokens":1,"cacheReadInputTokens":0,"cacheCreationInputTokens":0}}}`,
 			wantMsg:    []string{"error_max_turns", "Reached max turns"},
 			wantRetry:  true,
-			wantTokens: &driver.Tokens{Input: 608, Output: 5},
+			wantTokens: tokens(30+8, 70, 500, 5),
 		},
 		{
 			// claude 2.1.319 with a model that does not exist.
@@ -615,7 +620,7 @@ func TestRuntime_Invoke_ReturnsTheErrorsOfTheExecutable(t *testing.T) {
 				`"result":"There's an issue with the selected model (claude-nope).","usage":{"input_tokens":0,"output_tokens":0},"modelUsage":{}}`,
 			exit:       1,
 			wantMsg:    []string{"404"},
-			wantTokens: &driver.Tokens{},
+			wantTokens: tokens(0, 0, 0, 0),
 		},
 		{
 			name:      "an error without usage",

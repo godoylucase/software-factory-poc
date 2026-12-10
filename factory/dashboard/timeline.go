@@ -111,11 +111,8 @@ type summaryData struct {
 		Resume int `json:"resume"`
 		findingData
 	} `json:"review_findings"`
-	Tokens []struct {
-		Input  *int `json:"input"`
-		Output *int `json:"output"`
-	} `json:"tokens"`
-	WallClockSeconds *int64 `json:"wall_clock_seconds"`
+	Tokens           []driver.TokenCounts `json:"tokens"`
+	WallClockSeconds *int64               `json:"wall_clock_seconds"`
 }
 
 // findingData is a Finding as the Report of the Reviewer and the Run Summary
@@ -606,6 +603,25 @@ func timelineAttempt(r *attemptRow, alive bool) *TimelineAttempt {
 	return a
 }
 
+// showTokens is t as the page shows it: uncached / cache write / cache read /
+// output, with unknown for a count it does not know.
+func showTokens(t driver.TokenCounts) string {
+	counts := []*int{t.UncachedInput, t.CacheWrite, t.CacheRead, t.Output}
+	shown := make([]string, len(counts))
+	for i, n := range counts {
+		shown[i] = unknown
+		if n != nil {
+			shown[i] = strconv.Itoa(*n)
+		}
+	}
+	return strings.Join(shown, " / ")
+}
+
+// zeroTokens returns the counts with every count known and 0.
+func zeroTokens() driver.TokenCounts {
+	return driver.TokenCounts{UncachedInput: new(int), CacheWrite: new(int), CacheRead: new(int), Output: new(int)}
+}
+
 // attemptTokens are the tokens of tokens.json in dir as the page shows them:
 // unknown if it is missing, cannot be read or is null.
 func attemptTokens(dir string) string {
@@ -613,12 +629,12 @@ func attemptTokens(dir string) string {
 	if tokens == nil {
 		return unknown
 	}
-	return formatTokens(tokens.Input, tokens.Output)
+	return showTokens(*tokens)
 }
 
 // readTokens are the tokens of tokens.json in dir; nil if it is missing,
 // cannot be read or is null.
-func readTokens(dir string) *driver.Tokens {
+func readTokens(dir string) *driver.TokenCounts {
 	if dir == "" {
 		return nil
 	}
@@ -626,7 +642,7 @@ func readTokens(dir string) *driver.Tokens {
 	if err != nil {
 		return nil
 	}
-	var tokens *driver.Tokens
+	var tokens *driver.TokenCounts
 	if json.Unmarshal(raw, &tokens) != nil {
 		return nil
 	}
@@ -637,9 +653,10 @@ func readTokens(dir string) *driver.Tokens {
 // an Attempt as it ends, and the Run Summary only as it leaves: so they are
 // the sum of the tokens.json of every Attempt of rows that ended, if every
 // one has them, followed by «hasta ahora» while one runs. Otherwise, as an
-// old folder may not have them, they are the sum of the Run Summary.
+// old folder may not have them, they are the sum of the Run Summary. Either
+// way, a count is unknown when some Attempt or Role does not know it.
 func runTokens(rows map[attemptKey]*attemptRow, summary *summaryData, alive bool) string {
-	var in, out int
+	sum := zeroTokens()
 	complete, running := false, false
 	for _, r := range rows {
 		if r.key.attempt == 0 {
@@ -654,36 +671,29 @@ func runTokens(rows map[attemptKey]*attemptRow, summary *summaryData, alive bool
 			complete = false
 			break
 		}
-		in, out, complete = in+t.Input, out+t.Output, true
+		sum, complete = sum.Add(*t), true
 	}
 	switch {
 	case complete && running:
-		return formatTokens(in, out) + " hasta ahora"
+		return showTokens(sum) + " hasta ahora"
 	case complete:
-		return formatTokens(in, out)
+		return showTokens(sum)
 	}
 	return summaryTokens(summary)
 }
 
 // summaryTokens are the tokens of the Run Summary, the sum of every Role:
-// unknown without it, without Roles or with a Role in null.
+// unknown without it or without Roles, and each count unknown when some Role
+// has it in null.
 func summaryTokens(summary *summaryData) string {
 	if summary == nil || len(summary.Tokens) == 0 {
 		return unknown
 	}
-	var in, out int
+	sum := zeroTokens()
 	for _, t := range summary.Tokens {
-		if t.Input == nil || t.Output == nil {
-			return unknown
-		}
-		in += *t.Input
-		out += *t.Output
+		sum = sum.Add(t)
 	}
-	return formatTokens(in, out)
-}
-
-func formatTokens(in, out int) string {
-	return fmt.Sprintf("%d / %d", in, out)
+	return showTokens(sum)
 }
 
 // runTime is the time of the Run: the wall clock of the Run Summary once

@@ -66,7 +66,8 @@ func (r *run) loadSummary(ctx context.Context, fresh *runSummary) {
 // to accumulate the measurement; if it cannot, it starts over from fresh and
 // returns the warning, because the measurement is never a Gate: only the
 // Resume follows the folders of attempts/ (see claimAudit). The mode and the
-// tickets are the ones of fresh.
+// tickets are the ones of fresh. A previous Run Summary that did not split the
+// input reads with its input in null, with the warning.
 func (r *run) previousSummary(ctx context.Context, fresh *runSummary) (*runSummary, string) {
 	body, ok, err := r.github.FindComment(ctx, r.issue.Number, SummaryMarker)
 	if err == nil && !ok {
@@ -82,6 +83,9 @@ func (r *run) previousSummary(ctx context.Context, fresh *runSummary) (*runSumma
 	}
 	prev.Resumes++
 	prev.Mode, prev.Tickets = fresh.Mode, fresh.Tickets
+	if prev.unsplitTokens() {
+		return prev, "el Run Summary anterior no separaba el cache: los tokens de entrada de este Run quedan incompletos, en null"
+	}
 	return prev, ""
 }
 

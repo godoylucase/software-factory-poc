@@ -19,12 +19,12 @@ func TestRun_EndToEnd(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		env := newPreflightEnv(t)
 		env.runtime.script(driver.RoleImplementer,
-			fakeAttempt{edits: gateRedEdits, report: doneReport, tokens: &driver.Tokens{Input: 80, Output: 8}},
-			fakeAttempt{removals: []string{"fail-test-integration"}, report: doneReport, tokens: &driver.Tokens{Input: 100, Output: 10}},
-			fakeAttempt{edits: fixEdits, report: fixReport, tokens: &driver.Tokens{Input: 50, Output: 5}},
+			fakeAttempt{edits: gateRedEdits, report: doneReport, tokens: cachedTokens(1, 9, 70, 8)},
+			fakeAttempt{removals: []string{"fail-test-integration"}, report: doneReport, tokens: cachedTokens(2, 8, 90, 10)},
+			fakeAttempt{edits: fixEdits, report: fixReport, tokens: cachedTokens(3, 7, 40, 5)},
 		)
-		env.runtime.script(driver.RoleReviewer, fakeAttempt{report: findingsReport, tokens: &driver.Tokens{Input: 30, Output: 3}})
-		env.runtime.script(driver.RolePRWriter, fakeAttempt{report: prWriterWith("feat(driver): agrega feature"), tokens: &driver.Tokens{Input: 20, Output: 2}})
+		env.runtime.script(driver.RoleReviewer, fakeAttempt{report: findingsReport, tokens: cachedTokens(1, 2, 27, 3)})
+		env.runtime.script(driver.RolePRWriter, fakeAttempt{report: prWriterWith("feat(driver): agrega feature"), tokens: cachedTokens(1, 2, 17, 2)})
 		mainHead := strings.TrimSpace(runGit(t, env.repo.remote, "rev-parse", "main"))
 		start := time.Now()
 
@@ -72,10 +72,8 @@ func TestRun_EndToEnd(t *testing.T) {
 			prWritten,
 		}, summary.Attempts)
 		require.Empty(t, summary.Warnings)
-		require.Equal(t, map[string]any{
-			"role": "implementer", "runtime": "claude", "model": "claude-opus-5-5",
-			"input": float64(230), "output": float64(23),
-		}, summary.Tokens[0], "the tokens of every Attempt of the Implementer")
+		require.Equal(t, implementerTokens(float64(6), float64(24), float64(200), float64(23)),
+			summary.Tokens[0], "the tokens of every Attempt of the Implementer")
 		require.Len(t, summary.Tokens, 3)
 		require.Equal(t, map[string]int{"standards": 1, "spec": 1}, reviewSummaryOf(t, env).Findings)
 		resume := resumeSummaryOf(t, env)

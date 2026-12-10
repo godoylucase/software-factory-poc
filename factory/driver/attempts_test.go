@@ -45,7 +45,7 @@ var retryableRuntimeError = fakeAttempt{
 var stoppingRuntimeError = fakeAttempt{
 	edits:  featureEdits,
 	err:    errors.New("claude (implementer): exit status 1: Error: --json-schema is not a valid JSON Schema"),
-	tokens: &driver.Tokens{Input: 11, Output: 4},
+	tokens: cachedTokens(1, 3, 7, 4),
 }
 
 // previousReport heads the Report of the previous Attempt in the Falla

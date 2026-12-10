@@ -94,14 +94,49 @@ type attemptRecord struct {
 }
 
 // roleTokens are the input and output tokens a Role spent in a Run, with the
-// model and the runtime. Input and Output are nil when the runtime did not
-// report the tokens of some Attempt.
+// model and the runtime, the input split as in Tokens. A count is nil when
+// the runtime did not report it in some Attempt.
 type roleTokens struct {
 	Role    Role        `json:"role"`
 	Runtime RuntimeName `json:"runtime"`
 	Model   string      `json:"model"`
-	Input   *int        `json:"input"`
-	Output  *int        `json:"output"`
+	TokenCounts
+	// unsplit says the row comes from a Run Summary of a previous Driver,
+	// which added up the whole input in input: its input reads as null.
+	unsplit bool
+}
+
+// UnmarshalJSON reads a row of tokens, the one of a previous Driver with
+// input and without uncached_input included.
+func (t *roleTokens) UnmarshalJSON(data []byte) error {
+	type plain roleTokens
+	if err := json.Unmarshal(data, (*plain)(t)); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	_, input := fields["input"]
+	_, uncached := fields["uncached_input"]
+	t.unsplit = input && !uncached
+	return nil
+}
+
+// reported says whether some count of t is known.
+func (t *roleTokens) reported() bool {
+	return t.UncachedInput != nil || t.CacheWrite != nil || t.CacheRead != nil || t.Output != nil
+}
+
+// unsplitTokens says whether some row of tokens of s comes from a Run Summary
+// of a previous Driver, which did not split the input.
+func (s *runSummary) unsplitTokens() bool {
+	for _, t := range s.Tokens {
+		if t.unsplit {
+			return true
+		}
+	}
+	return false
 }
 
 // newFindingsCount returns the count of Findings of a new Run Summary: none
@@ -201,7 +236,9 @@ func (e exitRecord) render() string {
 }
 
 // addTokens adds the tokens of Attempt attempt of role in the Resume resume.
-// nil tokens make the totals of role unknown (null), with a warning.
+// Each count adds up on its own. nil tokens make every total of role unknown
+// (null), and a missing cache makes the totals of the cache unknown, each
+// with a warning.
 func (s *runSummary) addTokens(role Role, runtime RuntimeName, model string, resume, attempt int, tokens *Tokens) {
 	i := -1
 	for k, rt := range s.Tokens {
@@ -210,24 +247,28 @@ func (s *runSummary) addTokens(role Role, runtime RuntimeName, model string, res
 		}
 	}
 	if i < 0 {
-		zeroIn, zeroOut := 0, 0
-		s.Tokens = append(s.Tokens, roleTokens{Role: role, Runtime: runtime, Model: model, Input: &zeroIn, Output: &zeroOut})
+		s.Tokens = append(s.Tokens, roleTokens{
+			Role: role, Runtime: runtime, Model: model,
+			TokenCounts: TokenCounts{UncachedInput: new(int), CacheWrite: new(int), CacheRead: new(int), Output: new(int)},
+		})
 		i = len(s.Tokens) - 1
 	}
 	rt := &s.Tokens[i]
 	if tokens == nil {
-		if rt.Input != nil {
+		if rt.reported() {
 			s.Warnings = append(s.Warnings, fmt.Sprintf(
 				"el runtime %s no informó los tokens del Attempt %d del Resume %d del %s: sus tokens quedan en null",
 				runtime, attempt, resume, role))
 		}
-		rt.Input, rt.Output = nil, nil
+		rt.TokenCounts = TokenCounts{}
 		return
 	}
-	if rt.Input != nil {
-		*rt.Input += tokens.Input
-		*rt.Output += tokens.Output
+	if (tokens.CacheWrite == nil && rt.CacheWrite != nil) || (tokens.CacheRead == nil && rt.CacheRead != nil) {
+		s.Warnings = append(s.Warnings, fmt.Sprintf(
+			"el runtime %s no informó el cache del Attempt %d del Resume %d del %s: su escritura y su lectura de cache quedan en null",
+			runtime, attempt, resume, role))
 	}
+	rt.TokenCounts = rt.Add(tokens.Counts())
 }
 
 // render returns the body of the Run Summary comment: the marker, a readable
@@ -290,9 +331,11 @@ func (s *runSummary) render() (string, error) {
 	if len(s.Tokens) == 0 {
 		b.WriteString("Todavía ninguno.\n\n")
 	} else {
-		b.WriteString("| Role | Runtime | Modelo | Entrada | Salida |\n| --- | --- | --- | --- | --- |\n")
+		b.WriteString("| Role | Runtime | Modelo | Nuevos | Escritura de cache | Lectura de cache | Salida |\n" +
+			"| --- | --- | --- | --- | --- | --- | --- |\n")
 		for _, t := range s.Tokens {
-			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s |\n", t.Role, t.Runtime, t.Model, countOrNull(t.Input), countOrNull(t.Output))
+			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %s |\n", t.Role, t.Runtime, t.Model,
+				countOrNull(t.UncachedInput), countOrNull(t.CacheWrite), countOrNull(t.CacheRead), countOrNull(t.Output))
 		}
 		b.WriteString("\n")
 	}
