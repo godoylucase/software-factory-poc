@@ -425,7 +425,7 @@ func TestHandler_GivesTheNextStepOfEveryCauseOfAStop(t *testing.T) {
 				gh.subIssues(42, sub(11, "core", ready), sub(12, "list", []string{"needs-info"}))
 				writeLog(t, other, 42, t0, preflightOK, attemptStarts(12), attemptEnds(12, "ok"), stopped)
 			},
-			text: "contestá las preguntas comentadas en cada sub-issue (si ya hay PR en draft, también están en su sección «Preguntas abiertas»), " +
+			text: "contestá las preguntas comentadas en cada sub-issue (si ya hay PR en draft, su sección «Preguntas abiertas» lista esos tickets), " +
 				"volveles a poner `ready-for-agent` y volvé a correr el comando.",
 			links: []string{"https://github.com/acme/app/issues/12"},
 		},

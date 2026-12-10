@@ -81,57 +81,10 @@ func TestPR_TheDriverWritesThePullRequestAndMarksItReady(t *testing.T) {
 	require.Contains(t, string(log), "check: verde")
 }
 
-// evidenceOf is the Evidence section of body: from its heading to the Merge
-// Danger.
-func evidenceOf(t *testing.T, body string) string {
-	t.Helper()
-	start := strings.Index(body, "## Evidence")
-	end := strings.Index(body, "## Merge Danger")
-	require.GreaterOrEqual(t, start, 0, body)
-	require.Less(t, start, end, body)
-	return body[start:end]
-}
-
-func TestPR_TheBodyHasEachHeadingOnce(t *testing.T) {
-	t.Parallel()
-	env := newPreflightEnv(t)
-	env.runtime.script(driver.RoleImplementer, implementationDone)
-	env.runtime.script(driver.RolePRWriter, fakeAttempt{report: `{
-  "status": "done",
-  "title": "feat: agrega feature",
-  "summary": "## Summary\n\nAgrega **feature.go**.\n\n### Detalle\n\nUn subtítulo propio.",
-  "evidence": "## Evidence\n\n- ` + "`feature_test.go`" + ` cubre el caso nuevo.",
-  "merge_danger": "## Merge Danger\n\nRun devuelve un error nuevo."
-}`})
-
-	require.NoError(t, driver.Run(t.Context(), env.opts))
-
-	body := runPullRequest(t, env).Body
-	for _, heading := range []string{"## Summary", "## Evidence", "## Merge Danger"} {
-		require.Equal(t, 1, strings.Count(body, heading), "%s once in\n%s", heading, body)
-	}
-	require.Contains(t, body, "## Summary\n\nAgrega **feature.go**.\n\n### Detalle\n\nUn subtítulo propio.", "keeps the other headings")
-	require.Contains(t, body, "## Evidence\n\n- `feature_test.go` cubre el caso nuevo.")
-	require.Contains(t, body, "## Merge Danger\n\nRun devuelve un error nuevo.")
-}
-
-func TestPR_TheEvidenceNamesFactoryGateGreen(t *testing.T) {
-	t.Parallel()
-	env := newPreflightEnv(t)
-	env.runtime.script(driver.RoleImplementer, implementationDone)
-	env.runtime.script(driver.RolePRWriter, fakeAttempt{report: prWriterReport})
-
-	require.NoError(t, driver.Run(t.Context(), env.opts))
-
-	pr := runPullRequest(t, env)
-	require.False(t, pr.Draft)
-	evidence := evidenceOf(t, pr.Body)
-	require.Contains(t, evidence, "- `feature_test.go` cubre el caso nuevo.", "keeps what the PR Writer wrote")
-	require.Contains(t, evidence, "El **Gate** final del **Driver** quedó en verde: `make factory-gate`.")
-	require.NotContains(t, evidence, "`make check`", "the targets inside factory-gate are the client's")
-}
-
-func TestPR_WithTheFinalGateRedTheBodyDoesNotClaimItIsGreen(t *testing.T) {
+// TestPR_WithTheFinalGateRedThePullRequestStaysInDraft runs the Stage of PR
+// with the final Gate red: the Driver writes the title and the body, whose
+// layout runpr_test.go checks, but does not mark the pull request ready.
+func TestPR_WithTheFinalGateRedThePullRequestStaysInDraft(t *testing.T) {
 	t.Parallel()
 	env := newPreflightEnv(t)
 	env.runtime.script(driver.RoleImplementer, implementationDone)
@@ -144,12 +97,8 @@ func TestPR_WithTheFinalGateRedTheBodyDoesNotClaimItIsGreen(t *testing.T) {
 	pr := runPullRequest(t, env)
 	require.True(t, pr.Draft, "the pull request stays in draft")
 	require.Equal(t, "feat: agrega feature", pr.Title)
-	require.NotContains(t, pr.Body, "verde", pr.Body)
-	evidence := evidenceOf(t, pr.Body)
-	require.Contains(t, evidence, "- `feature_test.go` cubre el caso nuevo.")
-	require.Contains(t, evidence, "**Gate** final")
-	require.Contains(t, evidence, "rojo")
-	require.Contains(t, evidence, "`make factory-gate`", "names the Gate that failed")
+	require.Contains(t, pr.Body, "está en rojo: falló `make factory-gate`", "writes the final body")
+	require.NotContains(t, strings.Join(env.github.published(), "\n"), "ready PR", "never marks it ready")
 }
 
 func TestPR_InvokesThePRWriterWithTheIssueTheFixedPointAndTheBehaviorChanges(t *testing.T) {

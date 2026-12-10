@@ -151,7 +151,7 @@ func (r *run) advanceBreakdown(ctx context.Context) (PullRequest, error) {
 	if !ts.allDone() {
 		return PullRequest{}, r.pendingErr(ts)
 	}
-	r.closes = append(ts.doneNumbers(), r.issue.Number)
+	state := r.breakdownPRState(ts)
 
 	first := StageReview
 	if ts.reviewed {
@@ -161,7 +161,7 @@ func (r *run) advanceBreakdown(ctx context.Context) (PullRequest, error) {
 	if err != nil {
 		return PullRequest{}, err
 	}
-	pr, err := r.openOrSyncBreakdownPR(ctx, ts)
+	pr, _, err := r.pr().sync(ctx, state)
 	if err != nil {
 		return PullRequest{}, err
 	}
@@ -170,7 +170,7 @@ func (r *run) advanceBreakdown(ctx context.Context) (PullRequest, error) {
 			return PullRequest{}, err
 		}
 	}
-	return pr, r.finishPullRequest(ctx, worktree, pr)
+	return pr, r.finishPullRequest(ctx, worktree, pr, state)
 }
 
 // loadTickets reads the tickets of the Run from GitHub, now that the
@@ -299,9 +299,9 @@ func (r *run) implementTicket(ctx context.Context, ticket Issue, worktree, tip s
 }
 
 // finishTicket takes the ticket of done after its implementation: it skips
-// it after an open_question or integrates it and regenerates the body of the
-// pull request. Any other error stops the Run and leaves the worktree to
-// audit.
+// it after an open_question or integrates it and has the pull request of the
+// Run regenerate its body, or open it if there is none yet. Any other error
+// stops the Run and leaves the worktree to audit.
 func (r *run) finishTicket(ctx context.Context, ts *tickets, done implemented) error {
 	if errors.Is(done.err, errTicketQuestion) {
 		return r.skipTicket(ctx, ts, done.ticket.Number)
@@ -316,13 +316,13 @@ func (r *run) finishTicket(ctx context.Context, ts *tickets, done implemented) e
 	if err != nil {
 		return err
 	}
-	_, err = r.openOrSyncBreakdownPR(ctx, ts)
+	_, _, err = r.pr().sync(ctx, r.breakdownPRState(ts))
 	return err
 }
 
 // skipTicket skips the ticket number, whose Implementer asked on GitHub: it
 // takes its labels from GitHub, where the question moved it to needs-info,
-// and regenerates the body of the pull request, if there is one.
+// and has the pull request of the Run regenerate its body.
 func (r *run) skipTicket(ctx context.Context, ts *tickets, number int) error {
 	ts.skipped[number] = true
 	asked, err := r.github.Issue(ctx, number)
@@ -330,7 +330,7 @@ func (r *run) skipTicket(ctx context.Context, ts *tickets, number int) error {
 		return stageErr(StageImplementation, "no se pudieron leer las etiquetas del ticket #%d después de la pregunta: %v", number, err)
 	}
 	ts.setLabels(number, asked.Labels)
-	_, _, err = r.syncBreakdownPR(ctx, ts)
+	_, _, err = r.pr().sync(ctx, r.breakdownPRState(ts))
 	return err
 }
 
@@ -384,84 +384,6 @@ func (r *run) pendingErr(ts *tickets) error {
 		fmt.Sprintf("quedan tickets sin hacer y ninguno puede correr: %s; el PR queda en draft y el review no corre", strings.Join(reasons, ", ")),
 		fmt.Sprintf("contestá las preguntas comentadas en los tickets en %s, volveles a poner %s y corré `make factory ISSUE=%d` para retomar el Run",
 			needsInfoLabel, readyLabel, r.issue.Number)))
-}
-
-// syncBreakdownPR regenerates the body of the draft pull request of a Run
-// with a Breakdown, if there is one: Closes #<t> for each ticket done,
-// Closes #<n> only if all of them are, and the open questions. It returns the
-// pull request and whether there is one.
-func (r *run) syncBreakdownPR(ctx context.Context, ts *tickets) (PullRequest, bool, error) {
-	pr, found, err := r.findPullRequest(ctx, StageImplementation)
-	if err != nil || !found {
-		return pr, found, err
-	}
-	body := r.breakdownPRBody(ts)
-	if err := r.github.EditPullRequest(ctx, pr.Number, pr.Title, body); err != nil {
-		return PullRequest{}, false, stageErr(StageImplementation, "no se pudo regenerar el cuerpo del PR %s: %v", pr.URL, err)
-	}
-	pr.Body = body
-	return pr, true, nil
-}
-
-// openOrSyncBreakdownPR regenerates the body of the draft pull request of a
-// Run with a Breakdown, as syncBreakdownPR, or opens it with that body if
-// there is none.
-func (r *run) openOrSyncBreakdownPR(ctx context.Context, ts *tickets) (PullRequest, error) {
-	pr, found, err := r.syncBreakdownPR(ctx, ts)
-	if err != nil || found {
-		return pr, err
-	}
-	return r.createDraftPullRequest(ctx, r.breakdownPRBody(ts))
-}
-
-// breakdownPRBody is the body the Driver keeps on the draft pull request of
-// a Run with a Breakdown until the PR Writer writes it.
-func (r *run) breakdownPRBody(ts *tickets) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "PR del **Run** con **Breakdown** del issue #%d, abierto en draft por el **Driver** de la software factory.\n\n", r.issue.Number)
-	closes := ts.doneNumbers()
-	if ts.allDone() {
-		closes = append(closes, r.issue.Number)
-	}
-	b.WriteString(closesLines(closes))
-	if questions := r.openQuestions(ts); questions != "" {
-		fmt.Fprintf(&b, "\n## Preguntas abiertas\n\n%s", questions)
-	}
-	return b.String()
-}
-
-// openQuestions lists, for each ticket in needs-info that is not done, the
-// last questions its Implementer asked, as the Run Summary records them.
-func (r *run) openQuestions(ts *tickets) string {
-	var b strings.Builder
-	for _, s := range ts.pending() {
-		if !slices.Contains(s.Labels, needsInfoLabel) {
-			continue
-		}
-		fmt.Fprintf(&b, "- #%d", s.Number)
-		var last []string
-		r.measure(func(sum *runSummary) {
-			for _, q := range sum.Questions {
-				if q.Ticket == s.Number {
-					last = q.Questions
-				}
-			}
-		})
-		if len(last) > 0 {
-			fmt.Fprintf(&b, ": %s", strings.Join(last, " "))
-		}
-		b.WriteString("\n")
-	}
-	return b.String()
-}
-
-// closesLines is a Closes #<x> line for each number.
-func closesLines(numbers []int) string {
-	var b strings.Builder
-	for _, n := range numbers {
-		fmt.Fprintf(&b, "Closes #%d\n", n)
-	}
-	return b.String()
 }
 
 // ticketWorktree is the worktree of ticket t of the Run.

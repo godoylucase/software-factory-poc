@@ -330,6 +330,33 @@ func TestResume_RunSummaryStartsOverIfThePreviousOneCannotBeRead(t *testing.T) {
 	require.Equal(t, 0, resumeSummaryOf(t, env).Resumes)
 }
 
+// TestResume_TheOpenQuestionsOfThePRDoNotDependOnTheRunSummary resumes a
+// Breakdown with a ticket in needs-info whose previous Run Summary cannot be
+// read: the pull request still lists the ticket in its open questions.
+func TestResume_TheOpenQuestionsOfThePRDoNotDependOnTheRunSummary(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		env := newPreflightEnv(t)
+		writeTickets(t, env, ticketsJSON(ticket("a"), ticket("b"), ticket("c")))
+		env.runtime.script(driver.RoleImplementer, ticketQuestion, ticketDone("b"), fakeAttempt{report: blockedReport})
+		require.Error(t, driver.Run(t.Context(), env.opts), "the first invocation stops at the blocked ticket")
+		require.NoError(t, env.github.UpsertComment(t.Context(), issueNumber, summaryMarker, summaryMarker+"\nroto, sin JSON"))
+		freshRuntime(env).script(driver.RoleImplementer, ticketDone("c"))
+
+		err := driver.Run(t.Context(), env.opts)
+
+		require.ErrorContains(t, err, "#101 (needs-info)")
+		pr, found, ferr := env.github.FindPullRequest(t.Context(), runBranch)
+		require.NoError(t, ferr)
+		require.True(t, found)
+		require.True(t, pr.Draft)
+		require.Contains(t, pr.Body, "Closes #103\n", "the body is regenerated after the integration of the Resume")
+		_, questions, ok := strings.Cut(pr.Body, "## Preguntas abiertas\n\n")
+		require.True(t, ok, pr.Body)
+		require.Equal(t, "- #101\n", questions, "lists the ticket in needs-info without the Run Summary")
+	})
+}
+
 // auditFiles returns the content of every file the Driver wrote under the
 // folder of the issue, by path relative to it: all of it but the worktrees,
 // which are not audit.

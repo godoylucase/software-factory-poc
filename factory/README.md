@@ -324,7 +324,7 @@ Con todos los tickets hechos, el **Run** sigue con el [Stage de review](#stage-d
 Hasta que lo escribe el **PR Writer**, el **Driver** mantiene el cuerpo del PR en draft y lo regenera después de cada ticket integrado o salteado:
 
 - una línea `Closes #<t>` por cada ticket hecho, y `Closes #<n>` solo cuando están hechos todos;
-- una sección «Preguntas abiertas» con cada ticket en `needs-info` sin hacer y las últimas preguntas de su **Implementer**, según el **Run Summary**.
+- una sección «Preguntas abiertas» que lista cada ticket en `needs-info` sin hacer (`- #<t>`): la pregunta está en el sub-issue, que GitHub enlaza.
 
 En el **Stage** de PR, el cuerpo final es el Summary, la Evidence y el Merge Danger del **PR Writer**, con el resultado del **Gate** final en la Evidence y una línea `Closes` por cada ticket y otra para el issue (ver [Stage de PR](#stage-de-pr)).
 
@@ -427,7 +427,7 @@ Cómo retomar según la causa del freno:
 - Falla `runtime` que frena sin reintentar: corregí la config del **Driver** (`factory.json` en la raíz del repo cliente: ejecutable, modelo, effort) o el adapter según el error del runtime que trae el mensaje y volvé a correr el comando.
 - **Gate** agotado, `blocked`, timeout, **Report** fuera de schema, `runtime` agotado, `conflict` agotado o efecto lateral prohibido: revisá el worktree y la auditoría que dejó el **Run**, destrabá la causa y volvé a correr el comando. Los tickets ya hechos no se repiten.
 - `open_question` en un **Direct Run** o en las correcciones del review: contestá la pregunta en el issue, cambiá `needs-info` por `ready-for-agent` y volvé a correr el comando.
-- Tickets en `needs-info`: contestá las preguntas comentadas en cada sub-issue (si ya hay PR en draft, también están en su sección «Preguntas abiertas»), volveles a poner `ready-for-agent` y volvé a correr el comando. El **Run** retoma desde los tickets que faltan.
+- Tickets en `needs-info`: contestá las preguntas comentadas en cada sub-issue (si ya hay PR en draft, su sección «Preguntas abiertas» lista esos tickets), volveles a poner `ready-for-agent` y volvé a correr el comando. El **Run** retoma desde los tickets que faltan.
 - Ticket sin `ready-for-agent` o bloqueado por un issue de afuera del **Run**: poné la etiqueta o cerrá el bloqueante y volvé a correr el comando.
 - Preflight frenado porque la base no cumple el [Contrato del cliente](#contrato-del-cliente): corré `make factory-doctor`, arreglá lo que falte, llevalo a la base y volvé a correr el comando.
 - **Run** interrumpido, porque el **Driver** murió sin llegar a salir: volvé a correr el comando en el worktree que muestra el **Dashboard**.

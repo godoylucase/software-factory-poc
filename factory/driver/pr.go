@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"strings"
 )
 
 // prWriterReport is the Report of the PR Writer, once validated.
@@ -17,11 +16,12 @@ type prWriterReport struct {
 }
 
 // finishPullRequest runs the Stage of PR on worktree, which holds the review
-// commit: it invokes the PR Writer, runs the Gate of the ticket one last time,
-// sets the title and the body of pr (Summary, Evidence with the result of
-// that Gate, Merge Danger and Closes #<n>) and, with the Gate green, marks pr
-// ready, without waiting for CI. Last, it removes the worktree.
-func (r *run) finishPullRequest(ctx context.Context, worktree string, pr PullRequest) error {
+// commit: it invokes the PR Writer, runs the Gate of the ticket one last time
+// and has the pull request of the Run write the title and the final body of
+// pr from state and, with the Gate green, mark it ready, without waiting for
+// CI. With the Gate red it stops the Run; otherwise, last, it removes the
+// worktree.
+func (r *run) finishPullRequest(ctx context.Context, worktree string, pr PullRequest, state prState) error {
 	fixedPoint, start, err := r.fixedPoint(ctx, StagePR, worktree)
 	if err != nil {
 		return err
@@ -42,8 +42,8 @@ func (r *run) finishPullRequest(ctx context.Context, worktree string, pr PullReq
 	if err != nil {
 		return stageErr(StagePR, "%v", err)
 	}
-	if err := r.github.EditPullRequest(ctx, pr.Number, oneLine(report.Title), r.pullRequestBody(report, gate)); err != nil {
-		return stageErr(StagePR, "no se pudo escribir el título y el cuerpo del PR %s: %v", pr.URL, err)
+	if err := r.pr().finish(ctx, pr, state, report, gate); err != nil {
+		return err
 	}
 	if gate != nil {
 		return withGateTarget(gate.target, stageStopErr(StagePR,
@@ -51,47 +51,8 @@ func (r *run) finishPullRequest(ctx context.Context, worktree string, pr PullReq
 			fmt.Sprintf("el PR %s queda en draft y el worktree %s para auditar; arreglá la rama y volvé a correr `make factory ISSUE=%d`",
 				pr.URL, worktree, r.issue.Number)))
 	}
-	if err := r.github.MarkReady(ctx, pr.Number); err != nil {
-		return stageErr(StagePR, "no se pudo marcar listo el PR %s: %v", pr.URL, err)
-	}
 	if err := removeWorktree(ctx, r.repoDir, worktree); err != nil {
 		return stageErr(StagePR, "el PR %s quedó listo, pero no se pudo borrar el worktree %s: %v", pr.URL, worktree, err)
 	}
 	return nil
-}
-
-// pullRequestBody is the body of the pull request of the Run: what the PR
-// Writer wrote, without the headings the Driver already puts; the result of
-// the final Gate, nil if green, at the end of the Evidence; and the
-// Closes #<x> lines, which the Driver regenerates.
-func (r *run) pullRequestBody(report prWriterReport, gate *gateFailure) string {
-	closes := r.closes
-	if closes == nil {
-		closes = []int{r.issue.Number}
-	}
-	return fmt.Sprintf("## Summary\n\n%s\n\n## Evidence\n\n%s\n\n%s\n\n## Merge Danger\n\n%s\n\n%s",
-		withoutHeading(report.Summary, "Summary"),
-		withoutHeading(report.Evidence, "Evidence"), finalGateEvidence(gate),
-		withoutHeading(report.MergeDanger, "Merge Danger"),
-		closesLines(closes))
-}
-
-// finalGateEvidence is what the Evidence says about the final Gate: green or
-// red, naming the target of the Gate.
-func finalGateEvidence(gate *gateFailure) string {
-	if gate != nil {
-		return fmt.Sprintf("El **Gate** final del **Driver** está en rojo: falló `make %s`.", gate.target)
-	}
-	return fmt.Sprintf("El **Gate** final del **Driver** quedó en verde: `make %s`.", gateTarget)
-}
-
-// withoutHeading is text, trimmed, without its first line when that line,
-// trimmed, is exactly the heading "## " + title.
-func withoutHeading(text, title string) string {
-	text = strings.TrimSpace(text)
-	first, rest, _ := strings.Cut(text, "\n")
-	if strings.TrimSpace(first) != "## "+title {
-		return text
-	}
-	return strings.TrimSpace(rest)
 }

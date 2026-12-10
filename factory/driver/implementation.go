@@ -9,7 +9,7 @@ import (
 
 // implement runs the Stage of implementation: it invokes the Implementer,
 // within the Attempts of the config, until it is done with the Gate of the
-// ticket green, and then commits, pushes and opens the draft pull request.
+// ticket green, and then commits, pushes and syncs the draft pull request.
 // Without done nothing is committed. worktree is the worktree of the Run,
 // fresh from the base. It returns the pull request and the worktree of the
 // Run.
@@ -103,7 +103,8 @@ func (k *implementerAttempt) runGate(ctx context.Context, a attempt) (attemptRes
 }
 
 // publishImplementation commits the work of the Implementer, pushes the branch
-// of the Run and opens its draft pull request.
+// of the Run and has its pull request open in draft, or regenerate its body
+// if it is already open.
 func (r *run) publishImplementation(ctx context.Context, worktree string, report implementerReport) (PullRequest, error) {
 	if err := r.record(ctx, worktree, implementationEntry(r.issue, report)); err != nil {
 		return PullRequest{}, stageErr(StageImplementation, "%v", err)
@@ -111,7 +112,8 @@ func (r *run) publishImplementation(ctx context.Context, worktree string, report
 	if err := r.push(ctx, StageImplementation, worktree); err != nil {
 		return PullRequest{}, err
 	}
-	return r.openDraftPullRequest(ctx)
+	pr, _, err := r.pr().sync(ctx, r.directPRState(true))
+	return pr, err
 }
 
 // implementationEntry is the entry of the Run Ledger of the commit of the
@@ -161,40 +163,4 @@ func (r *run) askOpenQuestions(ctx context.Context, stage Stage, n int, report i
 		fmt.Sprintf("el Implementer devolvió `open_question`: %s", oneLine(report.Summary)),
 		fmt.Sprintf("contestá la pregunta comentada en el issue #%d, que pasó a %s, volvé a ponerle %s y corré `make factory ISSUE=%d` para retomar el Run",
 			r.issue.Number, needsInfoLabel, readyLabel, r.issue.Number)))
-}
-
-// openDraftPullRequest opens the draft pull request of the Run with
-// Closes #<n>, unless it is already open.
-func (r *run) openDraftPullRequest(ctx context.Context) (PullRequest, error) {
-	pr, ok, err := r.findPullRequest(ctx, StageImplementation)
-	if err != nil || ok {
-		return pr, err
-	}
-	return r.createDraftPullRequest(ctx,
-		fmt.Sprintf("Closes #%d\n\nPR del **Direct Run** del issue #%d, abierto en draft por el **Driver** de la software factory.\n",
-			r.issue.Number, r.issue.Number))
-}
-
-// findPullRequest returns the open pull request of the branch of the Run,
-// and whether there is one.
-func (r *run) findPullRequest(ctx context.Context, stage Stage) (PullRequest, bool, error) {
-	pr, ok, err := r.github.FindPullRequest(ctx, r.branch())
-	if err != nil {
-		return PullRequest{}, false, stageErr(stage, "no se pudo buscar el PR de %s: %v", r.branch(), err)
-	}
-	return pr, ok, nil
-}
-
-// createDraftPullRequest opens the draft pull request of the Run with body.
-func (r *run) createDraftPullRequest(ctx context.Context, body string) (PullRequest, error) {
-	pr, err := r.github.CreateDraftPullRequest(ctx, NewPullRequest{
-		Branch: r.branch(),
-		Base:   r.cfg.GitHub.BaseBranch,
-		Title:  r.issue.Title,
-		Body:   body,
-	})
-	if err != nil {
-		return PullRequest{}, stageErr(StageImplementation, "no se pudo abrir el PR en draft: %v", err)
-	}
-	return pr, nil
 }

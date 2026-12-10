@@ -321,7 +321,7 @@ func TestBreakdown_Scenarios(t *testing.T) {
 						require.NotContains(t, pr.Body, fmt.Sprintf("Closes #%d\n", c))
 					}
 					for _, q := range tt.wantPR.questions {
-						require.Contains(t, pr.Body, fmt.Sprintf("- #%d: ¿Qué devuelve Run sin issue?", q), "lists the open questions")
+						require.Contains(t, pr.Body, fmt.Sprintf("- #%d\n", q), "lists the tickets in needs-info")
 					}
 					if len(tt.wantPR.questions) == 0 {
 						require.NotContains(t, pr.Body, "Preguntas abiertas")
@@ -433,6 +433,29 @@ func TestBreakdown_TheBodyOfThePullRequestIsRegeneratedAfterEachIntegration(t *t
 	require.Contains(t, pr.Body, "Closes #101\nCloses #102\n")
 	require.NotContains(t, pr.Body, "Closes #103")
 	require.NotContains(t, pr.Body, "Closes #42", "not every ticket is done")
+}
+
+func TestResume_BreakdownKeepsTheTitleOfThePullRequestWhenItRegeneratesItsBody(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	writeTickets(t, env, ticketsJSON(ticket("a"), ticket("b"), ticket("c")))
+	env.runtime.script(driver.RoleImplementer, ticketDone("a"), fakeAttempt{report: blockedReport})
+	require.Error(t, driver.Run(t.Context(), env.opts))
+	pr := runPullRequest(t, env)
+	const title = "Título editado a mano"
+	require.NoError(t, env.github.EditPullRequest(t.Context(), pr.Number, title, pr.Body))
+	// b is integrated and c skipped: each one regenerates the body.
+	freshRuntime(env).script(driver.RoleImplementer, ticketDone("b"), ticketQuestion)
+	edits := len(writesWith(env.github.published(), "edit PR"))
+
+	require.Error(t, driver.Run(t.Context(), env.opts))
+
+	require.Len(t, writesWith(env.github.published(), "edit PR"), edits+2, "regenerates the body after the integration and after the skip")
+	pr = runPullRequest(t, env)
+	require.True(t, pr.Draft)
+	require.Equal(t, title, pr.Title, "the regeneration does not touch the title")
+	require.Contains(t, pr.Body, "Closes #102\n")
+	require.Contains(t, pr.Body, "- #103")
 }
 
 func TestBrief_TheImplementerOfATicketGetsTheSubIssueAndTheParent(t *testing.T) {

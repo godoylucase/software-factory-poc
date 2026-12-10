@@ -57,10 +57,6 @@ type run struct {
 	// worktreesMu serializes the git commands that create and remove
 	// worktrees and branches in repoDir, which the tickets in parallel share.
 	worktreesMu sync.Mutex
-	// closes are the issues the pull request closes once it is ready: the
-	// tickets done and the issue in a Run with a Breakdown; nil in a Direct
-	// Run, whose pull request closes the issue.
-	closes []int
 }
 
 func (r *run) issueDir() string {
@@ -160,7 +156,7 @@ func (r *run) advance(ctx context.Context, done progress) (PullRequest, error) {
 	}
 	var pr PullRequest
 	if done.implemented || done.reviewed {
-		pr, err = r.openDraftPullRequest(ctx)
+		pr, _, err = r.pr().sync(ctx, r.directPRState(true))
 	} else {
 		pr, worktree, err = r.implement(ctx, worktree)
 	}
@@ -172,5 +168,5 @@ func (r *run) advance(ctx context.Context, done progress) (PullRequest, error) {
 			return PullRequest{}, err
 		}
 	}
-	return pr, r.finishPullRequest(ctx, worktree, pr)
+	return pr, r.finishPullRequest(ctx, worktree, pr, r.directPRState(true))
 }
