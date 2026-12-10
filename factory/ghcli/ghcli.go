@@ -1,6 +1,6 @@
-// Package ghcli is the real GitHub of the Driver and of the Dashboard: an
-// adapter of driver.GitHub and of dashboard.GitHub that runs the gh
-// executable.
+// Package ghcli is the real GitHub of the Driver, of the Dashboard and of the
+// measurement of make factory-stats: an adapter of driver.GitHub,
+// dashboard.GitHub and stats.GitHub that runs the gh executable.
 package ghcli
 
 import (

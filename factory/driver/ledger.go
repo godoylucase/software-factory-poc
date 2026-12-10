@@ -17,8 +17,9 @@ import (
 
 // The trailers of the commits of the Driver.
 const (
-	// trailerRun carries the issue of the Run on every commit of the Driver.
-	trailerRun = "Factory-Run"
+	// TrailerRun carries the issue of the Run on every commit of the Driver:
+	// a commit without it on the branch of a Run is not of the Driver.
+	TrailerRun = "Factory-Run"
 	// trailerReview carries reviewDone on the commit that ends the review.
 	trailerReview = "Factory-Review"
 	// trailerBehaviorChange carries each Behavior Change of the Implementer.
@@ -56,7 +57,7 @@ func (e ledgerEntry) message(run int) string {
 	if body := strings.TrimSpace(e.body); body != "" {
 		fmt.Fprintf(&b, "%s\n\n", body)
 	}
-	fmt.Fprintf(&b, "%s: %d\n", trailerRun, run)
+	fmt.Fprintf(&b, "%s: %d\n", TrailerRun, run)
 	for _, bc := range e.changes {
 		fmt.Fprintf(&b, "%s: %s\n", trailerBehaviorChange, oneLine(bc.Description))
 	}
@@ -109,7 +110,7 @@ type LedgerCommit struct {
 // Factory-Run, Factory-Review and Behavior-Change trailers and its subject,
 // separated by the unit separator and ended by the record separator.
 const ledgerFormat = "--format=%h%x1f" +
-	"%(trailers:key=" + trailerRun + ",valueonly,separator=%x2C)%x1f" +
+	"%(trailers:key=" + TrailerRun + ",valueonly,separator=%x2C)%x1f" +
 	"%(trailers:key=" + trailerReview + ",valueonly,separator=%x2C)%x1f" +
 	"%(trailers:key=" + trailerBehaviorChange + ",valueonly,separator=%x1d)%x1f" +
 	"%s%x1e"

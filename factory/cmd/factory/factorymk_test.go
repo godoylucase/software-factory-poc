@@ -147,3 +147,13 @@ func TestFactoryMk_DashboardSaysWhenGoIsMissing(t *testing.T) {
 	require.Error(t, err, out)
 	require.Contains(t, out, "make factory-dashboard necesita Go en la máquina, aunque el repo no use Go: instalalo desde https://go.dev/dl/ y volvé a correrlo.")
 }
+
+func TestFactoryMk_StatsSaysWhenGoIsMissing(t *testing.T) {
+	t.Parallel()
+	env := append(withoutMakeVars(os.Environ()), "PATH="+t.TempDir())
+
+	out, err := runMake(t, clientMakefile(t, ""), env, "factory-stats", "SINCE=2026-12-08")
+
+	require.Error(t, err, out)
+	require.Contains(t, out, "make factory-stats necesita Go en la máquina, aunque el repo no use Go: instalalo desde https://go.dev/dl/ y volvé a correrlo.")
+}

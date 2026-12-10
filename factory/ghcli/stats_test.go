@@ -1,0 +1,162 @@
+package ghcli_test
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/godoylucase/event-handlers/factory/stats"
+)
+
+func TestClient_CommentsWithMarker(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.respond(t, 1, `{"issue_url":"https://api.github.com/repos/owner/repo/issues/12","body":"<!-- m -->\nel summary"}
+{"issue_url":"https://api.github.com/repos/owner/repo/issues/13","body":"otro comentario"}
+
+{"issue_url":"https://api.github.com/repos/owner/repo/issues/7","body":"antes <!-- m --> después"}
+`)
+
+	comments, err := newClient(f).CommentsWithMarker(t.Context(), "<!-- m -->")
+
+	require.NoError(t, err)
+	require.Equal(t, []stats.Comment{
+		{Issue: 12, Body: "<!-- m -->\nel summary"},
+		{Issue: 7, Body: "antes <!-- m --> después"},
+	}, comments)
+	require.Equal(t, []ghCall{{args: []string{
+		"api", "--paginate", "repos/" + repo + "/issues/comments?per_page=100", "--jq", ".[] | {issue_url, body}",
+	}}}, f.calls(t))
+}
+
+func TestClient_CommentsWithMarker_Fails(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.fail(t, 1, 1, "HTTP 502: Bad Gateway")
+
+	_, err := newClient(f).CommentsWithMarker(t.Context(), "<!-- m -->")
+
+	require.ErrorContains(t, err, "HTTP 502: Bad Gateway")
+}
+
+func TestClient_CommentsWithMarker_UnreadableOutput(t *testing.T) {
+	t.Parallel()
+
+	for name, stdout := range map[string]string{
+		"not JSON":          "no es JSON\n",
+		"an issue_url bad":  `{"issue_url":"https://api.github.com/repos/owner/repo/issues/x","body":"<!-- m -->"}` + "\n",
+		"no number in path": `{"issue_url":"","body":"<!-- m -->"}` + "\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeGH(t)
+			f.respond(t, 1, stdout)
+
+			_, err := newClient(f).CommentsWithMarker(t.Context(), "<!-- m -->")
+
+			require.ErrorContains(t, err, "salida ilegible")
+		})
+	}
+}
+
+func TestClient_LastPullRequest(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		stdout string
+		want   stats.PullRequest
+	}{
+		{name: "open", stdout: `[{"number":7,"state":"OPEN"}]`, want: stats.PullRequest{Number: 7, State: stats.PullRequestOpen}},
+		{name: "merged", stdout: `[{"number":7,"state":"MERGED"}]`, want: stats.PullRequest{Number: 7, State: stats.PullRequestMerged}},
+		{name: "closed", stdout: `[{"number":7,"state":"CLOSED"}]`, want: stats.PullRequest{Number: 7, State: stats.PullRequestClosed}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeGH(t)
+			f.respond(t, 1, tt.stdout)
+
+			pr, ok, err := newClient(f).LastPullRequest(t.Context(), "factory/issue-42")
+
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.Equal(t, tt.want, pr)
+			require.Equal(t, []ghCall{{args: []string{
+				"pr", "list", "--repo", repo, "--head", "factory/issue-42", "--state", "all",
+				"--limit", "1", "--json", "number,state",
+			}}}, f.calls(t))
+		})
+	}
+}
+
+func TestClient_LastPullRequest_None(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.respond(t, 1, `[]`)
+
+	_, ok, err := newClient(f).LastPullRequest(t.Context(), "factory/issue-42")
+
+	require.NoError(t, err)
+	require.False(t, ok)
+}
+
+func TestClient_LastPullRequest_Fails(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.fail(t, 1, 1, "HTTP 502: Bad Gateway")
+
+	_, _, err := newClient(f).LastPullRequest(t.Context(), "factory/issue-42")
+
+	require.ErrorContains(t, err, "HTTP 502: Bad Gateway")
+}
+
+func TestClient_PullRequestCommits(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.respond(t, 1, `{"sha":"aaa","parents":["p1"],"message":"Refs #4: algo\n\nFactory-Run: 4"}
+{"sha":"bbb","parents":["aaa","p2"],"message":"Merge branch 'main'"}
+`)
+
+	commits, err := newClient(f).PullRequestCommits(t.Context(), 21)
+
+	require.NoError(t, err)
+	require.Equal(t, []stats.Commit{
+		{SHA: "aaa", Parents: []string{"p1"}, Message: "Refs #4: algo\n\nFactory-Run: 4"},
+		{SHA: "bbb", Parents: []string{"aaa", "p2"}, Message: "Merge branch 'main'"},
+	}, commits)
+	require.Equal(t, []ghCall{{args: []string{
+		"api", "--paginate", "repos/" + repo + "/pulls/21/commits?per_page=100",
+		"--jq", ".[] | {sha, parents: [.parents[].sha], message: .commit.message}",
+	}}}, f.calls(t))
+}
+
+func TestClient_PullRequestCommits_Fails(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.fail(t, 1, 1, "HTTP 502: Bad Gateway")
+
+	_, err := newClient(f).PullRequestCommits(t.Context(), 21)
+
+	require.ErrorContains(t, err, "HTTP 502: Bad Gateway")
+}
+
+func TestClient_PullRequestCommits_UnreadableOutput(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.respond(t, 1, "no es JSON\n")
+
+	_, err := newClient(f).PullRequestCommits(t.Context(), 21)
+
+	require.ErrorContains(t, err, "salida ilegible")
+}
+
+func TestClient_LastPullRequest_UnreadableOutput(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.respond(t, 1, `no es JSON`)
+
+	_, _, err := newClient(f).LastPullRequest(t.Context(), "factory/issue-42")
+
+	require.ErrorContains(t, err, "salida ilegible")
+}

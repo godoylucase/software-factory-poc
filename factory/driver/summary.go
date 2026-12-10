@@ -195,6 +195,74 @@ func parseSummary(body string) (*runSummary, error) {
 	return &s, nil
 }
 
+// RunSummary is what another package reads of the Run Summary of a Run: when
+// it started, its Resumes, its exits and its tokens.
+type RunSummary struct {
+	Issue int
+	// StartedAt is the first start of the Run.
+	StartedAt time.Time
+	// Resumes counts the starts of the Run after the first one.
+	Resumes int
+	// Exits are the exits of the Run, one per start, in order.
+	Exits []RunExit
+	// Tokens are the rows of tokens of the Run Summary.
+	Tokens []RunTokens
+}
+
+// RunExit is an exit of a Run: the Stage it left from and its cause
+// (pr_ready, open_question, blocked, gate, schema, etc.).
+type RunExit struct {
+	Stage Stage
+	Cause string
+}
+
+// RunTokens is a row of tokens of a Run Summary: what a Role spent with a
+// runtime and a model. A count is nil when it is unknown.
+type RunTokens struct {
+	Role    Role
+	Runtime RuntimeName
+	Model   string
+	TokenCounts
+	// Unsplit says the row comes from a Run Summary of a previous Driver,
+	// which added up the whole input: its input is unknown. The Driver only
+	// reads it, so Comment does not write it.
+	Unsplit bool
+}
+
+// ParseRunSummary reads the Run Summary embedded in body, the Run Summary
+// comment of an issue.
+func ParseRunSummary(body string) (RunSummary, error) {
+	s, err := parseSummary(body)
+	if err != nil {
+		return RunSummary{}, err
+	}
+	out := RunSummary{Issue: s.Issue, StartedAt: s.StartedAt, Resumes: s.Resumes}
+	for _, e := range s.Exits {
+		out.Exits = append(out.Exits, RunExit{Stage: e.Stage, Cause: string(e.Cause)})
+	}
+	for _, t := range s.Tokens {
+		out.Tokens = append(out.Tokens, RunTokens{
+			Role: t.Role, Runtime: t.Runtime, Model: t.Model, TokenCounts: t.TokenCounts, Unsplit: t.unsplit,
+		})
+	}
+	return out, nil
+}
+
+// Comment returns the body of the Run Summary comment of a Direct Run with s,
+// as the Driver writes it.
+func (s RunSummary) Comment() (string, error) {
+	rs := newRunSummary(modeDirect, s.Issue, []int{s.Issue})
+	rs.StartedAt = s.StartedAt
+	rs.Resumes = s.Resumes
+	for _, e := range s.Exits {
+		rs.Exits = append(rs.Exits, exitRecord{Stage: e.Stage, Cause: exitCause(e.Cause)})
+	}
+	for _, t := range s.Tokens {
+		rs.Tokens = append(rs.Tokens, roleTokens{Role: t.Role, Runtime: t.Runtime, Model: t.Model, TokenCounts: t.TokenCounts})
+	}
+	return rs.render()
+}
+
 func nonNil[T any](s []T) []T {
 	if s == nil {
 		return []T{}

@@ -67,4 +67,16 @@ factory-dashboard:
 	@$(call FACTORY_REQUIRE_GO,factory-dashboard)
 	@cd '$(FACTORY_DIR)' && go run ./cmd/dashboard -dir '$(CURDIR)'
 
+.PHONY: factory-stats
+
+factory-stats: SHELL := /bin/sh
+factory-stats: .SHELLFLAGS := -c
+# SINCE llega a la receta por el entorno, como ISSUE a la de factory.
+factory-stats: export SINCE := $(value SINCE)
+
+## factory-stats: muestra qué parte de los Runs terminados fueron Autonomous Runs, las Interventions de los otros y el costo en tokens por PR mergeado (opcional SINCE=<AAAA-MM-DD>, en UTC); solo lee GitHub y git
+factory-stats:
+	@$(call FACTORY_REQUIRE_GO,factory-stats)
+	@cd '$(FACTORY_DIR)' && go run ./cmd/stats -since "$$SINCE" -config '$(CURDIR)/factory.json' -dir '$(CURDIR)'
+
 .DEFAULT_GOAL := $(factory_mk_default_goal)
