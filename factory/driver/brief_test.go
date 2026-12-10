@@ -188,6 +188,27 @@ func TestBrief_PromptOfTheImplementer_CarriesTheRulesOfTheRole(t *testing.T) {
 	}
 }
 
+// The commands that the permissions admit are a single make or git, as is, so
+// the prompts say that exact shape instead of letting the agent find it out.
+const commandShape = "Cada comando de Bash es un solo `make <target>` o un `git` de lectura, tal cual, " +
+	"sin `cd`, `;`, `&&`, tuberías ni redirecciones."
+
+// seenCommandsOnly is the rule of the Report that keeps a Role from naming a
+// command whose result it did not see.
+const seenCommandsOnly = "En `summary` nombrá solo los comandos cuyo resultado viste."
+
+func TestBrief_PromptOfTheImplementer_SaysTheShapeOfTheCommandsAndToNameOnlyTheSeenOnes(t *testing.T) {
+	t.Parallel()
+
+	role := section(t, implementerBrief(t, func(*preflightEnv) {}), "Role")
+
+	require.Equal(t, 1, strings.Count(role, commandShape), "says the shape of the commands once")
+	require.Contains(t, role, "Para editar usás Edit y Write.", "says how to edit")
+	_, report, ok := strings.Cut(role, "\n## Report\n")
+	require.True(t, ok, "has a section Report")
+	require.Contains(t, report, seenCommandsOnly, "the Report names only the commands whose result was seen")
+}
+
 // The prompts of the Roles serve any project: they name nothing of this one.
 func TestBrief_PromptsOfTheRolesDoNotDependOnThisProject(t *testing.T) {
 	t.Parallel()

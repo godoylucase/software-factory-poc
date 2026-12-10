@@ -454,13 +454,24 @@ func TestReview_Scenarios(t *testing.T) {
 	}
 }
 
-func TestBrief_PromptOfTheReviewer(t *testing.T) {
-	t.Parallel()
+// reviewerBrief runs a happy Direct Run and returns the Brief of the first
+// review round.
+func reviewerBrief(t *testing.T) string {
+	t.Helper()
 	env := newPreflightEnv(t)
 	env.runtime.script(driver.RoleImplementer, implementationDone)
+
 	require.NoError(t, driver.Run(t.Context(), env.opts))
 
-	role := section(t, env.runtime.received(driver.RoleReviewer)[0].Brief, "Role")
+	invs := env.runtime.received(driver.RoleReviewer)
+	require.Len(t, invs, 1)
+	return invs[0].Brief
+}
+
+func TestBrief_PromptOfTheReviewer(t *testing.T) {
+	t.Parallel()
+
+	role := section(t, reviewerBrief(t), "Role")
 
 	require.Contains(t, role, "**Reviewer**")
 	agents := strings.Index(role, "`AGENTS.md`")
@@ -475,4 +486,29 @@ func TestBrief_PromptOfTheReviewer(t *testing.T) {
 	for _, forbidden := range []string{"git commit", "git checkout", "git push", "gh", "etiquetas"} {
 		require.Contains(t, role, forbidden, "lists the forbidden side effect %s", forbidden)
 	}
+}
+
+// The Reviewer does not edit, so its prompt says the shape of the commands
+// without the sentence about editing.
+func TestBrief_PromptOfTheReviewer_SaysTheShapeOfTheCommandsAndToNameOnlyTheSeenOnes(t *testing.T) {
+	t.Parallel()
+
+	role := section(t, reviewerBrief(t), "Role")
+
+	require.Equal(t, 1, strings.Count(role, commandShape), "says the shape of the commands once")
+	require.NotContains(t, role, "Para editar usás Edit y Write.", "the Reviewer does not edit")
+	_, report, ok := strings.Cut(role, "\n## Report\n")
+	require.True(t, ok, "has a section Report")
+	require.Contains(t, report, seenCommandsOnly, "the Report names only the commands whose result was seen")
+}
+
+// The Reviewer closes the review only after going through every decision of
+// the spec, so that none is left unmarked.
+func TestBrief_PromptOfTheReviewer_GoesThroughEveryImplementationDecision(t *testing.T) {
+	t.Parallel()
+
+	role := section(t, reviewerBrief(t), "Role")
+
+	require.Contains(t, role, "Recorré cada Implementation Decision del issue padre y de cada ticket, una por una: "+
+		"cada una termina cubierta en el código o como un **Finding**.")
 }

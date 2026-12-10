@@ -313,6 +313,62 @@ func TestPreflight_RejectsTheIssue(t *testing.T) {
 			wantMsg: []string{"tickets.json", "ciclo", `"a"`},
 		},
 		{
+			name: "with an existing path outside the checkout in the prose of the issue",
+			arrange: func(_ *testing.T, env *preflightEnv) {
+				addIssueNaming(env, "Los hosts están en "+existingOutside+".")
+			},
+			wantMsg: []string{"#42", existingOutside, "afuera del checkout"},
+		},
+		{
+			name: "with an existing path outside the checkout between backticks in the issue",
+			arrange: func(_ *testing.T, env *preflightEnv) {
+				addIssueNaming(env, "Los hosts están en `"+existingOutside+"`.")
+			},
+			wantMsg: []string{"#42", existingOutside, "afuera del checkout"},
+		},
+		{
+			name: "with an existing path outside the checkout in a code block of the issue",
+			arrange: func(_ *testing.T, env *preflightEnv) {
+				addIssueNaming(env, "```sh\ncat "+existingOutside+"\n```")
+			},
+			wantMsg: []string{"#42", existingOutside, "afuera del checkout"},
+		},
+		{
+			name: "with an existing path outside the checkout after =",
+			arrange: func(_ *testing.T, env *preflightEnv) {
+				addIssueNaming(env, "Corré `tool --hosts="+existingOutside+"`.")
+			},
+			wantMsg: []string{"#42", existingOutside, "afuera del checkout"},
+		},
+		{
+			name: "with an existing path outside the checkout after :",
+			arrange: func(_ *testing.T, env *preflightEnv) {
+				addIssueNaming(env, "Montá hosts:"+existingOutside+" en el contenedor.")
+			},
+			wantMsg: []string{"#42", existingOutside, "afuera del checkout"},
+		},
+		{
+			name: "with an existing path outside the checkout in a ticket of tickets.json",
+			arrange: func(t *testing.T, env *preflightEnv) {
+				t.Helper()
+				b := ticket("b")
+				b.Body = "Copiá " + existingOutside + " al repo."
+				writeTickets(t, env, ticketsJSON(ticket("a"), b))
+			},
+			wantMsg: []string{`"b"`, existingOutside, "afuera del checkout"},
+		},
+		{
+			name: "with an existing path outside the checkout in a published ticket",
+			arrange: func(_ *testing.T, env *preflightEnv) {
+				env.github.addSubIssue(driver.SubIssue{
+					Number: 43,
+					Body:   "Usá (" + existingOutside + ") como fixture.\n\n<!-- factory:ticket 42/a -->",
+					State:  driver.StateOpen,
+				})
+			},
+			wantMsg: []string{"#43", existingOutside, "afuera del checkout"},
+		},
+		{
 			name: "with the runtime executable missing",
 			arrange: func(t *testing.T, env *preflightEnv) {
 				t.Helper()
@@ -450,6 +506,66 @@ func TestPreflight_Passes(t *testing.T) {
 			},
 		},
 		{
+			// What a ticket needs to be built is in the repo: a path relative
+			// to the repo, a link to GitHub, an absolute path inside the
+			// checkout and a slash command are not paths from outside.
+			name: "issue that names paths of the repo and links to GitHub",
+			arrange: func(_ *testing.T, env *preflightEnv) {
+				env.github.addIssue(driver.Issue{
+					Number: issueNumber,
+					Title:  "Algo",
+					Body: readyBody + "\nLas fuentes están en `assets/fuentes/Lugo.woff2` y en ./assets/logos/, " +
+						"como dice https://github.com/acme/app/blob/main/docs/marca.md. " +
+						"El checkout las tiene en " + filepath.Join(env.repo.dir, "assets", "fuentes") + ". " +
+						"Si cambia, corré `/to-tickets 42`, y/o avisá.\n",
+					Labels: []string{"ready-for-agent"},
+				})
+			},
+		},
+		{
+			// Only a path that exists on the disk is something the Atomic
+			// Agents would miss.
+			name: "issue that names an absolute path outside the checkout that does not exist",
+			arrange: func(_ *testing.T, env *preflightEnv) {
+				addIssueNaming(env, "Copiá los logos de `/opt/marca/no-existe/logos` al repo.")
+			},
+		},
+		{
+			name: "issue that names /tmp/x.log in a command",
+			arrange: func(_ *testing.T, env *preflightEnv) {
+				addIssueNaming(env, "`make factory-gate > /tmp/x.log; echo exit=$?`")
+			},
+		},
+		{
+			name: "issue that names an existing path under /tmp",
+			arrange: func(t *testing.T, env *preflightEnv) {
+				t.Helper()
+				f, err := os.CreateTemp("/tmp", "preflight-*.log")
+				require.NoError(t, err)
+				require.NoError(t, f.Close())
+				t.Cleanup(func() { _ = os.Remove(f.Name()) })
+				addIssueNaming(env, "El log quedó en "+f.Name()+".")
+			},
+		},
+		{
+			name: "issue that names a path under /private/tmp",
+			arrange: func(_ *testing.T, env *preflightEnv) {
+				addIssueNaming(env, "El log quedó en `/private/tmp/x.log`.")
+			},
+		},
+		{
+			name: "issue that names an existing path under /dev",
+			arrange: func(_ *testing.T, env *preflightEnv) {
+				addIssueNaming(env, "Tirá la salida a /dev/null.")
+			},
+		},
+		{
+			name: "issue that names an existing path under /usr",
+			arrange: func(_ *testing.T, env *preflightEnv) {
+				addIssueNaming(env, "El shebang usa `/usr/bin/env`.")
+			},
+		},
+		{
 			name: "with the Gate red only on an unpushed local commit",
 			arrange: func(t *testing.T, env *preflightEnv) {
 				t.Helper()
@@ -472,6 +588,36 @@ func TestPreflight_Passes(t *testing.T) {
 			require.Len(t, env.runtime.received(driver.RoleImplementer), 1, "the Run went past the preflight")
 		})
 	}
+}
+
+// existingOutside is a path that exists on the disk, outside the checkout of
+// any test and outside the prefixes the preflight ignores.
+const existingOutside = "/etc/hosts"
+
+// addIssueNaming replaces the issue of env with one ready for a Direct Run
+// whose body also has text.
+func addIssueNaming(env *preflightEnv, text string) {
+	env.github.addIssue(driver.Issue{
+		Number: issueNumber,
+		Title:  "Algo",
+		Body:   readyBody + "\n" + text + "\n",
+		Labels: []string{"ready-for-agent"},
+	})
+}
+
+// A path that starts with ~/ is under the home of the user: with /etc as the
+// home, ~/hosts is /etc/hosts. Not parallel, since it sets HOME.
+func TestPreflight_RejectsAnExistingPathUnderTheHome(t *testing.T) {
+	t.Setenv("HOME", filepath.Dir(existingOutside))
+	env := newPreflightEnv(t)
+	addIssueNaming(env, "Los hosts están en ~/"+filepath.Base(existingOutside)+".")
+
+	err := driver.Run(t.Context(), env.opts)
+
+	require.ErrorContains(t, err, "#42")
+	require.ErrorContains(t, err, "~/"+filepath.Base(existingOutside))
+	require.ErrorContains(t, err, "afuera del checkout")
+	require.Empty(t, env.runtime.received(driver.RoleImplementer), "the Run stopped in the preflight")
 }
 
 func TestPreflight_BaseIsTheBranchOfARunAlreadyStarted(t *testing.T) {

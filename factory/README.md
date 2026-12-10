@@ -241,6 +241,7 @@ Después rechaza el issue si:
 - su **Breakdown** local (`.factory/issue-<n>/tickets.json`) es inválido: no cumple el schema, repite un `id`, un `blocked_by` apunta a un `id` que no existe o los `blocked_by` forman un ciclo (ver [Breakdown](#breakdown));
 - tiene sub-issues sin el marcador del **Driver** y su **Breakdown** todavía no está publicado: hay que sacarlos del issue;
 - no se pueden leer sus sub-issues o el comentario que marca el **Breakdown** como publicado;
+- su cuerpo, o el de un ticket todavía abierto de su **Breakdown** (de `tickets.json` sin publicar o un sub-issue publicado), nombra una ruta absoluta que existe en el disco y está afuera del checkout: los **Atomic Agents** solo leen el repo y la rama del **Run**. Cuenta en prosa, entre backticks o en un bloque de código, también si empieza con `~/` o va después de `=` o `:`. El mensaje lista cada ruta con el issue o ticket que la nombra. Pasan una ruta relativa al repo, una absoluta dentro del checkout, una que no existe, un link a GitHub y cualquier ruta bajo `/tmp`, `/private/tmp`, `/dev` o `/usr`;
 - la base no cumple la mitad del directorio del [Contrato del cliente](#contrato-del-cliente);
 - el **Gate** del ticket da rojo sobre la base.
 

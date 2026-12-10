@@ -104,10 +104,7 @@ type Link struct {
 }
 
 // The texts of the next steps, the same as the section «Resume» of the
-// README: a change of a cause changes both together. misspell reads
-// «comando», which is Spanish, as English.
-//
-//nolint:misspell // «comando» es español: el texto del README
+// README: a change of a cause changes both together.
 const (
 	nextNeedsInfoDirect    = "contestá la pregunta en el issue, cambiá `needs-info` por `ready-for-agent` y volvé a correr el comando."
 	nextNeedsInfoBreakdown = "contestá las preguntas comentadas en cada sub-issue (si ya hay PR en draft, su sección «Preguntas abiertas» lista esos tickets), volveles a poner `ready-for-agent` y volvé a correr el comando."

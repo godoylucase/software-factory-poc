@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -76,6 +77,9 @@ func preflight(ctx context.Context, opts Options, log *runLog) (runSetup, error)
 	}
 	bd, err := findBreakdown(ctx, gh, opts.RepoDir, issue.Number)
 	if err != nil {
+		return runSetup{}, err
+	}
+	if err := checkOutsidePaths(opts.RepoDir, issue, bd); err != nil {
 		return runSetup{}, err
 	}
 
@@ -168,6 +172,98 @@ func checkBase(ctx context.Context, opts Options, cfg Config, runtimes map[Runti
 			base, failure.target, failure.err, failure.logPath, failure.tail)
 	}
 	return base, nil
+}
+
+// absolutePath matches what looks like an absolute path: a slash and two
+// segments or more, or ~/ and one segment or more, at the start of a line or
+// after a blank, an opening mark, = or :. It matches in prose, between
+// backticks and in code blocks alike. A slash command (/to-tickets) has a
+// single segment, and the slashes of a link (https://…) do not start a
+// segment.
+var absolutePath = regexp.MustCompile("(?:^|[\\s`'\"(\\[<=:])" +
+	"(~(?:/[^/\\s`'\"()\\[\\]<>]+)+|/[^/\\s`'\"()\\[\\]<>]+(?:/[^/\\s`'\"()\\[\\]<>]+)+)")
+
+// ignoredPrefixes are the folders whose paths never count as from outside:
+// scratch files and the system, which an issue names as an example, not as
+// something to build with.
+var ignoredPrefixes = []string{"/tmp", "/private/tmp", "/dev", "/usr"}
+
+// checkOutsidePaths rejects an issue, or a ticket of its Breakdown, that names
+// an absolute path outside the checkout at repoDir that exists on the disk:
+// the Atomic Agents only read the repo and the branch of the Run. A path that
+// starts with ~/ is under the home of the user, and a path under
+// ignoredPrefixes never counts. It checks the tickets of the local Breakdown
+// not yet published and the open sub-issues.
+func checkOutsidePaths(repoDir string, issue Issue, bd *breakdown) error {
+	checkout, err := filepath.Abs(repoDir)
+	if err != nil {
+		return preflightErr("no se pudo resolver la ruta del checkout %s: %v", repoDir, err)
+	}
+	type doc struct{ name, body string }
+	docs := []doc{{fmt.Sprintf("el issue #%d", issue.Number), issue.Body}}
+	if bd != nil {
+		for _, t := range bd.tickets {
+			if _, ok := bd.published[t.ID]; !ok {
+				docs = append(docs, doc{fmt.Sprintf("el ticket %q de %s", t.ID, TicketsFile), t.Body})
+			}
+		}
+		subs := slices.Collect(maps.Values(bd.published))
+		slices.SortFunc(subs, func(a, b SubIssue) int { return a.Number - b.Number })
+		for _, s := range subs {
+			if s.State != StateClosed {
+				docs = append(docs, doc{fmt.Sprintf("el ticket #%d", s.Number), s.Body})
+			}
+		}
+	}
+
+	var found []string
+	for _, d := range docs {
+		if paths := outsidePaths(d.body, checkout); len(paths) > 0 {
+			found = append(found, d.name+": "+strings.Join(paths, ", "))
+		}
+	}
+	if len(found) > 0 {
+		return preflightErr("hay rutas absolutas de afuera del checkout, que los Atomic Agents no pueden leer: %s. "+
+			"Lo que un ticket necesita para construirse tiene que estar en el repo, o en la rama del Run, antes de correr la factory: "+
+			"traelo, nombralo con una ruta relativa al repo y volvé a correr", strings.Join(found, "; "))
+	}
+	return nil
+}
+
+// outsidePaths returns the paths text names that exist outside checkout, as
+// text writes them, once each and in the order of text.
+func outsidePaths(text, checkout string) []string {
+	var paths []string
+	for _, m := range absolutePath.FindAllStringSubmatch(text, -1) {
+		p := strings.TrimRight(m[1], ".,;:!?")
+		if !slices.Contains(paths, p) && isOutside(p, checkout) {
+			paths = append(paths, p)
+		}
+	}
+	return paths
+}
+
+// isOutside reports whether path, absolute or under ~/, exists on the disk
+// outside checkout and outside ignoredPrefixes.
+func isOutside(path, checkout string) bool {
+	if rest, ok := strings.CutPrefix(path, "~/"); ok {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return false
+		}
+		path = filepath.Join(home, rest)
+	}
+	path = filepath.Clean(path)
+	for _, prefix := range ignoredPrefixes {
+		if path == prefix || strings.HasPrefix(path, prefix+"/") {
+			return false
+		}
+	}
+	if rel, err := filepath.Rel(checkout, path); err == nil && filepath.IsLocal(rel) {
+		return false
+	}
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 func issueRefs(numbers []int) string {

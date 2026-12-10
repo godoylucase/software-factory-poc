@@ -47,6 +47,12 @@ linters:
         - shadow
     errcheck:
       check-type-assertions: true
+    misspell:
+      # «comando» y «comandos» son español: la documentación, los prompts y
+      # los mensajes al HumanEngineer van en español (AGENTS.md).
+      ignore-rules:
+        - comando
+        - comandos
     nolintlint:
       require-explanation: true
       require-specific: true

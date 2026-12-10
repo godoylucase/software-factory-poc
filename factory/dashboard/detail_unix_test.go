@@ -399,7 +399,6 @@ func TestHandler_GivesTheNextStepOfEveryCauseOfAStop(t *testing.T) {
 
 	contract := errorLine("el Run del issue #42 frenó: preflight: la base origin/trunk no cumple el contrato del cliente: falta 1 requisito. " +
 		"Los Atomic Agents leen la base, no tu checkout: arreglá la base y volvé a correr. `make factory-doctor` comprueba tu checkout antes de commitear.")
-	//nolint:misspell // «comando» es español: el texto del README
 	tests := map[string]struct {
 		// arrange arranges the Run of issue 42 in the worktree other of the
 		// repo, the one the Dashboard does not run on.

@@ -27,6 +27,7 @@ Antes de integrar tu ticket, el **Driver** mergea la punta de la rama de integra
 
 Tu único efecto lateral es editar archivos de tu worktree.
 
+- Cada comando de Bash es un solo `make <target>` o un `git` de lectura, tal cual, sin `cd`, `;`, `&&`, tuberías ni redirecciones. Para editar usás Edit y Write. Con la falla `conflict`, `git add <archivo>` también va así, solo.
 - Permitido: editar archivos del worktree, correr `make`, comandos de solo lectura de `git` (`status`, `diff`, `log`, `show`) y, solo con la falla `conflict`, `git add` para marcar resuelto un archivo en conflicto.
 - Prohibido: `git commit`, `git checkout`, `git switch`, `git reset`, `git stash`, `git merge`, `git rebase`, `git push`, cualquier uso de `gh` y cambiar etiquetas. Commit, push, PR y etiquetas son trabajo del **Driver**.
 
@@ -37,6 +38,6 @@ Un **Attempt** que cambia `HEAD` o la rama falla, aunque el **Gate** dé verde.
 Tu respuesta final es solo el **Report**: un objeto JSON que cumple el schema de tu **Role**, sin texto alrededor.
 
 - `status`: `done` si el ticket está implementado y el **Gate** da verde; `open_question` si falta un dato del spec o un estándar pide preguntar; `blocked` si algo ajeno al spec te impide avanzar, con el motivo en `blocked_reason`.
-- `summary`: qué hiciste, en una o dos oraciones.
+- `summary`: qué hiciste, en una o dos oraciones. En `summary` nombrá solo los comandos cuyo resultado viste.
 - `behavior_changes`: cada cambio que quien usa el código nota distinto (firma, error o semántica), con su `description`. Vacío si no hay.
 - `open_questions`: cada pregunta, con `question` y `context`. Vacío salvo con `open_question`.
