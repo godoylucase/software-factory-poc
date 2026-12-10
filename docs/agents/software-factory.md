@@ -42,7 +42,7 @@ El [Contrato del cliente](../../factory/README.md#contrato-del-cliente) lista lo
 make factory ISSUE=<n>
 ```
 
-Lo corre el HumanEngineer en su terminal, o un agente cuando se lo pide: en segundo plano, y avisa al terminar. El avance queda en `.factory/issue-<n>/driver.log`.
+Lo corre el HumanEngineer en su terminal, o un agente cuando se lo pide: en segundo plano, y avisa al terminar. El avance queda en `.factory/issue-<n>/driver.log`. El comando `/factory <n>` ([skill](../../.claude/skills/factory/SKILL.md)) hace ese recorrido.
 
 ## Cerrar un Run
 
@@ -53,6 +53,8 @@ El **Run** termina con el PR listo para review. Revisarlo y decidir el merge es 
 3. Mergea con squash.
 
 Si el CI falla o no corre, pregunta antes de mergear y dice por qué.
+
+El comando `/merge-pr <pr>` ([skill](../../.claude/skills/merge-pr/SKILL.md)) hace ese recorrido, para este o cualquier otro PR; con `--force` reemplaza el CI por la verificación local.
 
 ## Runtime
 
