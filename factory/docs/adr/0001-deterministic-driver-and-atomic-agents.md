@@ -69,3 +69,12 @@ La decisión 11 calcula el costo como «el total de tokens dividido por los PRs 
 - El total de entrada deja de guardarse: quien lo necesite lo calcula.
 - El costo de la decisión 11 se calcula con cada tipo de entrada por separado, y sigue siendo por runtime y por modelo.
 - Los **Run Summaries** anteriores no se reconstruyen desde `.factory/`, porque el **Driver** no lo lee para medir (decisión 5). En un **Resume**, su entrada queda sin dato, con un aviso, y la salida se conserva.
+
+## Actualización (2026-12-10): qué es una Intervention
+
+Antes de `make factory-stats` ([#174](https://github.com/godoylucase/event-handlers/issues/174)) revisamos la decisión 11 contra los 23 **Runs** que ya tenían **Run Summary**: según cómo se contaran los **Resumes** y los merges de la base, los mismos 22 **Runs** terminados daban entre 11 y 15 autónomos. Dos cosas cambian:
+
+- **Todo Resume es una Intervention, sea cual sea la causa.** #57 contaba solo el que seguía a un `blocked`, a un **Gate** agotado o a un timeout, pero un **Run** que frenó por un **Report** fuera de schema también necesitó que el HumanEngineer lo volviera a lanzar. Una pregunta abierta y el **Resume** que la sigue son una sola **Intervention**.
+- **Traer la base a la rama del PR sin conflictos no es una Intervention**, aunque el commit no lleve el trailer `Factory-Run`. No corrige nada de lo que hizo el **Run**. Si hubo que resolver un conflicto, sí cuenta.
+
+El término **Autonomous Run** de [`GLOSSARY.md`](../../GLOSSARY.md) recoge las dos, y además deja fuera del porcentaje a los **Runs** que todavía no terminaron o no tienen datos. Con la nota anterior, el costo por PR de `make factory-stats` deja fuera a los **Runs** cuyo **Run Summary** no separa el cache.

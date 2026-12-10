@@ -85,8 +85,12 @@ Observación de un **Reviewer** sobre el eje Standards o el eje Spec, que un **I
 _Evitar_: Issue, comentario, hallazgo menor
 
 **Intervention**:
-Acción del HumanEngineer que un **Run** necesitó para llegar al merge: un **Resume** después de que el **Run** frenó, una pregunta abierta contestada, un commit propio en la rama del PR o el cierre del PR sin mergear. Aprobar el **Breakdown** y mergear no son Interventions.
+Acción del HumanEngineer que un **Run** necesitó para llegar al merge: un **Resume**, sea cual sea la causa que lo hizo necesario, una pregunta abierta contestada (junto con el **Resume** que le sigue, es una sola), un commit propio en la rama del PR o el cierre del PR sin mergear. Aprobar el **Breakdown**, mergear y traer la base a la rama del PR sin conflictos no son Interventions.
 _Evitar_: Ayuda, override, toque humano
+
+**Autonomous Run**:
+**Run** cuyo PR se mergeó sin ninguna **Intervention**. Un **Run** cuyo PR se cerró sin mergear, o cuyo issue se cerró sin PR, no es autónomo. Uno que todavía no terminó, o sin datos de lo que pasó, no se cuenta ni como autónomo ni como no autónomo.
+_Evitar_: Run exitoso, Run limpio
 
 **Run Summary**:
 Registro de un **Run** que el **Driver** publica en su issue y actualiza en cada salida, con lo que pasó en los **Attempts** y lo que gastó.
