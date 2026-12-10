@@ -27,16 +27,9 @@ type Options struct {
 	RepoDir string
 	// ConfigPath is the path of the versioned config of the Driver.
 	ConfigPath string
-	// NewGitHub builds the GitHub of the Run from the validated config.
-	NewGitHub func(GitHubConfig) GitHub
-	// NewRuntime builds the Runtime of the Atomic Agents from the name of the
-	// runtime of the Run and its validated config. An error fails the
-	// preflight.
-	NewRuntime func(name RuntimeName, cfg RuntimeConfig) (Runtime, error)
-	// CheckRuntime checks, with the adapter of each runtime of the config,
-	// what the preflight checks of it on the base of the Run, as
-	// factory-doctor does on the checkout.
-	CheckRuntime RuntimeCheck
+	// Adapters build the GitHub of the Run and the Runtime of each runtime of
+	// the config from the validated config.
+	Adapters Adapters
 	// Out is the terminal: it receives the log of the Run, which also goes
 	// to .factory/issue-<n>/driver.log; nil discards it.
 	Out io.Writer

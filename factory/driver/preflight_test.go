@@ -2,11 +2,11 @@ package driver_test
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -65,9 +65,6 @@ type preflightEnv struct {
 	opts       driver.Options
 	out        *bytes.Buffer
 	runtimeExe string
-	// runtimeCheckup is what the check of the runtime finds: nothing unless a
-	// test says so.
-	runtimeCheckup driver.Checkup
 }
 
 func newPreflightEnv(t *testing.T) *preflightEnv {
@@ -94,14 +91,33 @@ func newPreflightEnv(t *testing.T) *preflightEnv {
 		Runtime:    "claude",
 		RepoDir:    env.repo.dir,
 		ConfigPath: env.writeConfig(t, env.runtimeExe),
-		NewGitHub:  func(driver.GitHubConfig) driver.GitHub { return env.github },
-		NewRuntime: func(driver.RuntimeName, driver.RuntimeConfig) (driver.Runtime, error) { return env.runtime, nil },
-		CheckRuntime: func(context.Context, driver.RuntimeName, driver.RuntimeConfig, string) driver.Checkup {
-			return env.runtimeCheckup
-		},
-		Out: env.out,
+		Adapters:   env.adapters(),
+		Out:        env.out,
 	}
 	return env
+}
+
+// adapters builds the fake GitHub and the fake runtime of env, the only
+// runtime with an adapter.
+func (env *preflightEnv) adapters() driver.Adapters {
+	return driver.Adapters{
+		NewGitHub: func(driver.GitHubConfig) driver.GitHub { return env.github },
+		Runtimes: map[driver.RuntimeName]func(driver.RuntimeConfig) driver.Runtime{
+			driver.DefaultRuntime: func(driver.RuntimeConfig) driver.Runtime { return env.runtime },
+		},
+	}
+}
+
+// withCodex writes the config of env with a second runtime, codex, that
+// env.adapters has no adapter for.
+func (env *preflightEnv) withCodex(t *testing.T) string {
+	t.Helper()
+	content := configWith(env.runtimeExe, "")
+	content = strings.Replace(content, `"runtimes": {`, `"runtimes": {"codex": {"executable": "`+env.runtimeExe+`"}, `, 1)
+	for _, role := range []string{"implementer", "reviewer", "pr_writer"} {
+		content = strings.Replace(content, `"`+role+`": {`, `"`+role+`": {"codex": {"model": "m", "effort": "low", "timeout": "1m"}, `, 1)
+	}
+	return writeConfig(t, content)
 }
 
 // writeConfig writes a valid config whose claude runtime is runtime, with
@@ -474,20 +490,127 @@ func TestPreflight_BaseIsTheBranchOfARunAlreadyStarted(t *testing.T) {
 	require.Equal(t, branchHead, implementationLog(t, env, "%P"), "the Run goes on from the branch already started")
 }
 
-func TestPreflight_FailsIfTheRuntimeCannotBeBuilt(t *testing.T) {
+func TestPreflight_StopsOnARuntimeWithoutAdapterBeforeReadingTheIssue(t *testing.T) {
 	t.Parallel()
 	env := newPreflightEnv(t)
-	env.opts.NewRuntime = func(driver.RuntimeName, driver.RuntimeConfig) (driver.Runtime, error) {
-		return nil, errors.New("adapter sin implementar")
-	}
+	env.opts.ConfigPath = env.withCodex(t)
+	// The issue does not exist: a preflight that read it would stop on it.
+	env.opts.Issue = 7
+	remoteBefore := branches(t, env.repo.remote)
 
 	err := driver.Run(t.Context(), env.opts)
 
 	require.ErrorContains(t, err, "preflight")
-	require.ErrorContains(t, err, "adapter sin implementar")
+	require.ErrorContains(t, err, "el runtime `codex` no tiene adapter")
+	require.ErrorContains(t, err, "Arreglo: sacalo de runtimes en la config")
+	require.NotContains(t, err.Error(), "#7", "the preflight read the issue")
+	for _, role := range []driver.Role{driver.RoleImplementer, driver.RoleReviewer, driver.RolePRWriter} {
+		require.Empty(t, env.runtime.received(role), "invoked the %s", role)
+	}
 	require.Empty(t, env.github.published(), "published on GitHub")
 	require.Equal(t, []string{"main"}, branches(t, env.repo.dir), "local branches")
-	require.Equal(t, []string{"main"}, branches(t, env.repo.remote), "remote branches")
+	require.Equal(t, remoteBefore, branches(t, env.repo.remote), "remote branches")
+	require.Empty(t, env.runtime.checked(), "checked the base")
+}
+
+func TestPreflight_StopsOnAMissingLabelBeforeReadingTheIssue(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.github.missingLabels = []string{"needs-info"}
+	// The issue does not exist: a preflight that read it would stop on it.
+	env.opts.Issue = 7
+	remoteBefore := branches(t, env.repo.remote)
+
+	err := driver.Run(t.Context(), env.opts)
+
+	require.ErrorContains(t, err, "preflight")
+	require.ErrorContains(t, err, "no tiene la etiqueta `needs-info`")
+	require.ErrorContains(t, err, "Arreglo: creala con `gh label create needs-info --repo ")
+	require.NotContains(t, err.Error(), "#7", "the preflight read the issue")
+	for _, role := range []driver.Role{driver.RoleImplementer, driver.RoleReviewer, driver.RolePRWriter} {
+		require.Empty(t, env.runtime.received(role), "invoked the %s", role)
+	}
+	require.Empty(t, env.github.published(), "published on GitHub")
+	require.Equal(t, []string{"main"}, branches(t, env.repo.dir), "local branches")
+	require.Equal(t, remoteBefore, branches(t, env.repo.remote), "remote branches")
+	require.Empty(t, env.runtime.checked(), "checked the base")
+}
+
+func TestCheckContract_ListsTheProblemsInTheOrderOfTheContract(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	require.NoError(t, os.Remove(filepath.Join(env.repo.dir, "CLAUDE.md")))
+	env.github.missingLabels = []string{"needs-info"}
+	env.runtime.checkup = driver.Checkup{Problems: []driver.Problem{{Requirement: "el plugin no está instalado", Fix: "instalalo"}}}
+
+	checkup := driver.CheckContract(t.Context(), env.repo.dir, env.withCodex(t), env.adapters())
+
+	// make, the files and git; then GitHub; then each runtime, by name.
+	order := make([]string, 0, len(checkup.Problems))
+	for _, p := range checkup.Problems {
+		order = append(order, p.Requirement)
+	}
+	index := func(substr string) int {
+		t.Helper()
+		i := slices.IndexFunc(order, func(r string) bool { return strings.Contains(r, substr) })
+		require.NotEqual(t, -1, i, "%q in %v", substr, order)
+		return i
+	}
+	files, label := index("falta `CLAUDE.md`"), index("`needs-info`")
+	claude, codex := index("el plugin no está instalado"), index("`codex` no tiene adapter")
+	require.Less(t, files, label, "the files before GitHub: %v", order)
+	require.Less(t, label, claude, "GitHub before the runtimes: %v", order)
+	require.Less(t, claude, codex, "the runtimes by name: %v", order)
+}
+
+func TestCheckContract_ListsARuntimeWithoutAdapterWithTheOtherProblems(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	require.NoError(t, os.Remove(filepath.Join(env.repo.dir, "CLAUDE.md")))
+
+	checkup := driver.CheckContract(t.Context(), env.repo.dir, env.withCodex(t), env.adapters())
+
+	require.Contains(t, checkup.Problems, driver.Problem{
+		Requirement: "el runtime `codex` no tiene adapter",
+		Fix:         "sacalo de runtimes en la config",
+	})
+	require.True(t, slices.ContainsFunc(checkup.Problems, func(p driver.Problem) bool {
+		return strings.Contains(p.Requirement, "falta `CLAUDE.md`")
+	}), "the other problems: %v", checkup.Problems)
+}
+
+func TestPreflight_ChecksEachThingOnce(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.runtime.script(driver.RoleImplementer, fakeAttempt{report: doneReport})
+	codex := newFakeRuntime()
+	env.opts.ConfigPath = env.withCodex(t)
+	env.opts.Adapters.Runtimes["codex"] = func(driver.RuntimeConfig) driver.Runtime { return codex }
+
+	err := driver.Run(t.Context(), env.opts)
+
+	require.NoError(t, err)
+	require.Equal(t, 1, env.github.authChecked(), "CheckAuth")
+	base := []string{filepath.Join(env.repo.dir, ".factory", "issue-42", "worktrees", "preflight")}
+	require.Equal(t, base, env.runtime.checked(), "one Check of claude, on the worktree of the base and not on the checkout")
+	require.Equal(t, base, codex.checked(), "one Check of codex, on the worktree of the base and not on the checkout")
+}
+
+func TestRun_TellsTheRuntimeWhichRolesEditTheWorktree(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.runtime.script(driver.RoleImplementer, fakeAttempt{report: doneReport})
+
+	err := driver.Run(t.Context(), env.opts)
+
+	require.NoError(t, err)
+	for role, edits := range map[driver.Role]bool{driver.RoleImplementer: true, driver.RoleReviewer: false, driver.RolePRWriter: false} {
+		invocations := env.runtime.received(role)
+		require.NotEmpty(t, invocations, "invoked the %s", role)
+		for _, inv := range invocations {
+			require.Equal(t, edits, inv.Edits, "Edits of the %s", role)
+		}
+	}
 }
 
 // removeOnBranch commits on branch, created from main, the removal of names,
@@ -538,7 +661,7 @@ func TestPreflight_ListsEveryMissingRequirementWithItsFixInTheLog(t *testing.T) 
 	t.Parallel()
 	env := newPreflightEnv(t)
 	env.repo.removeOnBranch(t, "main", "GLOSSARY.md", ".gitignore")
-	env.runtimeCheckup = driver.Checkup{Problems: []driver.Problem{{Requirement: "el plugin no está instalado", Fix: "instalalo"}}}
+	env.runtime.checkup = driver.Checkup{Problems: []driver.Problem{{Requirement: "el plugin no está instalado", Fix: "instalalo"}}}
 	remoteBefore := branches(t, env.repo.remote)
 
 	err := driver.Run(t.Context(), env.opts)
@@ -560,7 +683,7 @@ func TestPreflight_ListsEveryMissingRequirementWithItsFixInTheLog(t *testing.T) 
 func TestPreflight_AWarningOfTheRuntimeDoesNotStopTheRun(t *testing.T) {
 	t.Parallel()
 	env := newPreflightEnv(t)
-	env.runtimeCheckup = driver.Checkup{Warnings: []string{"el plugin está en otra versión"}}
+	env.runtime.checkup = driver.Checkup{Warnings: []string{"el plugin está en otra versión"}}
 	env.runtime.script(driver.RoleImplementer, fakeAttempt{report: doneReport})
 
 	err := driver.Run(t.Context(), env.opts)

@@ -80,7 +80,7 @@ func ghEnvOfFactory(t *testing.T, env []string) []string {
 	out, err := cmd.CombinedOutput()
 
 	require.Error(t, err, "the preflight must fail on a gh that is not logged in")
-	require.Contains(t, string(out), "gh no está autenticado", "the preflight got to gh")
+	require.Contains(t, string(out), "`gh` no está autenticado", "the preflight got to gh")
 	content, err := os.ReadFile(envFile) //nolint:gosec // the test chooses the path, under t.TempDir
 	require.NoError(t, err, "the Driver launched gh")
 	var lines []string

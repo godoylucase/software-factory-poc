@@ -40,9 +40,10 @@ func (r Role) title() string {
 	return string(r)
 }
 
-// readOnly says that r does not edit code: the Reviewer and the PR Writer.
-func (r Role) readOnly() bool {
-	return r == RoleReviewer || r == RolePRWriter
+// Edits says that the Atomic Agent of r may edit the worktree: only the
+// Implementer. The Reviewer and the PR Writer do not edit code.
+func (r Role) Edits() bool {
+	return r == RoleImplementer
 }
 
 // Stage is a unit of work of a Run that has its own Attempts.
@@ -85,9 +86,6 @@ type RuntimeName string
 
 // DefaultRuntime is the runtime of a Run when FACTORY_RUNTIME is empty.
 const DefaultRuntime RuntimeName = "claude"
-
-// runtimes are the values FACTORY_RUNTIME (and the config) accept.
-var runtimes = []RuntimeName{DefaultRuntime}
 
 // runtimeList joins names for a message.
 func runtimeList(names []RuntimeName) string {
@@ -242,10 +240,9 @@ func (fc fileConfig) validate() (Config, error) {
 		return Config{}, errors.New("runtimes no declara ningún runtime")
 	}
 	runtimeNames := slices.Sorted(maps.Keys(fc.Runtimes))
+	// Which runtimes are valid is up to the adapters of the Driver: the
+	// preflight and factory-doctor report a runtime without one.
 	for _, name := range runtimeNames {
-		if !slices.Contains(runtimes, name) {
-			return Config{}, fmt.Errorf("runtimes: runtime %q desconocido (válidos: %s)", name, runtimeList(runtimes))
-		}
 		if strings.TrimSpace(fc.Runtimes[name].Executable) == "" {
 			return Config{}, fmt.Errorf("runtimes.%s.executable está vacío", name)
 		}

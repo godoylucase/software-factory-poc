@@ -20,6 +20,28 @@ type Runtime interface {
 	// would repeat it, which stops the Run. The Response of an error carries
 	// no Report, but it carries the Tokens if the runtime reported them.
 	Invoke(ctx context.Context, inv Invocation) (Response, error)
+	// Check checks what the runtime needs, besides its executable, for the
+	// client in dir. The Driver found the executable before calling it.
+	Check(ctx context.Context, dir string) Checkup
+}
+
+// Adapters say how the Driver builds each adapter. Building cannot fail.
+type Adapters struct {
+	NewGitHub func(GitHubConfig) GitHub
+	// Runtimes has one constructor per runtime with an adapter: its keys are
+	// the only list of valid runtimes.
+	Runtimes map[RuntimeName]func(RuntimeConfig) Runtime
+}
+
+// runtimes builds the adapter of every runtime of cfg that has one.
+func (a Adapters) runtimes(cfg Config) map[RuntimeName]Runtime {
+	built := make(map[RuntimeName]Runtime, len(cfg.Runtimes))
+	for name, rc := range cfg.Runtimes {
+		if newRuntime, ok := a.Runtimes[name]; ok {
+			built[name] = newRuntime(rc)
+		}
+	}
+	return built
 }
 
 // RetryableError is an error of Runtime.Invoke after which another Attempt
@@ -40,6 +62,10 @@ func (e *RetryableError) Unwrap() error {
 // Invocation is what the Driver hands to a Runtime for one Attempt.
 type Invocation struct {
 	Role Role
+	// Edits says that the Atomic Agent may edit the worktree. The Runtime
+	// only translates it to the permissions of its runtime: the Driver checks
+	// the worktree after the Attempt.
+	Edits bool
 	// Ticket is the number of the ticket of the Attempt: the issue of the Run
 	// in a Direct Run and in the review and PR Stages, the sub-issue in the
 	// implementation and the integration of a ticket of a Breakdown.

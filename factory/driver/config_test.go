@@ -52,6 +52,22 @@ func TestLoadConfig_ReadsEveryDeclaredValue(t *testing.T) {
 	require.Equal(t, 3, cfg.Attempts(driver.StageImplementation))
 }
 
+// TestLoadConfig_AcceptsARuntimeItDoesNotKnow checks that the config does
+// not decide which runtimes are valid: the adapters of the Driver do.
+func TestLoadConfig_AcceptsARuntimeItDoesNotKnow(t *testing.T) {
+	t.Parallel()
+	content := strings.Replace(validConfig, `"runtimes": {`, `"runtimes": {"codex": {"executable": "codex"}, `, 1)
+	for _, role := range []string{"implementer", "reviewer", "pr_writer"} {
+		content = strings.Replace(content, `"`+role+`": {`, `"`+role+`": {"codex": {"model": "m", "effort": "e", "timeout": "1m"}, `, 1)
+	}
+
+	cfg, err := driver.LoadConfig(writeConfig(t, content))
+
+	require.NoError(t, err)
+	require.Equal(t, "codex", cfg.Runtimes["codex"].Executable)
+	require.Equal(t, driver.RoleSettings{Model: "m", Effort: "e", Timeout: time.Minute}, cfg.Role(driver.RoleReviewer, "codex"))
+}
+
 func TestLoadConfig_AttemptsDefaultToTwoPerStage(t *testing.T) {
 	t.Parallel()
 
@@ -181,7 +197,8 @@ func TestLoadConfig_RejectsInvalidConfig(t *testing.T) {
 		{"missing gh executable", build(`{"repo": "owner/repo"}`, okRuntimes, roles(okRole), okAttempts, okGate), "github.executable"},
 		{"repo without owner", build(`{"executable": "gh", "repo": "repo"}`, okRuntimes, roles(okRole), okAttempts, okGate), "github.repo"},
 		{"no runtimes", build(okGitHub, `{}`, roles(okRole), okAttempts, okGate), "runtimes"},
-		{"unknown runtime", build(okGitHub, `{"claude": {"executable": "claude"}, "codex": {"executable": "codex"}}`, roles(okRole), okAttempts, okGate), "codex"},
+		{"runtime without its role settings", build(okGitHub, `{"claude": {"executable": "claude"}, "codex": {"executable": "codex"}}`, roles(okRole), okAttempts, okGate), "roles.implementer.codex"},
+		{"unknown runtime without executable", build(okGitHub, `{"claude": {"executable": "claude"}, "codex": {"executable": " "}}`, roles(okRole), okAttempts, okGate), "runtimes.codex.executable"},
 		{"runtime without executable", build(okGitHub, `{"claude": {}}`, roles(okRole), okAttempts, okGate), "runtimes.claude.executable"},
 		{"missing role", build(okGitHub, okRuntimes, `"roles": {"implementer": {"claude": `+okRole+`}, "reviewer": {"claude": `+okRole+`}}`, okAttempts, okGate), "pr_writer"},
 		{"unknown role", build(okGitHub, okRuntimes, `"roles": {"implementer": {"claude": `+okRole+`}, "reviewer": {"claude": `+okRole+`}, "pr_writer": {"claude": `+okRole+`}, "merger": {"claude": `+okRole+`}}`, okAttempts, okGate), "merger"},

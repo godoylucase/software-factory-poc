@@ -47,30 +47,27 @@ var forbidden = []string{
 	"Bash(git push *)", "Bash(gh *)",
 }
 
-// permissions are the permission mode and the tool rules of a Role.
+// permissions are the permission mode and the tool rules of an Atomic Agent.
 type permissions struct {
 	mode       string
 	allowed    []string
 	disallowed []string
 }
 
-// rolePermissions are the permissions of each Role. Every Role runs make and
-// reads git; only the Implementer edits the worktree.
-var rolePermissions = map[driver.Role]permissions{
-	driver.RoleImplementer: {
-		mode:       "acceptEdits",
-		allowed:    slices.Concat(runMake, readOnlyGit),
-		disallowed: forbidden,
-	},
-	driver.RoleReviewer: readOnly,
-	driver.RolePRWriter: readOnly,
-}
-
 // runMake are the tools every Role may use besides git: its skills, its
 // subagents and make.
 var runMake = []string{"Skill", "Agent", "Bash(make)", "Bash(make *)"}
 
-// readOnly are the permissions of a Role that does not edit code.
+// editing are the permissions of an Atomic Agent that edits the worktree.
+// Every Atomic Agent runs make and reads git.
+var editing = permissions{
+	mode:       "acceptEdits",
+	allowed:    slices.Concat(runMake, readOnlyGit),
+	disallowed: forbidden,
+}
+
+// readOnly are the permissions of an Atomic Agent that does not edit the
+// worktree.
 var readOnly = permissions{
 	mode:       "dontAsk",
 	allowed:    slices.Concat(runMake, readOnlyGit),
@@ -119,9 +116,9 @@ const waitDelay = 5 * time.Second
 // timeout), even if claude exits with 0 or writes a result event. Otherwise it
 // reads the output of claude whatever its exit code, as parse says.
 func (r *Runtime) Invoke(ctx context.Context, inv driver.Invocation) (driver.Response, error) {
-	perms, ok := rolePermissions[inv.Role]
-	if !ok {
-		return driver.Response{}, fmt.Errorf("claude: Role %q desconocido", inv.Role)
+	perms := readOnly
+	if inv.Edits {
+		perms = editing
 	}
 	schema, err := claudeSchema(inv.Schema)
 	if err != nil {

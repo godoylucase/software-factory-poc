@@ -25,7 +25,7 @@ type Problem struct {
 	Fix string
 }
 
-// The marks of the client contract that CheckClient looks for in the files.
+// The marks of the client contract that checkFiles looks for in the files.
 const (
 	// todoMark marks in a template what the client completes.
 	todoMark = "TODO(factory):"
@@ -51,35 +51,129 @@ var makefileNames = []string{"GNUmakefile", "makefile", "Makefile"}
 // -q, prints the database of make without running any recipe.
 const makeProbe = ".factory-doctor-probe"
 
-// CheckClient checks the part of the client contract that lives in a
-// checkout: make, the files and git. dir is the checkout whose files and git
-// it checks; configPath is the config of the Driver, which may live in
-// another checkout. It never runs a recipe of the Makefile. It returns every
-// Problem it finds, in the order of the contract, or none.
-func CheckClient(ctx context.Context, dir, configPath string) []Problem {
-	var problems []Problem
-	problems = append(problems, checkMake(ctx, dir)...)
-
-	cfg, cfgErr := LoadConfig(configPath)
-	if cfgErr != nil {
+// CheckContract checks the whole client contract for the checkout dir with
+// the config at configPath, which may live in another checkout: the half of
+// the directory (make, the files, git and the check of each runtime in dir)
+// and the half of the environment (GitHub and the executable and the adapter
+// of each runtime). factory-doctor runs it on the checkout of the
+// HumanEngineer; the preflight runs the same halves, each once. It loads the
+// config once: if it is invalid, it reports it as a Problem and checks only
+// what does not need it. It never runs a recipe of the Makefile and writes
+// nothing on GitHub.
+func CheckContract(ctx context.Context, dir, configPath string, adapters Adapters) Checkup {
+	cfg, err := LoadConfig(configPath)
+	if err != nil {
+		problems := checkMake(ctx, dir)
 		problems = append(problems, Problem{
-			Requirement: fmt.Sprintf("`%s` es inválido: %v", filepath.Base(configPath), cfgErr),
+			Requirement: fmt.Sprintf("`%s` es inválido: %v", filepath.Base(configPath), err),
 			Fix: "corregilo, o crealo desde el template con `make -f factory/factory.mk factory-init` si no existe (ver «Config» en factory/README.md). " +
 				"Los context pointers, la rama base, GitHub y el runtime se comprueban cuando sea válido",
 		})
+		problems = append(problems, checkFiles(ctx, dir, []string{firstContextPointer})...)
+		problems = append(problems, checkGit(ctx, dir, "")...)
+		return Checkup{Problems: problems}
 	}
-	pointers := []string{firstContextPointer}
-	if cfgErr == nil {
-		pointers = cfg.ContextPointers
+	env := checkEnvironment(ctx, cfg, adapters.NewGitHub(cfg.GitHub), adapters.runtimes(cfg))
+	directory := checkDirectory(ctx, dir, cfg, env.ready)
+	// The order of the contract: make, the files and git; then GitHub; then
+	// each runtime, by name, with what the environment and its Check found.
+	checkup := directory.client
+	checkup.Problems = append(checkup.Problems, env.github...)
+	for _, name := range slices.Sorted(maps.Keys(cfg.Runtimes)) {
+		checkup.Problems = append(checkup.Problems, env.runtimes[name]...)
+		found := directory.runtimes[name]
+		checkup.Problems = append(checkup.Problems, found.Problems...)
+		checkup.Warnings = append(checkup.Warnings, found.Warnings...)
 	}
-	problems = append(problems, checkFiles(ctx, dir, pointers)...)
+	return checkup
+}
 
-	var baseBranch string
-	if cfgErr == nil {
-		baseBranch = cfg.GitHub.BaseBranch
+// directoryCheckup is what the half of the directory of the client contract
+// finds: client, what make, the files and git lack, and runtimes, what the
+// Check of each runtime finds, by its name.
+type directoryCheckup struct {
+	client   Checkup
+	runtimes map[RuntimeName]Checkup
+}
+
+// all returns every Problem and warning of c: the ones of the client and
+// then the ones of each runtime, by name.
+func (c directoryCheckup) all() Checkup {
+	all := c.client
+	for _, name := range slices.Sorted(maps.Keys(c.runtimes)) {
+		all.Problems = append(all.Problems, c.runtimes[name].Problems...)
+		all.Warnings = append(all.Warnings, c.runtimes[name].Warnings...)
 	}
-	problems = append(problems, checkGit(ctx, dir, baseBranch)...)
+	return all
+}
+
+// checkDirectory checks the half of the client contract that lives in the
+// checkout dir, with the config cfg: make, the files and git, in the order of
+// the contract, and the Check of each runtime of runtimes, whose executables
+// the half of the environment already found.
+func checkDirectory(ctx context.Context, dir string, cfg Config, runtimes map[RuntimeName]Runtime) directoryCheckup {
+	var c directoryCheckup
+	c.client.Problems = append(c.client.Problems, checkMake(ctx, dir)...)
+	c.client.Problems = append(c.client.Problems, checkFiles(ctx, dir, cfg.ContextPointers)...)
+	c.client.Problems = append(c.client.Problems, checkGit(ctx, dir, cfg.GitHub.BaseBranch)...)
+	c.runtimes = make(map[RuntimeName]Checkup, len(runtimes))
+	for name, rt := range runtimes {
+		c.runtimes[name] = rt.Check(ctx, dir)
+	}
+	return c
+}
+
+// environmentCheckup is what the half of the environment of the client
+// contract finds: the Problems of GitHub, the Problems of each runtime of the
+// config (no adapter, or no executable), by its name, and ready, the
+// runtimes whose executable it found, the only ones the half of the
+// directory checks.
+type environmentCheckup struct {
+	github   []Problem
+	runtimes map[RuntimeName][]Problem
+	ready    map[RuntimeName]Runtime
+}
+
+// problems returns every Problem of c: the ones of GitHub and then the ones
+// of each runtime, by name.
+func (c environmentCheckup) problems() []Problem {
+	problems := slices.Clone(c.github)
+	for _, name := range slices.Sorted(maps.Keys(c.runtimes)) {
+		problems = append(problems, c.runtimes[name]...)
+	}
 	return problems
+}
+
+// checkEnvironment checks the half of the client contract that does not
+// depend on a checkout, with the config cfg: that gh is authenticated through
+// gh, that the repository has the labels of the Driver, and that every
+// runtime of cfg has an adapter in runtimes and its executable. It writes
+// nothing on GitHub.
+func checkEnvironment(ctx context.Context, cfg Config, gh GitHub, runtimes map[RuntimeName]Runtime) environmentCheckup {
+	c := environmentCheckup{
+		github:   checkGitHub(ctx, cfg.GitHub, gh),
+		runtimes: map[RuntimeName][]Problem{},
+		ready:    make(map[RuntimeName]Runtime, len(runtimes)),
+	}
+	for name, rc := range cfg.Runtimes {
+		rt, ok := runtimes[name]
+		if !ok {
+			c.runtimes[name] = []Problem{{
+				Requirement: fmt.Sprintf("el runtime `%s` no tiene adapter", name),
+				Fix:         "sacalo de runtimes en la config",
+			}}
+			continue
+		}
+		if _, err := exec.LookPath(rc.Executable); err != nil {
+			c.runtimes[name] = []Problem{{
+				Requirement: fmt.Sprintf("el runtime `%s` no está disponible: no se encuentra su CLI `%s` (%v)", name, rc.Executable, err),
+				Fix:         fmt.Sprintf("instalalo, o corregí runtimes.%s.executable en la config", name),
+			}}
+			continue
+		}
+		c.ready[name] = rt
+	}
+	return c
 }
 
 // checkMake checks that the Makefile of dir includes factory.mk and defines
@@ -316,57 +410,6 @@ type Checkup struct {
 	Warnings []string
 }
 
-// RuntimeCheck checks what the adapter of a runtime needs besides its
-// executable, which CheckEnvironment already found, for the client in dir.
-// Only the adapter knows how to ask its runtime.
-type RuntimeCheck func(ctx context.Context, name RuntimeName, cfg RuntimeConfig, dir string) Checkup
-
-// EnvironmentAdapters are the adapters CheckEnvironment checks GitHub and the
-// runtimes through.
-type EnvironmentAdapters struct {
-	NewGitHub    func(GitHubConfig) GitHub
-	CheckRuntime RuntimeCheck
-}
-
-// CheckEnvironment checks the part of the client contract that lives outside
-// the checkout dir: that gh is authenticated, that the repository has the
-// labels of the Driver, and that every runtime of the config has its
-// executable and meets what its adapter checks. It writes nothing on GitHub.
-// It checks nothing if the config at configPath is invalid: CheckClient
-// already reports it.
-func CheckEnvironment(ctx context.Context, dir, configPath string, adapters EnvironmentAdapters) Checkup {
-	cfg, err := LoadConfig(configPath)
-	if err != nil {
-		return Checkup{}
-	}
-	var c Checkup
-	c.Problems = append(c.Problems, checkGitHub(ctx, cfg.GitHub, adapters.NewGitHub)...)
-	for _, name := range slices.Sorted(maps.Keys(cfg.Runtimes)) {
-		rc := cfg.Runtimes[name]
-		if _, err := exec.LookPath(rc.Executable); err != nil {
-			c.Problems = append(c.Problems, Problem{
-				Requirement: fmt.Sprintf("el runtime `%s` no está disponible: no se encuentra su CLI `%s` (%v)", name, rc.Executable, err),
-				Fix:         fmt.Sprintf("instalalo, o corregí runtimes.%s.executable en la config", name),
-			})
-			continue
-		}
-		found := adapters.CheckRuntime(ctx, name, rc, dir)
-		c.Problems = append(c.Problems, found.Problems...)
-		c.Warnings = append(c.Warnings, found.Warnings...)
-	}
-	return c
-}
-
-// CheckContract checks the whole client contract for the checkout dir with
-// the config at configPath: what CheckClient and CheckEnvironment check, in
-// that order. factory-doctor runs it on the checkout of the HumanEngineer and
-// the preflight on the base of the Run: both run the same checks.
-func CheckContract(ctx context.Context, dir, configPath string, adapters EnvironmentAdapters) Checkup {
-	problems := CheckClient(ctx, dir, configPath)
-	env := CheckEnvironment(ctx, dir, configPath, adapters)
-	return Checkup{Problems: append(problems, env.Problems...), Warnings: env.Warnings}
-}
-
 // MissingRequirements says how many requirements of the client contract are
 // missing, for the headline of the problems that FormatProblems lists:
 // factory-doctor and the preflight say it the same way.
@@ -388,16 +431,16 @@ func FormatProblems(problems []Problem) string {
 	return b.String()
 }
 
-// checkGitHub checks that gh is there and authenticated, and that the
-// repository of cfg has the labels of the Driver. It does not create them.
-func checkGitHub(ctx context.Context, cfg GitHubConfig, newGitHub func(GitHubConfig) GitHub) []Problem {
+// checkGitHub checks that gh, the GitHub adapter of cfg, is there and
+// authenticated, and that the repository of cfg has the labels of the
+// Driver. It does not create them.
+func checkGitHub(ctx context.Context, cfg GitHubConfig, gh GitHub) []Problem {
 	if _, err := exec.LookPath(cfg.Executable); err != nil {
 		return []Problem{{
 			Requirement: fmt.Sprintf("no se encuentra `gh` (github.executable de la config: `%s`): %v", cfg.Executable, err),
 			Fix:         "instalalo desde https://cli.github.com, o corregí github.executable en la config. Las etiquetas se comprueban cuando esté",
 		}}
 	}
-	gh := newGitHub(cfg)
 	if err := gh.CheckAuth(ctx); err != nil {
 		return []Problem{{
 			Requirement: fmt.Sprintf("`gh` no está autenticado: %v", err),

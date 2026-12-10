@@ -285,7 +285,7 @@ func (r *run) classify(ctx context.Context, a attempt, schema []byte) (attemptRe
 // sideEffect is the Falla of Attempt a for the forbidden side effect effect:
 // the next Attempt starts from a recreated worktree.
 func (a attempt) sideEffect(effect string) fault {
-	return fault{kind: faultSideEffect, effect: effect, readOnly: a.round.role.readOnly()}
+	return fault{kind: faultSideEffect, effect: effect, readOnly: !a.round.role.Edits()}
 }
 
 // readOnlyAttempt is an Attempt of a Role that does not edit code, the
@@ -397,6 +397,7 @@ func (r *run) invoke(ctx context.Context, round attemptRound, n int, dir, worktr
 	attemptCtx, cancel := context.WithTimeout(ctx, settings.Timeout)
 	res, invokeErr := r.runtime.Invoke(attemptCtx, Invocation{
 		Role:       role,
+		Edits:      role.Edits(),
 		Ticket:     r.ticketOf(round),
 		Brief:      brief,
 		Schema:     schema,

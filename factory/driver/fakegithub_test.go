@@ -41,6 +41,11 @@ type fakeGitHub struct {
 	writes          []string
 	nextPRID        int
 	nextIssue       int
+	// authChecks counts the calls to CheckAuth.
+	authChecks int
+	// missingLabels are the labels the repository lacks: HasLabel reports
+	// every other label as present.
+	missingLabels []string
 }
 
 type fakeIssue struct {
@@ -163,13 +168,24 @@ func (g *fakeGitHub) issue(number int) (*fakeIssue, error) {
 }
 
 func (g *fakeGitHub) CheckAuth(context.Context) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.authChecks++
 	return g.authErr
 }
 
-// HasLabel reports every label as present: the tests of the Driver do not
-// check the labels of the repository.
-func (g *fakeGitHub) HasLabel(context.Context, string) (bool, error) {
-	return true, nil
+// authChecked returns how many times CheckAuth was called.
+func (g *fakeGitHub) authChecked() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.authChecks
+}
+
+// HasLabel reports every label as present, except the ones in missingLabels.
+func (g *fakeGitHub) HasLabel(_ context.Context, label string) (bool, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return !slices.Contains(g.missingLabels, label), nil
 }
 
 func (g *fakeGitHub) Issue(_ context.Context, number int) (driver.Issue, error) {

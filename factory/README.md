@@ -166,11 +166,11 @@ Comprueba el [Contrato del cliente](#contrato-del-cliente), en el checkout y fue
 - **Archivos:** que `factory.json` sea válido, que existan los context pointers de `context_pointers`, que `AGENTS.md` enlace la regla de `/to-tickets` (`factory/docs/to-tickets.md`), que `CLAUDE.md` importe `AGENTS.md` (una línea `@AGENTS.md`), que git ignore `.factory/` y que no quede ningún `TODO(factory):` en los archivos del cliente: los que git no ignora, fuera de `factory/`. La marca citada como código, con un backtick justo antes, no cuenta, así la documentación del cliente puede nombrarla. Un archivo que no puede leer, por ejemplo por permisos, es una falla.
 - **Git:** que existan el remoto `origin`, la rama base de `github.base_branch` en `origin` (mira `origin/<base>` tal como la conoce el checkout, sin `git fetch`) y una identidad (`user.name` y `user.email`).
 - **GitHub:** que exista el `gh` de `github.executable`, que esté autenticado (`gh auth status`) y que el repo de `github.repo` tenga las etiquetas `ready-for-agent` y `needs-info`. Busca cada etiqueta por su nombre con la API GraphQL, así que la encuentra aunque el repo tenga más etiquetas de las que lista `gh label list`. No crea las que faltan: muestra el comando para crearlas (`gh label create <etiqueta> --repo <owner/name>`). Si `gh` falta o no está autenticado, no comprueba las etiquetas.
-- **Runtime:** que exista el CLI de cada runtime de `runtimes` (hoy `claude`) y lo que pide su adapter. El de `claude` lee `claude plugin list --json` en la raíz del repo y exige el plugin `mattpocock-skills` instalado y activo en algún scope. Si está activo en una versión distinta de la que probó la factory (hoy la `1.3.1`), solo avisa. El **Driver** no conoce ese formato: el chequeo es del adapter.
+- **Runtime:** que cada runtime de `runtimes` tenga adapter en la factory (hoy solo `claude`), que exista su CLI y lo que pide su adapter. Un runtime sin adapter es una falla, con el arreglo «sacalo de runtimes en la config»; uno sin CLI no se chequea más allá. El de `claude` lee `claude plugin list --json` en la raíz del repo y exige el plugin `mattpocock-skills` instalado y activo en algún scope. Si está activo en una versión distinta de la que probó la factory (hoy la `1.3.1`), solo avisa. El **Driver** no conoce ese formato: el chequeo es del adapter.
 
 Si `factory.json` es inválido, no comprueba los context pointers salvo `AGENTS.md`, la rama base, GitHub ni el runtime, porque salen de la config; los comprueba la próxima corrida. Los chequeos corren sobre cualquier directorio (`go run ./cmd/doctor -dir <checkout> -config <config>`), no solo sobre el checkout. Con GitHub solo lee: no escribe nada. La marca [`FACTORY_RUN`](#un-run-no-lanza-otro) no lo frena. Como corre desde el código fuente, necesita Go; si falta, lo dice.
 
-`make factory` corre los mismos chequeos en su [preflight](#preflight), pero sobre la base del **Run** y no sobre el checkout: `factory-doctor` sirve para corregir antes de commitear, y el preflight frena un **Run** cuya base no cumple el contrato.
+`make factory` corre los mismos chequeos en su [preflight](#preflight), cada uno una vez, partidos en dos mitades: los del entorno (GitHub y el adapter y el CLI de cada runtime) al principio, antes de leer el issue, y los del directorio (make, archivos, git y lo que pide el adapter de cada runtime) sobre la base del **Run** y no sobre el checkout. `factory-doctor` sirve para corregir antes de commitear, y el preflight frena un **Run** cuyo entorno o cuya base no cumple el contrato.
 
 ### Versión
 
@@ -219,7 +219,7 @@ Para actualizar la factory, repite los pasos 1 y 4. Un test de la factory ([`con
 **En la máquina de quien corre el Run**
 
 - **`gh` autenticado** contra el repo de `github.repo`. `factory-doctor` y el preflight corren `gh auth status`.
-- **El CLI del runtime** de `FACTORY_RUNTIME` (hoy `claude`), en el ejecutable que declara la config. `factory-doctor` y el preflight comprueban que exista.
+- **El CLI de cada runtime** de `runtimes` (hoy `claude`), en el ejecutable que declara la config, y un adapter de la factory para cada uno. `factory-doctor` y el preflight comprueban las dos cosas.
 - **El plugin `mattpocock-skills`** en ese runtime. Los prompts de los **Roles** invocan sus skills por nombre: `mattpocock-skills:tdd` (**Implementer**), `mattpocock-skills:code-review` (**Reviewer**) y `mattpocock-skills:pr` (**PR Writer**). La factory se probó con la versión `1.3.1`. [`factory-doctor`](#comprobar-el-contrato) y el [preflight](#preflight) comprueban que esté activo; con otra versión solo avisan.
 - **Una identidad de git** (`user.name` y `user.email`) en el checkout: los commits del **Run** salen con ella. `factory-doctor` y el preflight comprueban que exista.
 
@@ -232,21 +232,21 @@ No son parte del contrato: el **Driver** termina con el PR listo para review, an
 
 ## Preflight
 
-Falla cerrado: no crea ramas ni publica nada en GitHub. Rechaza el issue si:
+Falla cerrado: no crea ramas ni publica nada en GitHub. Antes de leer el issue, carga la config, y frena si es inválida; comprueba que `FACTORY_RUNTIME` sea un runtime de `runtimes` y corre, una sola vez, la mitad del entorno del [Contrato del cliente](#contrato-del-cliente): que `gh` exista y esté autenticado, que el repo tenga las etiquetas `ready-for-agent` y `needs-info`, y que cada runtime de `runtimes` tenga adapter y CLI. Si algo de eso falla, frena con todas las fallas juntas, cada una con su arreglo, bajo «el entorno no cumple el contrato del cliente», el mismo formato y los mismos mensajes de `factory-doctor`. Así, un `gh` sin autenticar sale como «`gh` no está autenticado: …» con el arreglo «corré `gh auth login`», y un CLI que falta, como «el runtime `<x>` no está disponible: no se encuentra su CLI …».
+
+Después rechaza el issue si:
 
 - no tiene la etiqueta `ready-for-agent`;
 - su cuerpo no tiene un encabezado *Testing Decisions*;
 - su **Breakdown** local (`.factory/issue-<n>/tickets.json`) es inválido: no cumple el schema, repite un `id`, un `blocked_by` apunta a un `id` que no existe o los `blocked_by` forman un ciclo (ver [Breakdown](#breakdown));
 - tiene sub-issues sin el marcador del **Driver** y su **Breakdown** todavía no está publicado: hay que sacarlos del issue;
 - no se pueden leer sus sub-issues o el comentario que marca el **Breakdown** como publicado;
-- el runtime de `FACTORY_RUNTIME` no está disponible o `gh` no está autenticado;
-- la config es inválida;
-- la base no cumple el [Contrato del cliente](#contrato-del-cliente);
+- la base no cumple la mitad del directorio del [Contrato del cliente](#contrato-del-cliente);
 - el **Gate** del ticket da rojo sobre la base.
 
 La base es la rama del **Run** (`origin/factory/issue-<n>`) si ya existe en el remoto, como en un **Resume**, o `origin/<base>` (la rama de `github.base_branch`) si no. El preflight la saca en un worktree desprendido bajo `.factory/issue-<n>/worktrees/preflight`, que el **Driver** borra al terminar, y ahí corre dos comprobaciones en orden:
 
-1. **El contrato.** Los mismos chequeos de [`factory-doctor`](#comprobar-el-contrato), con el mismo código y sin una segunda lista, pero sobre los archivos de la base, que es lo que leen los **Atomic Agents**, y no sobre el checkout. La config se sigue leyendo del checkout (`-config`). Un requisito que está en el checkout pero no en la base, por ejemplo un archivo sin commitear o sin pushear, frena el **Run**. Si falta alguno, el preflight frena antes de correr el **Gate**, sin invocar al runtime, crear ramas ni publicar nada en GitHub, y el mensaje lista todas las fallas con su arreglo, en la terminal y en `driver.log`. Los avisos, como una versión del plugin distinta de la que probó la factory, salen en el log con nivel `WARN` y no frenan el **Run**.
+1. **El contrato.** La mitad del directorio de los chequeos de [`factory-doctor`](#comprobar-el-contrato) (make, archivos, git y lo que pide el adapter de cada runtime cuyo CLI encontró la mitad del entorno), con el mismo código y sin una segunda lista, pero sobre los archivos de la base, que es lo que leen los **Atomic Agents**, y no sobre el checkout. La config se sigue leyendo del checkout (`-config`). Un requisito que está en el checkout pero no en la base, por ejemplo un archivo sin commitear o sin pushear, frena el **Run**. Si falta alguno, el preflight frena antes de correr el **Gate**, sin invocar al runtime, crear ramas ni publicar nada en GitHub, y el mensaje lista todas las fallas con su arreglo, en la terminal y en `driver.log`. Los avisos, como una versión del plugin distinta de la que probó la factory, salen en el log con nivel `WARN` y no frenan el **Run**.
 2. **El Gate.** El log de `make factory-gate` queda en `.factory/issue-<n>/preflight/<k>/factory-gate.log`.
 
 Un **Run** abierto antes de que el preflight comprobara el contrato puede tener una rama sin los archivos que pide: el **Resume** frena hasta que se lleve la rama base a la rama del **Run**.

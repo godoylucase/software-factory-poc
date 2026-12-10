@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -49,24 +48,20 @@ func preflight(ctx context.Context, opts Options, log *runLog) (runSetup, error)
 	if runtime == "" {
 		runtime = DefaultRuntime
 	}
-	rc, ok := cfg.Runtimes[runtime]
-	if !ok {
+	if _, ok := cfg.Runtimes[runtime]; !ok {
 		return runSetup{}, preflightErr("FACTORY_RUNTIME=%q no es un runtime declarado en la config (válidos: %s)",
 			runtime, runtimeList(slices.Sorted(maps.Keys(cfg.Runtimes))))
 	}
-	if _, err := exec.LookPath(rc.Executable); err != nil {
-		return runSetup{}, preflightErr("el runtime %q no está disponible: no se encuentra el ejecutable %q (%v). Instalalo o corregí runtimes.%s.executable en la config",
-			runtime, rc.Executable, err, runtime)
-	}
 
-	rt, err := opts.NewRuntime(runtime, rc)
-	if err != nil {
-		return runSetup{}, preflightErr("el runtime %q no está disponible: %v", runtime, err)
-	}
-
-	gh := opts.NewGitHub(cfg.GitHub)
-	if err := gh.CheckAuth(ctx); err != nil {
-		return runSetup{}, preflightErr("gh no está autenticado (%v). Corré `gh auth login` y volvé a correr", err)
+	// The half of the environment of the client contract, once, before
+	// anything else reads GitHub: the half of the directory waits for the
+	// base.
+	gh := opts.Adapters.NewGitHub(cfg.GitHub)
+	env := checkEnvironment(ctx, cfg, gh, opts.Adapters.runtimes(cfg))
+	if problems := env.problems(); len(problems) > 0 {
+		n := len(problems)
+		return runSetup{}, preflightErr("el entorno no cumple el contrato del cliente: %s. Arreglalo y volvé a correr\n%s",
+			MissingRequirements(n), FormatProblems(problems))
 	}
 
 	issue, err := gh.Issue(ctx, opts.Issue)
@@ -84,11 +79,11 @@ func preflight(ctx context.Context, opts Options, log *runLog) (runSetup, error)
 		return runSetup{}, err
 	}
 
-	base, err := checkBase(ctx, opts, cfg, log)
+	base, err := checkBase(ctx, opts, cfg, env.ready, log)
 	if err != nil {
 		return runSetup{}, err
 	}
-	return runSetup{cfg: cfg, github: gh, runtime: rt, runtimeName: runtime, issue: issue, base: base, breakdown: bd}, nil
+	return runSetup{cfg: cfg, github: gh, runtime: env.ready[runtime], runtimeName: runtime, issue: issue, base: base, breakdown: bd}, nil
 }
 
 // findBreakdown returns the Breakdown of issue: its local Breakdown, if there
@@ -124,11 +119,12 @@ func findBreakdown(ctx context.Context, gh GitHub, repoDir string, issue int) (*
 
 // checkBase checks the base of the Run (the branch of the Run if it is
 // already in the remote, the base branch of cfg if not) in a detached
-// worktree that it removes before returning: first the client contract, as
-// factory-doctor checks it, and then the Gate of the ticket. The contract is
-// checked on the base, which is what the Atomic Agents read, with the config
-// of the checkout. It returns the base.
-func checkBase(ctx context.Context, opts Options, cfg Config, log *runLog) (string, error) {
+// worktree that it removes before returning: first the half of the directory
+// of the client contract, as factory-doctor checks it, with the runtimes
+// whose executable the half of the environment found, and then the Gate of
+// the ticket. The contract is checked on the base, which is what the Atomic
+// Agents read, with the config of the checkout. It returns the base.
+func checkBase(ctx context.Context, opts Options, cfg Config, runtimes map[RuntimeName]Runtime, log *runLog) (string, error) {
 	repoDir, issue, gate := opts.RepoDir, opts.Issue, cfg.Gate
 	if err := git(ctx, repoDir, "fetch", "--quiet", "--prune", "origin"); err != nil {
 		return "", preflightErr("no se pudo hacer git fetch de origin: %v", err)
@@ -149,7 +145,7 @@ func checkBase(ctx context.Context, opts Options, cfg Config, log *runLog) (stri
 	}
 	defer func() { _ = removeWorktree(context.WithoutCancel(ctx), repoDir, worktree) }()
 
-	checkup := CheckContract(ctx, worktree, opts.ConfigPath, EnvironmentAdapters{NewGitHub: opts.NewGitHub, CheckRuntime: opts.CheckRuntime})
+	checkup := checkDirectory(ctx, worktree, cfg, runtimes).all()
 	for _, w := range checkup.Warnings {
 		log.WarnContext(ctx, fmt.Sprintf("aviso del contrato del cliente: %s.", w))
 	}

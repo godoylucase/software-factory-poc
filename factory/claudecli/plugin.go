@@ -23,7 +23,7 @@ const pluginID = pluginName + "@mattpocock"
 const pluginMarketplace = "mattpocock/skills"
 
 // TestedPluginVersion is the version of the plugin the factory was tested
-// with. Another version works, but CheckRequirements warns about it.
+// with. Another version works, but Runtime.Check warns about it.
 const TestedPluginVersion = "1.3.1"
 
 // installedPlugin is a plugin as `claude plugin list --json` prints it. One
@@ -34,30 +34,17 @@ type installedPlugin struct {
 	Enabled bool   `json:"enabled"`
 }
 
-// CheckRuntime is the driver.RuntimeCheck of the factory, the same for
-// factory-doctor and the preflight: it checks a runtime with its adapter,
-// CheckRequirements for the claude runtime. Any other runtime has no adapter.
-func CheckRuntime(ctx context.Context, name driver.RuntimeName, cfg driver.RuntimeConfig, dir string) driver.Checkup {
-	if name != driver.DefaultRuntime {
-		return driver.Checkup{Problems: []driver.Problem{{
-			Requirement: fmt.Sprintf("el runtime `%s` no tiene adapter", name),
-			Fix:         "sacalo de runtimes en la config",
-		}}}
-	}
-	return CheckRequirements(ctx, cfg, dir)
-}
-
-// CheckRequirements checks what the claude at cfg.Executable needs for the
-// Roles of the factory in the repo dir: the plugin mattpocock-skills,
-// installed and enabled. It reads `claude plugin list --json` in dir, so
-// the plugins of the scopes of the project count. A version other than
-// TestedPluginVersion is only a warning.
-func CheckRequirements(ctx context.Context, cfg driver.RuntimeConfig, dir string) driver.Checkup {
-	plugins, err := listPlugins(ctx, cfg.Executable, dir)
+// Check implements driver.Runtime: it checks what claude needs for the Roles
+// of the factory in the repo dir, the plugin mattpocock-skills, installed and
+// enabled. It reads `claude plugin list --json` in dir, so the plugins of the
+// scopes of the project count. A version other than TestedPluginVersion is
+// only a warning.
+func (r *Runtime) Check(ctx context.Context, dir string) driver.Checkup {
+	plugins, err := listPlugins(ctx, r.executable, dir)
 	if err != nil {
 		return driver.Checkup{Problems: []driver.Problem{{
 			Requirement: fmt.Sprintf("no se pudieron leer los plugins de claude para comprobar `%s`: %v", pluginName, err),
-			Fix:         fmt.Sprintf("revisá que `%s plugin list --json` funcione (hace falta una versión de claude con plugins) y volvé a correr", cfg.Executable),
+			Fix:         fmt.Sprintf("revisá que `%s plugin list --json` funcione (hace falta una versión de claude con plugins) y volvé a correr", r.executable),
 		}}}
 	}
 

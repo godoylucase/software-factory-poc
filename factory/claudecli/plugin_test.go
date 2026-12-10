@@ -7,7 +7,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/godoylucase/event-handlers/factory/claudecli"
-	"github.com/godoylucase/event-handlers/factory/driver"
 )
 
 // pluginList is what `claude plugin list --json` prints with another plugin
@@ -21,7 +20,7 @@ func pluginList(id, version string, enabled bool) string {
 		`{"id":"` + id + `","version":"` + version + `","scope":"user","enabled":` + state + `,"installPath":"/p"}]`
 }
 
-func TestCheckRequirements(t *testing.T) {
+func TestRuntime_Check(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name string
@@ -78,7 +77,7 @@ func TestCheckRequirements(t *testing.T) {
 			f.respond(t, tt.list)
 			dir := t.TempDir()
 
-			got := claudecli.CheckRequirements(t.Context(), driver.RuntimeConfig{Executable: f.path}, dir)
+			got := newRuntime(f).Check(t.Context(), dir)
 
 			require.Equal(t, []string{"plugin", "list", "--json"}, f.args(t))
 			resolved, err := filepath.EvalSymlinks(dir)
@@ -104,12 +103,12 @@ func TestCheckRequirements(t *testing.T) {
 	}
 }
 
-func TestCheckRequirements_FailingClaude(t *testing.T) {
+func TestRuntime_Check_FailingClaude(t *testing.T) {
 	t.Parallel()
 	f := newFakeClaude(t)
 	f.fail(t, 1, "unknown command plugin")
 
-	got := claudecli.CheckRequirements(t.Context(), driver.RuntimeConfig{Executable: f.path}, t.TempDir())
+	got := newRuntime(f).Check(t.Context(), t.TempDir())
 
 	require.Len(t, got.Problems, 1)
 	require.Contains(t, got.Problems[0].Requirement, "unknown command plugin")

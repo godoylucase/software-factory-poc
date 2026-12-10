@@ -11,9 +11,8 @@ import (
 	"strconv"
 	"syscall"
 
-	"github.com/godoylucase/event-handlers/factory/claudecli"
+	"github.com/godoylucase/event-handlers/factory/cmd/internal/adapters"
 	"github.com/godoylucase/event-handlers/factory/driver"
-	"github.com/godoylucase/event-handlers/factory/ghcli"
 )
 
 const usage = "uso: make factory ISSUE=<número de issue>"
@@ -31,16 +30,6 @@ const runMark = "FACTORY_RUN"
 
 func main() {
 	os.Exit(run())
-}
-
-// newRuntime builds the Runtime of the Atomic Agents: the adapter of claude -p
-// for the claude runtime. The preflight only asks for runtimes the config
-// declares, and the config only accepts claude.
-func newRuntime(name driver.RuntimeName, cfg driver.RuntimeConfig) (driver.Runtime, error) {
-	if name != driver.DefaultRuntime {
-		return nil, fmt.Errorf("el runtime %q no tiene adapter", name)
-	}
-	return claudecli.New(cfg), nil
 }
 
 func run() int {
@@ -87,14 +76,12 @@ func run() int {
 	// From here on the issue is known: the Driver logs everything it says,
 	// the cause of a Run that stops included, on Out and in driver.log.
 	err := driver.Run(ctx, driver.Options{
-		Issue:        *issue,
-		Runtime:      driver.RuntimeName(os.Getenv("FACTORY_RUNTIME")),
-		RepoDir:      *repo,
-		ConfigPath:   *config,
-		NewGitHub:    func(cfg driver.GitHubConfig) driver.GitHub { return ghcli.New(cfg) },
-		NewRuntime:   newRuntime,
-		CheckRuntime: claudecli.CheckRuntime,
-		Out:          os.Stdout,
+		Issue:      *issue,
+		Runtime:    driver.RuntimeName(os.Getenv("FACTORY_RUNTIME")),
+		RepoDir:    *repo,
+		ConfigPath: *config,
+		Adapters:   adapters.Default(),
+		Out:        os.Stdout,
 	})
 	if err != nil {
 		return 1

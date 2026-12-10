@@ -25,8 +25,9 @@ const runtimeConfig = `{
 
 // runFactory runs the factory command on issue 42 with the given value of
 // FACTORY_RUNTIME (unset if empty), a fake claude and a gh that is not logged
-// in. The preflight builds the runtime before it checks gh, so a Run that gets
-// to gh built its runtime. It returns the combined output.
+// in. The preflight checks gh and the adapter of every runtime of the config
+// together, so a Run that stops only on gh had an adapter for claude. It
+// returns the combined output.
 func runFactory(t *testing.T, runtime string) string {
 	t.Helper()
 	return runFactoryIn(t, t.TempDir(), runtime)
@@ -67,7 +68,8 @@ func TestFactory_BuildsTheClaudeRuntimeByDefault(t *testing.T) {
 
 	out := runFactory(t, "")
 
-	require.Contains(t, out, "gh no está autenticado", "the preflight built the claude runtime and went on to gh")
+	require.Contains(t, out, "`gh` no está autenticado", "the preflight went on to gh")
+	require.Contains(t, out, "faltan 1 requisito", "the claude runtime has an adapter")
 }
 
 func TestFactory_BuildsTheClaudeRuntime(t *testing.T) {
@@ -75,7 +77,8 @@ func TestFactory_BuildsTheClaudeRuntime(t *testing.T) {
 
 	out := runFactory(t, "claude")
 
-	require.Contains(t, out, "gh no está autenticado", "the preflight built the claude runtime and went on to gh")
+	require.Contains(t, out, "`gh` no está autenticado", "the preflight went on to gh")
+	require.Contains(t, out, "faltan 1 requisito", "the claude runtime has an adapter")
 }
 
 func TestFactory_LogsAFailedPreflightOnTheTerminalAndInDriverLog(t *testing.T) {
@@ -87,7 +90,7 @@ func TestFactory_LogsAFailedPreflightOnTheTerminalAndInDriverLog(t *testing.T) {
 	log, err := os.ReadFile(filepath.Join(dir, ".factory", "issue-42", "driver.log")) //nolint:gosec // the test chooses the path
 	require.NoError(t, err)
 	for name, text := range map[string]string{"terminal": out, "driver.log": string(log)} {
-		require.Equal(t, 1, strings.Count(text, "gh no está autenticado"), "%s says it once:\n%s", name, text)
+		require.Equal(t, 1, strings.Count(text, "`gh` no está autenticado"), "%s says it once:\n%s", name, text)
 		require.Contains(t, text, "level=ERROR", name)
 	}
 }
@@ -114,7 +117,7 @@ func TestFactory_StopsOnAnyOtherRuntime(t *testing.T) {
 
 	// The log quotes the message, so the quotes around the runtime come escaped.
 	require.Contains(t, out, `FACTORY_RUNTIME=\"codex\"`)
-	require.NotContains(t, out, "gh no está autenticado", "the preflight stops before gh")
+	require.NotContains(t, out, "no está autenticado", "the preflight stops before gh")
 }
 
 // TestFactory_ReadsFactoryJSONByDefault runs the factory command without

@@ -69,11 +69,13 @@ func newRuntime(f *fakeClaude) *claudecli.Runtime {
 	return claudecli.New(driver.RuntimeConfig{Executable: f.path})
 }
 
-// invocation is a valid Invocation of role on a new worktree.
+// invocation is a valid Invocation of role on a new worktree, which edits it
+// if role does, as the Driver says.
 func invocation(t *testing.T, role driver.Role) driver.Invocation {
 	t.Helper()
 	return driver.Invocation{
 		Role:     role,
+		Edits:    role.Edits(),
 		Brief:    "## Role\n\nSos el Implementer.\n",
 		Schema:   []byte(schema),
 		Model:    "claude-opus-5-5",
@@ -83,47 +85,61 @@ func invocation(t *testing.T, role driver.Role) driver.Invocation {
 	}
 }
 
-func TestRuntime_Invoke_TranslatesTheInvocationOfTheImplementer(t *testing.T) {
-	t.Parallel()
-	f := newFakeClaude(t)
-	f.respond(t, successOutput)
-	inv := invocation(t, driver.RoleImplementer)
-
-	_, err := newRuntime(f).Invoke(t.Context(), inv)
-
-	require.NoError(t, err)
-	require.Equal(t, []string{
-		"-p",
-		"--output-format", "stream-json", "--verbose",
-		"--no-session-persistence",
-		"--model", "claude-opus-5-5",
-		"--effort", "medium",
-		"--json-schema", schema,
-		"--permission-prompts", "none",
-		"--permission-mode", "acceptEdits",
-		"--allowedTools", "Skill", "Agent", "Bash(make)", "Bash(make *)",
-		"Bash(git status)", "Bash(git status *)", "Bash(git diff)", "Bash(git diff *)",
-		"Bash(git log)", "Bash(git log *)", "Bash(git show)", "Bash(git show *)",
-		"Bash(git merge-base *)",
-		"--disallowedTools", "Bash(git commit *)", "Bash(git checkout *)", "Bash(git switch *)",
-		"Bash(git reset *)", "Bash(git stash *)", "Bash(git merge *)", "Bash(git rebase *)",
-		"Bash(git push *)", "Bash(gh *)",
-	}, f.args(t))
-	require.Equal(t, inv.Brief, f.stdin(t), "the Brief travels whole as the prompt, on stdin")
-	worktree, err := filepath.EvalSymlinks(inv.Worktree)
-	require.NoError(t, err)
-	require.Equal(t, worktree, f.cwd(t), "claude runs in the worktree")
-}
-
-func TestRuntime_Invoke_TheReviewerAndThePRWriterRunMakeButCannotEditFiles(t *testing.T) {
+// TestRuntime_Invoke_TranslatesAnInvocationThatEdits checks that an
+// Invocation with Edits lets claude edit the worktree, whatever its Role:
+// the Driver decides which Role edits.
+func TestRuntime_Invoke_TranslatesAnInvocationThatEdits(t *testing.T) {
 	t.Parallel()
 
-	for _, role := range []driver.Role{driver.RoleReviewer, driver.RolePRWriter} {
+	for _, role := range []driver.Role{driver.RoleImplementer, driver.RoleReviewer} {
 		t.Run(string(role), func(t *testing.T) {
 			t.Parallel()
 			f := newFakeClaude(t)
 			f.respond(t, successOutput)
 			inv := invocation(t, role)
+			inv.Edits = true
+
+			_, err := newRuntime(f).Invoke(t.Context(), inv)
+
+			require.NoError(t, err)
+			require.Equal(t, []string{
+				"-p",
+				"--output-format", "stream-json", "--verbose",
+				"--no-session-persistence",
+				"--model", "claude-opus-5-5",
+				"--effort", "medium",
+				"--json-schema", schema,
+				"--permission-prompts", "none",
+				"--permission-mode", "acceptEdits",
+				"--allowedTools", "Skill", "Agent", "Bash(make)", "Bash(make *)",
+				"Bash(git status)", "Bash(git status *)", "Bash(git diff)", "Bash(git diff *)",
+				"Bash(git log)", "Bash(git log *)", "Bash(git show)", "Bash(git show *)",
+				"Bash(git merge-base *)",
+				"--disallowedTools", "Bash(git commit *)", "Bash(git checkout *)", "Bash(git switch *)",
+				"Bash(git reset *)", "Bash(git stash *)", "Bash(git merge *)", "Bash(git rebase *)",
+				"Bash(git push *)", "Bash(gh *)",
+			}, f.args(t))
+			require.Equal(t, inv.Brief, f.stdin(t), "the Brief travels whole as the prompt, on stdin")
+			worktree, err := filepath.EvalSymlinks(inv.Worktree)
+			require.NoError(t, err)
+			require.Equal(t, worktree, f.cwd(t), "claude runs in the worktree")
+		})
+	}
+}
+
+// TestRuntime_Invoke_AnInvocationThatDoesNotEditRunsMakeButCannotEditFiles
+// checks that an Invocation without Edits keeps claude from editing files,
+// whatever its Role.
+func TestRuntime_Invoke_AnInvocationThatDoesNotEditRunsMakeButCannotEditFiles(t *testing.T) {
+	t.Parallel()
+
+	for _, role := range []driver.Role{driver.RoleImplementer, driver.RoleReviewer, driver.RolePRWriter} {
+		t.Run(string(role), func(t *testing.T) {
+			t.Parallel()
+			f := newFakeClaude(t)
+			f.respond(t, successOutput)
+			inv := invocation(t, role)
+			inv.Edits = false
 			inv.Model, inv.Effort = "claude-sonnet-5-5", "high"
 
 			_, err := newRuntime(f).Invoke(t.Context(), inv)
@@ -642,19 +658,6 @@ func TestRuntime_Invoke_StopsWhenClaudeDoesNotStart(t *testing.T) {
 	_, retry := errors.AsType[*driver.RetryableError](err)
 	require.False(t, retry, "every Attempt would repeat it")
 	require.Equal(t, driver.Response{}, res)
-}
-
-func TestRuntime_Invoke_RejectsAnUnknownRole(t *testing.T) {
-	t.Parallel()
-	f := newFakeClaude(t)
-	f.respond(t, successOutput)
-
-	_, err := newRuntime(f).Invoke(t.Context(), invocation(t, driver.Role("tester")))
-
-	require.ErrorContains(t, err, `"tester"`)
-	_, retry := errors.AsType[*driver.RetryableError](err)
-	require.False(t, retry, "an error of the adapter before it launches claude stops the Run")
-	require.False(t, f.called(), "claude does not run for an unknown Role")
 }
 
 func TestRuntime_Invoke_DoesNotApplyTheTimeoutOfTheInvocation(t *testing.T) {

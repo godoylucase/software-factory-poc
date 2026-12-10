@@ -14,9 +14,8 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/godoylucase/event-handlers/factory/claudecli"
+	"github.com/godoylucase/event-handlers/factory/cmd/internal/adapters"
 	"github.com/godoylucase/event-handlers/factory/driver"
-	"github.com/godoylucase/event-handlers/factory/ghcli"
 )
 
 const usage = "uso: make factory-doctor"
@@ -39,10 +38,7 @@ func run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	checkup := driver.CheckContract(ctx, *dir, *config, driver.EnvironmentAdapters{
-		NewGitHub:    func(cfg driver.GitHubConfig) driver.GitHub { return ghcli.New(cfg) },
-		CheckRuntime: claudecli.CheckRuntime,
-	})
+	checkup := driver.CheckContract(ctx, *dir, *config, adapters.Default())
 
 	if _, err := os.Stdout.WriteString(report(checkup)); err != nil {
 		fmt.Fprintf(os.Stderr, "factory-doctor: no se pudo escribir el resultado: %v\n", err)

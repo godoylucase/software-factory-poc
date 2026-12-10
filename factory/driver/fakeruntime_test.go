@@ -75,6 +75,25 @@ type fakeRuntime struct {
 	// maxInFlight is the most there ever were at once.
 	inFlight    int
 	maxInFlight int
+	// checkup is what Check finds: nothing unless a test says so.
+	checkup driver.Checkup
+	// checks are the directories of every Check, in order.
+	checks []string
+}
+
+// Check records dir and returns the checkup the test chose.
+func (r *fakeRuntime) Check(_ context.Context, dir string) driver.Checkup {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.checks = append(r.checks, dir)
+	return r.checkup
+}
+
+// checked returns the directories of every Check, in order.
+func (r *fakeRuntime) checked() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.checks)
 }
 
 func newFakeRuntime() *fakeRuntime {
