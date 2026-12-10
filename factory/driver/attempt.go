@@ -44,16 +44,14 @@ const (
 )
 
 // attemptRound is a series of Attempts of a Role within a Stage: the
-// implementation, the review, the correction of its Findings or the writing
-// of the pull request.
+// implementation, the review, the correction of its Findings, the
+// integration or the writing of the pull request.
 type attemptRound struct {
 	stage Stage
 	role  Role
 	// audit is the prefix of the folders of its Attempts under
 	// .factory/issue-<n>/attempts/.
 	audit string
-	// start is the commit a recreated worktree starts from.
-	start string
 	// ticket is the sub-issue the round works on in a Run with a Breakdown;
 	// nil in a Direct Run and in the review and PR Stages, whose ticket is
 	// the issue of the Run.
@@ -66,24 +64,31 @@ type attemptRound struct {
 	// the merge of the integration branch, which only the first Attempt
 	// carries.
 	initial *fault
-	// recreate, if set, recreates the worktree of the round after a
-	// forbidden side effect instead of recreating it from start.
-	recreate func(ctx context.Context) (string, error)
-	// readOnly says that the Role does not edit code, so its worktree has to
-	// stay clean.
-	readOnly bool
-	// report receives the Report of the Attempt, once validated.
-	report any
-	// accept decides on a valid Report that is not blocked: it returns how
-	// the Attempt ended, or the error that stops the Run. nil accepts every
-	// such Report.
-	accept func(ctx context.Context, a attempt) (attemptResult, error)
+	// kind is what is particular to the Attempts of the round.
+	kind attemptKind
+}
+
+// attemptKind is what an Attempt of a kind does around its Atomic Agent; the
+// timeout, the check of HEAD, the schema, blocked, the audit and the Run
+// Summary are the common path of runAttempts and classify.
+type attemptKind interface {
+	// report is where the Report of the Attempt is decoded, once validated.
+	report() any
+	// check looks for the forbidden side effects of Attempt a right after
+	// its agent: it returns the Falla side_effect, or nil if there is none.
+	check(ctx context.Context, a attempt) (*fault, error)
+	// settle decides on Attempt a, whose Report is valid and not blocked:
+	// it returns how the Attempt ended, or the error that stops the Run.
+	settle(ctx context.Context, a attempt) (attemptResult, error)
+	// recreate recreates the worktree of the round after a forbidden side
+	// effect and returns it.
+	recreate(ctx context.Context) (string, error)
 }
 
 // attemptResult is how an Attempt ended: its outcome and, if it failed, its
 // Falla, which the next Attempt gets if the Stage has Attempts left. The
 // zero value is an Attempt without outcome, because the Run stopped before
-// it got one, or one whose decision is not over yet.
+// it got one.
 type attemptResult struct {
 	outcome attemptOutcome
 	failure *fault
@@ -190,24 +195,12 @@ func (r *run) runAttempts(ctx context.Context, round attemptRound, worktree stri
 		// A forbidden side effect: the next Attempt starts from a worktree
 		// recreated from the branch.
 		if failed.kind == faultSideEffect && n < maxAttempts {
-			if worktree, err = r.recreate(ctx, round); err != nil {
+			if worktree, err = round.kind.recreate(ctx); err != nil {
 				return worktree, err
 			}
 		}
 	}
 	return worktree, r.exhausted(round.stage, round.role, maxAttempts, failed, worktree)
-}
-
-// recreate recreates the worktree of round: as round.recreate says, or from
-// its start: the worktree of its ticket, or the worktree of the Run.
-func (r *run) recreate(ctx context.Context, round attemptRound) (string, error) {
-	if round.recreate != nil {
-		return round.recreate(ctx)
-	}
-	if round.ticket != nil {
-		return r.prepareTicketWorktree(ctx, round.stage, round.ticket.Number, round.start)
-	}
-	return r.prepareWorktree(ctx, round.stage, round.start)
 }
 
 // runAttempt runs Attempt n of round, with failure as the Falla of its Brief,
@@ -249,23 +242,21 @@ func (r *run) runAttempt(ctx context.Context, round attemptRound, worktree strin
 	return res.failure, nil
 }
 
-// classify decides how Attempt a ended: a forbidden side effect, a timeout, a
-// Report the runtime did not return or that is out of schema, blocked, or
-// what round.accept says. An error stops the Run, with the result of the
-// Attempt if it got one.
+// classify decides how Attempt a ended: HEAD or the branch moved, a forbidden
+// side effect its kind finds, a timeout, a Report the runtime did not return
+// or that is out of schema, blocked, or what its kind settles. An error stops
+// the Run, with the result of the Attempt if it got one.
 func (r *run) classify(ctx context.Context, a attempt, schema []byte) (attemptResult, error) {
 	stage, role, n := a.round.stage, a.round.role, a.n
 	if a.invoked.moved != "" {
 		return a.fail(a.sideEffect(a.invoked.moved)), nil
 	}
-	if a.round.readOnly {
-		status, err := gitOutput(ctx, a.worktree, "status", "--porcelain", "--untracked-files=all")
-		if err != nil {
-			return attemptResult{}, attemptErr(stage, n, "%v", err)
-		}
-		if status != "" {
-			return a.fail(a.sideEffect(fmt.Sprintf("el %s dejó cambios en el worktree: %s", role.title(), oneLine(status)))), nil
-		}
+	effect, err := a.round.kind.check(ctx, a)
+	if err != nil {
+		return attemptResult{}, err
+	}
+	if effect != nil {
+		return a.fail(*effect), nil
 	}
 	if a.invoked.timedOut {
 		return a.fail(fault{kind: faultTimeout, timeout: a.invoked.timeout}), nil
@@ -277,7 +268,7 @@ func (r *run) classify(ctx context.Context, a attempt, schema []byte) (attemptRe
 		}
 		return res, r.runtimeFailed(stage, n, res.failure.detail(), a.worktree)
 	}
-	if err := validateReport(schema, a.invoked.report, a.round.report); err != nil {
+	if err := validateReport(schema, a.invoked.report, a.round.kind.report()); err != nil {
 		return a.fail(fault{kind: faultSchema, err: err, reportPath: filepath.Join(a.dir, ReportFile)}), nil
 	}
 	var env envelope
@@ -288,16 +279,49 @@ func (r *run) classify(ctx context.Context, a attempt, schema []byte) (attemptRe
 		r.measure(func(s *runSummary) { s.Blocked++ })
 		return endedWith(outcomeBlocked), r.blocked(stage, role, n, env.BlockedReason, a.worktree)
 	}
-	if a.round.accept != nil {
-		return a.round.accept(ctx, a)
-	}
-	return endedWith(outcomeOK), nil
+	return a.round.kind.settle(ctx, a)
 }
 
 // sideEffect is the Falla of Attempt a for the forbidden side effect effect:
 // the next Attempt starts from a recreated worktree.
 func (a attempt) sideEffect(effect string) fault {
-	return fault{kind: faultSideEffect, effect: effect, readOnly: a.round.readOnly}
+	return fault{kind: faultSideEffect, effect: effect, readOnly: a.round.role.readOnly()}
+}
+
+// readOnlyAttempt is an Attempt of a Role that does not edit code, the
+// Reviewer or the PR Writer: its worktree has to stay clean, and it accepts
+// every valid Report that is not blocked.
+type readOnlyAttempt struct {
+	r     *run
+	stage Stage
+	// start is the commit a recreated worktree starts from.
+	start string
+	// rep receives the Report of the Attempt.
+	rep any
+}
+
+func (k *readOnlyAttempt) report() any { return k.rep }
+
+// check fails the Attempt when its agent left changes in the worktree.
+func (k *readOnlyAttempt) check(ctx context.Context, a attempt) (*fault, error) {
+	status, err := gitOutput(ctx, a.worktree, "status", "--porcelain", "--untracked-files=all")
+	if err != nil {
+		return nil, attemptErr(a.round.stage, a.n, "%v", err)
+	}
+	if status == "" {
+		return nil, nil
+	}
+	f := a.sideEffect(fmt.Sprintf("el %s dejó cambios en el worktree: %s", a.round.role.title(), oneLine(status)))
+	return &f, nil
+}
+
+func (k *readOnlyAttempt) settle(context.Context, attempt) (attemptResult, error) {
+	return endedWith(outcomeOK), nil
+}
+
+// recreate recreates the worktree of the Run from start.
+func (k *readOnlyAttempt) recreate(ctx context.Context) (string, error) {
+	return k.r.prepareWorktree(ctx, k.stage, k.start)
 }
 
 // exhausted is the error of a Stage whose role used up its maxAttempts, the

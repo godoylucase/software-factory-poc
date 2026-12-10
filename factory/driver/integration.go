@@ -138,16 +138,12 @@ func (r *run) fixIntegration(ctx context.Context, in *integration, first *fault)
 		stage:   StageIntegration,
 		role:    RoleImplementer,
 		audit:   fmt.Sprintf("ticket-%d-integration", in.ticket.Number),
-		start:   in.head,
 		ticket:  &in.ticket,
 		initial: first,
-		report:  &fix,
-		recreate: func(ctx context.Context) (string, error) {
-			return r.recreateIntegration(ctx, in)
+		kind: &mergeAttempt{
+			in:   in,
+			impl: &implementerAttempt{r: r, stage: StageIntegration, start: in.head, ticket: &in.ticket, rep: &fix},
 		},
-		accept: r.acceptImplementer(StageIntegration, &fix, func(ctx context.Context, a attempt) (attemptResult, error) {
-			return r.resolveMerge(ctx, in, a, fix)
-		}),
 	}
 	worktree, err := r.runAttempts(ctx, round, in.worktree)
 	in.worktree = worktree
@@ -167,32 +163,70 @@ func (r *run) fixIntegration(ctx context.Context, in *integration, first *fault)
 	return in.readHead(ctx)
 }
 
-// resolveMerge is the Gate of conflicts of Attempt a of the integration:
-// while the merge is in progress, it has to stay in progress, and no path can
-// be left unresolved nor with conflict markers. Then it commits the merge.
-// An Implementer that aborted the merge had a forbidden side effect: the next
-// Attempt starts from the merge recreated, with its conflicts. A result
-// without outcome lets the Attempt go on to the Gate of the ticket.
-func (r *run) resolveMerge(ctx context.Context, in *integration, a attempt, fix implementerReport) (attemptResult, error) {
-	if !in.merging {
-		return attemptResult{}, nil
+// mergeAttempt is an Attempt of the Implementer in the integration of a
+// ticket: it owns the integration in progress and, once the merge is
+// resolved, goes on like an implementerAttempt, with the Gate of the ticket.
+type mergeAttempt struct {
+	in   *integration
+	impl *implementerAttempt
+}
+
+func (k *mergeAttempt) report() any { return k.impl.report() }
+
+func (k *mergeAttempt) check(ctx context.Context, a attempt) (*fault, error) {
+	return k.impl.check(ctx, a)
+}
+
+// settle stops with open_question; otherwise, while the merge is in
+// progress, it has to stay in progress with no path left unresolved nor with
+// conflict markers, and then it commits the merge. Last, the Gate of the
+// ticket has to be green.
+func (k *mergeAttempt) settle(ctx context.Context, a attempt) (attemptResult, error) {
+	if k.impl.rep.Status == statusOpenQuestion {
+		return k.impl.ask(ctx, a)
 	}
+	if k.in.merging {
+		f, err := k.resolveMerge(ctx, a)
+		if err != nil {
+			return attemptResult{}, err
+		}
+		if f != nil {
+			return a.fail(*f), nil
+		}
+	}
+	return k.impl.runGate(ctx, a)
+}
+
+// resolveMerge checks the merge in progress on the worktree of Attempt a and
+// commits it once resolved. It returns the Falla of an unresolved merge, or
+// the side_effect of an Implementer that aborted it, whose next Attempt
+// starts from the merge recreated, with its conflicts; nil once committed.
+func (k *mergeAttempt) resolveMerge(ctx context.Context, a attempt) (*fault, error) {
+	r, in := k.impl.r, k.in
 	if !mergeInProgress(ctx, a.worktree, in) {
-		return a.fail(a.sideEffect(fmt.Sprintf("el %s abortó el merge de %s en la rama del ticket #%d, que el **Driver** dejó a medias",
-			a.round.role.title(), r.branch(), in.ticket.Number))), nil
+		f := a.sideEffect(fmt.Sprintf("el %s abortó el merge de %s en la rama del ticket #%d, que el **Driver** dejó a medias",
+			a.round.role.title(), r.branch(), in.ticket.Number))
+		return &f, nil
 	}
 	problems, err := unresolved(ctx, a.worktree, in.conflicts)
 	if err != nil {
-		return attemptResult{}, attemptErr(StageIntegration, a.n, "%v", err)
+		return nil, attemptErr(StageIntegration, a.n, "%v", err)
 	}
 	if len(problems) > 0 {
-		return a.fail(fault{kind: faultConflict, merge: r.mergeOf(in), problems: problems}), nil
+		return &fault{kind: faultConflict, merge: r.mergeOf(in), problems: problems}, nil
 	}
-	if err := r.record(ctx, a.worktree, r.mergeEntry(in, &fix)); err != nil {
-		return attemptResult{}, stageErr(StageIntegration, "%v", err)
+	if err := r.record(ctx, a.worktree, r.mergeEntry(in, k.impl.rep)); err != nil {
+		return nil, stageErr(StageIntegration, "%v", err)
 	}
 	in.merging = false
-	return attemptResult{}, in.readHead(ctx)
+	return nil, in.readHead(ctx)
+}
+
+// recreate recreates the worktree of the ticket from the last commit of the
+// Driver and, if the merge was in progress, starts it again with its
+// conflicts.
+func (k *mergeAttempt) recreate(ctx context.Context) (string, error) {
+	return k.impl.r.recreateIntegration(ctx, k.in)
 }
 
 // recreateIntegration recreates the worktree of the ticket from the last

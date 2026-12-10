@@ -15,7 +15,7 @@ import (
 // Run.
 func (r *run) implement(ctx context.Context, worktree string) (PullRequest, string, error) {
 	var report implementerReport
-	worktree, err := r.runAttempts(ctx, r.implementerRound(StageImplementation, string(StageImplementation), r.base, nil, &report), worktree)
+	worktree, err := r.runAttempts(ctx, r.implementerRound(StageImplementation, string(StageImplementation), r.base, nil, nil, &report), worktree)
 	if err != nil {
 		return PullRequest{}, "", err
 	}
@@ -23,52 +23,83 @@ func (r *run) implement(ctx context.Context, worktree string) (PullRequest, stri
 	return pr, worktree, err
 }
 
-// implementerRound is a round of the Implementer in stage: the
-// implementation itself, or the correction of the Findings in the review,
-// which are its initial Falla (nil without one). Its Attempts are accepted
-// when the Report is done and the Gate of the ticket is green; they decode
-// the Report into report.
-func (r *run) implementerRound(stage Stage, audit, start string, initial *fault, report *implementerReport) attemptRound {
+// implementerRound is a round of the Implementer in stage on ticket (nil in
+// a Direct Run): the implementation itself, or the correction of the
+// Findings in the review, which are its initial Falla (nil without one). Its
+// worktree is recreated from start, and its Attempts decode the Report into
+// report.
+func (r *run) implementerRound(stage Stage, audit, start string, ticket *Issue, initial *fault, report *implementerReport) attemptRound {
 	return attemptRound{
 		stage:   stage,
 		role:    RoleImplementer,
 		audit:   audit,
-		start:   start,
+		ticket:  ticket,
 		initial: initial,
-		report:  report,
-		accept:  r.acceptImplementer(stage, report, nil),
+		kind:    &implementerAttempt{r: r, stage: stage, ticket: ticket, start: start, rep: report},
 	}
 }
 
-// acceptImplementer decides on an Attempt of the Implementer in stage whose
-// Report, decoded into report, is not blocked: open_question asks on GitHub;
-// otherwise before, if set, can fail the Attempt, and then the Gate of the
-// ticket has to be green.
-func (r *run) acceptImplementer(stage Stage, report *implementerReport,
-	before func(ctx context.Context, a attempt) (attemptResult, error),
-) func(ctx context.Context, a attempt) (attemptResult, error) {
-	return func(ctx context.Context, a attempt) (attemptResult, error) {
-		if report.Status == statusOpenQuestion {
-			r.measure(func(s *runSummary) { s.OpenQuestions++ })
-			if a.round.ticket != nil {
-				return endedWith(outcomeOpenQuestion), r.askTicketQuestions(ctx, stage, *a.round.ticket, a.n, *report)
-			}
-			return endedWith(outcomeOpenQuestion), r.askOpenQuestions(ctx, stage, a.n, *report)
-		}
-		if before != nil {
-			if res, err := before(ctx, a); res.outcome != "" || err != nil {
-				return res, err
-			}
-		}
-		gate, err := r.gate(ctx, r.attemptAttrs(a.round, a.n), a.worktree, filepath.Join(a.dir, GateDir))
-		if err != nil {
-			return attemptResult{}, attemptErr(stage, a.n, "%v", err)
-		}
-		if gate != nil {
-			return a.fail(fault{kind: faultGate, gate: gate}), nil
-		}
-		return endedWith(outcomeOK), nil
+// implementerAttempt is an Attempt of the Implementer with the Gate of the
+// ticket: the implementation of a Direct Run, the ticket of a Breakdown or
+// the correction of the Findings. It is accepted when the Report is done and
+// the Gate is green.
+type implementerAttempt struct {
+	r     *run
+	stage Stage
+	// ticket is the sub-issue of a Breakdown; nil in a Direct Run.
+	ticket *Issue
+	// start is the commit a recreated worktree starts from.
+	start string
+	// rep receives the Report of the Attempt.
+	rep *implementerReport
+}
+
+func (k *implementerAttempt) report() any { return k.rep }
+
+// check finds nothing: the Implementer edits the worktree.
+func (k *implementerAttempt) check(context.Context, attempt) (*fault, error) {
+	return nil, nil
+}
+
+// settle asks on GitHub with open_question; otherwise the Gate of the ticket
+// has to be green.
+func (k *implementerAttempt) settle(ctx context.Context, a attempt) (attemptResult, error) {
+	if k.rep.Status == statusOpenQuestion {
+		return k.ask(ctx, a)
 	}
+	return k.runGate(ctx, a)
+}
+
+// recreate recreates the worktree from start: the worktree of the ticket, or
+// the worktree of the Run.
+func (k *implementerAttempt) recreate(ctx context.Context) (string, error) {
+	if k.ticket != nil {
+		return k.r.prepareTicketWorktree(ctx, k.stage, k.ticket.Number, k.start)
+	}
+	return k.r.prepareWorktree(ctx, k.stage, k.start)
+}
+
+// ask comments the open questions of Attempt a on the ticket, or on the
+// issue in a Direct Run, and returns the error that stops it.
+func (k *implementerAttempt) ask(ctx context.Context, a attempt) (attemptResult, error) {
+	k.r.measure(func(s *runSummary) { s.OpenQuestions++ })
+	if k.ticket != nil {
+		return endedWith(outcomeOpenQuestion), k.r.askTicketQuestions(ctx, k.stage, *k.ticket, a.n, *k.rep)
+	}
+	return endedWith(outcomeOpenQuestion), k.r.askOpenQuestions(ctx, k.stage, a.n, *k.rep)
+}
+
+// runGate runs the Gate of the ticket on the worktree of Attempt a, which
+// fails with it red.
+func (k *implementerAttempt) runGate(ctx context.Context, a attempt) (attemptResult, error) {
+	gate, err := k.r.gate(ctx, k.r.attemptAttrs(a.round, a.n), a.worktree, filepath.Join(a.dir, GateDir))
+	if err != nil {
+		return attemptResult{}, attemptErr(k.stage, a.n, "%v", err)
+	}
+	if gate != nil {
+		return a.fail(fault{kind: faultGate, gate: gate}), nil
+	}
+	return endedWith(outcomeOK), nil
 }
 
 // publishImplementation commits the work of the Implementer, pushes the branch

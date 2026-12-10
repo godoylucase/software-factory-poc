@@ -88,7 +88,7 @@ func (r *run) correct(ctx context.Context, worktree, start string, findings []fi
 	r.measure(func(s *runSummary) { s.CorrectionRounds++ })
 	var fix implementerReport
 	worktree, err := r.runAttempts(ctx,
-		r.implementerRound(StageReview, "review-implementer", start,
+		r.implementerRound(StageReview, "review-implementer", start, nil,
 			&fault{kind: faultFindings, origin: originReview, findings: findings}, &fix), worktree)
 	return worktree, fix, err
 }
@@ -109,16 +109,15 @@ func (r *run) endReview(ctx context.Context, worktree string, findings []finding
 
 // readOnlyRound is a round of role, which does not edit code (the Reviewer
 // or the PR Writer), in stage: its Attempts are accepted with a valid done
-// Report, which they decode into report.
+// Report, which they decode into report, and its worktree is recreated from
+// start.
 func (r *run) readOnlyRound(stage Stage, role Role, start string, data briefData, report any) attemptRound {
 	return attemptRound{
-		stage:    stage,
-		role:     role,
-		audit:    fmt.Sprintf("%s-%s", stage, role),
-		start:    start,
-		data:     data,
-		readOnly: true,
-		report:   report,
+		stage: stage,
+		role:  role,
+		audit: fmt.Sprintf("%s-%s", stage, role),
+		data:  data,
+		kind:  &readOnlyAttempt{r: r, stage: stage, start: start, rep: report},
 	}
 }
 

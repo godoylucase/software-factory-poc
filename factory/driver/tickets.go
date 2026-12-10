@@ -293,8 +293,7 @@ func (r *run) startTicket(ctx context.Context, ts *tickets, s SubIssue) (Issue, 
 // Gate green. It runs in parallel with other tickets.
 func (r *run) implementTicket(ctx context.Context, ticket Issue, worktree, tip string) implemented {
 	done := implemented{ticket: ticket}
-	round := r.implementerRound(StageImplementation, fmt.Sprintf("ticket-%d", ticket.Number), tip, nil, &done.report)
-	round.ticket = &ticket
+	round := r.implementerRound(StageImplementation, fmt.Sprintf("ticket-%d", ticket.Number), tip, &ticket, nil, &done.report)
 	done.worktree, done.err = r.runAttempts(ctx, round, worktree)
 	return done
 }

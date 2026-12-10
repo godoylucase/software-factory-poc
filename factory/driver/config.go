@@ -40,6 +40,11 @@ func (r Role) title() string {
 	return string(r)
 }
 
+// readOnly says that r does not edit code: the Reviewer and the PR Writer.
+func (r Role) readOnly() bool {
+	return r == RoleReviewer || r == RolePRWriter
+}
+
 // Stage is a unit of work of a Run that has its own Attempts.
 type Stage string
 
