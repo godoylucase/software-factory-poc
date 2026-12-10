@@ -16,6 +16,6 @@ TODO(factory): qué comandos corre quien escribe código antes de dar un cambio 
 
 ## Software factory
 
-`factory/` es la software factory, copiada de su repo de origen: no se edita acá. Para llevar un issue `ready-for-agent` a un PR, el HumanEngineer corre `make factory ISSUE=<n>`, nunca un agente.
+`factory/` es la software factory, copiada de su repo de origen: no se edita acá. `make factory ISSUE=<n>` lleva un issue `ready-for-agent` a un PR, y cuándo correrlo lo decide el HumanEngineer: si lo pide en el chat, corrélo en segundo plano, seguilo y reportá el PR o la causa del freno.
 
 - **Breakdown**: `/to-tickets` sigue la [regla de `/to-tickets` de la factory](factory/docs/to-tickets.md), que manda sobre el paso de publicación del skill.

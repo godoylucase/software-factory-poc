@@ -42,7 +42,17 @@ El [Contrato del cliente](../../factory/README.md#contrato-del-cliente) lista lo
 make factory ISSUE=<n>
 ```
 
-El **Run** termina con el PR listo para review. Revisarlo y mergearlo es del HumanEngineer.
+Lo corre el HumanEngineer en su terminal, o un agente cuando se lo pide: en segundo plano, y avisa al terminar. El avance queda en `.factory/issue-<n>/driver.log`.
+
+## Cerrar un Run
+
+El **Run** termina con el PR listo para review. Revisarlo y decidir el merge es del HumanEngineer. Con su OK, el agente llega hasta `main` sin más preguntas:
+
+1. Si el PR tiene conflictos, mergea `origin/main` en `factory/issue-<n>`, los resuelve, corre las verificaciones de después de un merge (*Comandos de calidad* del [`AGENTS.md`](../../AGENTS.md)) y pushea.
+2. Espera a que termine el CI.
+3. Mergea con squash.
+
+Si el CI falla o no corre, pregunta antes de mergear y dice por qué.
 
 ## Runtime
 
