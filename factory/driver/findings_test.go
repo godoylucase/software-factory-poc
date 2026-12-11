@@ -439,6 +439,46 @@ func TestFindings_AResumeThatStoppedInTheCorrectionCorrectsThePublishedFindings(
 	}
 }
 
+// TestFindings_AResumeCorrectsTheFindingsOfTheMostRecentComment leaves two
+// comments of Findings on the pull request, each of a review stopped in the
+// correction round: the Resume corrects the Findings of the most recent one,
+// and leaves the older one as it was.
+func TestFindings_AResumeCorrectsTheFindingsOfTheMostRecentComment(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	stopInTheCorrection(t, env, fakeAttempt{report: findingsReport})
+	pushHumanCommit(t, env)
+	second := freshRuntime(env)
+	second.script(driver.RoleReviewer, fakeAttempt{report: `{"status": "done", "summary": "Uno.", "findings": [
+	  {"axis": "spec", "file": "fix.go", "line": 3, "summary": "Falta un caso.", "suggestion": "Agregalo."}
+	]}`})
+	second.script(driver.RoleImplementer, fakeAttempt{edits: fixEdits, report: openQuestionReport})
+	require.Error(t, driver.Run(t.Context(), env.opts), "the Resume 1 stops in the correction round too")
+	require.Len(t, second.received(driver.RoleReviewer), 1, "the Resume 1 reviews the commit of the HumanEngineer")
+	secondCorrection := correctionBriefs(second, 0)[0]
+	answerOpenQuestion(t, env)
+	pr := runPullRequest(t, env)
+	comments := env.github.pullRequestComments(pr.Number)
+	require.Len(t, comments, 2)
+	older := comments[0]
+	rt := freshRuntime(env)
+	rt.script(driver.RoleImplementer, fakeAttempt{edits: fixEdits, report: fixReport})
+
+	require.NoError(t, driver.Run(t.Context(), env.opts))
+
+	require.Empty(t, rt.received(driver.RoleReviewer), "the Resume 2 does not invoke the Reviewer")
+	briefs := correctionBriefs(rt, 0)
+	require.Len(t, briefs, 1)
+	require.Equal(t, section(t, secondCorrection, "Falla"), section(t, briefs[0], "Falla"),
+		"the correction gets the Findings of the most recent comment")
+	comments = env.github.pullRequestComments(pr.Number)
+	require.Len(t, comments, 2, "the Resume 2 creates no comment")
+	require.Equal(t, older, comments[0], "the comment of the Resume 0 stays as it was")
+	require.True(t, strings.HasPrefix(comments[1], findingsMarkerOf("1")))
+	commit := strings.TrimSpace(runGit(t, env.repo.remote, "rev-parse", "--short", runBranch))
+	require.Contains(t, comments[1], "Estado: corregidos en "+commit+".")
+}
+
 // TestFindings_AResumeWithoutPublishedFindingsToReuseRunsTheReviewer stops a
 // Run in the correction round and resumes it without Findings it can read
 // back: the Reviewer runs as in a review from scratch.

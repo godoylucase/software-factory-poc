@@ -400,7 +400,7 @@ Después de la implementación, con el PR en draft, el **Driver**:
 
 1. Hace `git fetch` y calcula el punto fijo: el merge-base de la rama del **Run** con `origin/<base>`, la rama de `github.base_branch`.
 2. Invoca al **Reviewer** ([`roles/reviewer/`](roles/reviewer)) en el worktree del **Run**, con el punto fijo y el issue como spec, salvo en un **Resume** que [retoma un review sin terminar](#un-resume-que-retoma-el-review). Sus **Findings** traen `axis` (`standards` o `spec`), `file`, `line` opcional, `summary` y `suggestion`, sin severidad. Un **Attempt** del **Reviewer** falla por `side_effect` si cambia `HEAD` o la rama, o si deja el worktree sucio; el siguiente arranca de un worktree recreado.
-3. Si hay **Findings**, los publica en el PR (ver abajo) y después invoca al **Implementer** con todos ellos en la falla `findings`, con sus propios **Attempts** (`attempts.review`) y el **Gate** del ticket, que se agotan y frenan igual que en la implementación.
+3. Si hay **Findings**, los publica en el PR (ver abajo) y después invoca al **Implementer** con todos ellos en la **Failure** `findings`, con sus propios **Attempts** (`attempts.review`) y el **Gate** del ticket, que se agotan y frenan igual que en la implementación.
 4. Commitea con `Refs #<n>`, `Factory-Run: <n>`, `Factory-Review: done` y un `Behavior-Change:` por cada **Behavior Change** de las correcciones (vacío si no hubo **Findings**) y pushea.
 
 Hay una sola ronda: después de corregir no se vuelve a revisar. Si el **Implementer** de la ronda devuelve `open_question`, la pregunta va al issue, `ready-for-agent` pasa a `needs-info`, el PR queda en draft y no se commitea ninguna corrección de esa ronda.
@@ -442,7 +442,7 @@ No hay estado por **Finding**: el **Report** del **Implementer** trae un resumen
 Si el **Run** frenó en la ronda de corrección (`open_question`, **Gate** agotado, **Report** fuera de schema, timeout o cualquier otro freno), el commit con `Factory-Review: done` no llegó a la rama y los **Findings** ya están en el PR. El **Resume** que llega al Stage de review no vuelve a invocar al **Reviewer**:
 
 1. Lee el comentario de **Findings** del **Resume** anterior más reciente que publicó uno, y su bloque oculto.
-2. Si el commit guardado es el `HEAD` de la rama del **Run**, invoca al **Implementer** con esos **Findings** en la falla `findings`, igual que la primera vez, y sigue el review desde ahí: commit con `Factory-Review: done`, push y Stage de PR.
+2. Si el commit guardado es el `HEAD` de la rama del **Run**, invoca al **Implementer** con esos **Findings** en la **Failure** `findings`, igual que la primera vez, y sigue el review desde ahí: commit con `Factory-Review: done`, push y Stage de PR.
 3. Actualiza ese mismo comentario, con su marcador original, sin crear otro: pasa a «corrección pendiente» y termina en «corregidos en `<commit>`» o en «sin corregir», como cualquier review.
 
 El **Reviewer** corre como siempre si no hay comentario de **Findings** (el freno fue antes de publicarlos, durante el review o no se pudieron publicar), si su bloque oculto falta o no se puede leer, si GitHub no deja leerlo (con un aviso en el [**Run Summary**](#run-summary)) o si la rama tiene otro `HEAD`, por ejemplo un commit del HumanEngineer. El **Driver** sigue sin leer `.factory/` para decidir: los **Findings** salen del PR.
