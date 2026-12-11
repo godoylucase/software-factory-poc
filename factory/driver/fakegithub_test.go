@@ -29,6 +29,9 @@ type fakeGitHub struct {
 	// AddDependency fail, to cut a publication half way.
 	createErr     error
 	dependencyErr error
+	// blockedByErr, if set, makes Issue fail as a GitHub that cannot read the
+	// blockers of the issue.
+	blockedByErr error
 
 	mu     sync.Mutex
 	issues map[int]*fakeIssue
@@ -55,7 +58,13 @@ type fakeIssue struct {
 	parent    int
 	state     string
 	blockedBy []int
+	// blockedByElsewhere are the blockers from other repos, which the fake
+	// does not store as issues.
+	blockedByElsewhere []driver.Blocker
 }
+
+// fakeRepo is the repo of the issues of the fake: the one of validConfig.
+const fakeRepo = "owner/repo"
 
 func newFakeGitHub() *fakeGitHub {
 	return &fakeGitHub{
@@ -113,6 +122,36 @@ func (g *fakeGitHub) editSubIssue(number int, edit func(is *fakeIssue)) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	edit(g.issues[number])
+}
+
+// blockIssue makes the issue of the Run blocked by each of blockers, open
+// issues it stores if they do not exist, as a person would on GitHub.
+func (g *fakeGitHub) blockIssue(blockers ...int) {
+	const number = issueNumber
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, b := range blockers {
+		if _, ok := g.issues[b]; !ok {
+			g.issues[b] = &fakeIssue{issue: driver.Issue{Number: b}, state: driver.StateOpen}
+		}
+		g.issues[number].blockedBy = append(g.issues[number].blockedBy, b)
+	}
+}
+
+// blockIssueFrom makes the issue of the Run blocked by the issue number of
+// repo, another repo, in state, as a person would on GitHub.
+func (g *fakeGitHub) blockIssueFrom(repo string, number int, state string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	is := g.issues[issueNumber]
+	is.blockedByElsewhere = append(is.blockedByElsewhere, driver.Blocker{Repo: repo, Number: number, State: state})
+}
+
+// closeIssue closes the issue number, as a person would on GitHub.
+func (g *fakeGitHub) closeIssue(number int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.issues[number].state = driver.StateClosed
 }
 
 // deleteIssue deletes an issue, as a person would on GitHub.
@@ -191,6 +230,9 @@ func (g *fakeGitHub) HasLabel(_ context.Context, label string) (bool, error) {
 func (g *fakeGitHub) Issue(_ context.Context, number int) (driver.Issue, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.blockedByErr != nil {
+		return driver.Issue{}, g.blockedByErr
+	}
 	is, err := g.issue(number)
 	if err != nil {
 		return driver.Issue{}, err
@@ -198,6 +240,13 @@ func (g *fakeGitHub) Issue(_ context.Context, number int) (driver.Issue, error) 
 	out := is.issue
 	out.Labels = slices.Clone(out.Labels)
 	out.State = is.state
+	out.BlockedBy = nil
+	for _, b := range is.blockedBy {
+		if blocker, ok := g.issues[b]; ok {
+			out.BlockedBy = append(out.BlockedBy, driver.Blocker{Repo: fakeRepo, Number: b, State: blocker.state})
+		}
+	}
+	out.BlockedBy = append(out.BlockedBy, is.blockedByElsewhere...)
 	return out, nil
 }
 

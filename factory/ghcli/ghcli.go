@@ -39,10 +39,33 @@ func (c *Client) CheckAuth(ctx context.Context) error {
 	return err
 }
 
-// Issue implements driver.GitHub with `gh issue view`.
+// issueQuery reads an issue with its labels, its state and the issues that
+// block it, with their state and their repo: a blocker may be of another
+// repo, and its number alone would name an issue of this one. It asks for an
+// issue or a pull request so gh answers a number that does not exist with
+// notFound.
+const issueQuery = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issueOrPullRequest(number: $number) {
+      ... on Issue {
+        number
+        title
+        body
+        state
+        labels(first: 100) { nodes { name } }
+        blockedBy(first: 100) { nodes { number state repository { nameWithOwner } } }
+      }
+    }
+  }
+}`
+
+// Issue implements driver.GitHub with the GraphQL API, which reads the
+// issues that block it and their state in the same query.
 func (c *Client) Issue(ctx context.Context, number int) (driver.Issue, error) {
-	n := strconv.Itoa(number)
-	out, err := c.run(ctx, "", "issue", "view", n, "--repo", c.repo, "--json", "number,title,body,labels,state")
+	owner, name := c.ownerAndName()
+	out, err := c.run(ctx, "", "api", "graphql",
+		"-F", "owner="+owner, "-F", "name="+name, "-F", "number="+strconv.Itoa(number),
+		"-f", "query="+issueQuery, "--jq", ".data.repository.issueOrPullRequest")
 	if err != nil {
 		return driver.Issue{}, err
 	}
@@ -50,17 +73,36 @@ func (c *Client) Issue(ctx context.Context, number int) (driver.Issue, error) {
 		Number int    `json:"number"`
 		Title  string `json:"title"`
 		Body   string `json:"body"`
-		Labels []struct {
-			Name string `json:"name"`
+		State  string `json:"state"`
+		Labels struct {
+			Nodes []struct {
+				Name string `json:"name"`
+			} `json:"nodes"`
 		} `json:"labels"`
-		State string `json:"state"`
+		BlockedBy struct {
+			Nodes []struct {
+				Number     int    `json:"number"`
+				State      string `json:"state"`
+				Repository struct {
+					NameWithOwner string `json:"nameWithOwner"`
+				} `json:"repository"`
+			} `json:"nodes"`
+		} `json:"blockedBy"`
 	}
 	if err := json.Unmarshal(out, &raw); err != nil {
-		return driver.Issue{}, fmt.Errorf("gh issue view %d: salida ilegible: %w", number, err)
+		return driver.Issue{}, fmt.Errorf("gh api graphql issue #%d: salida ilegible: %w", number, err)
+	}
+	if raw.Number == 0 {
+		return driver.Issue{}, fmt.Errorf("gh api graphql issue #%d: %w: es un pull request, no un issue", number, driver.ErrNotFound)
 	}
 	issue := driver.Issue{Number: raw.Number, Title: raw.Title, Body: raw.Body, State: strings.ToLower(raw.State)}
-	for _, l := range raw.Labels {
+	for _, l := range raw.Labels.Nodes {
 		issue.Labels = append(issue.Labels, l.Name)
+	}
+	for _, b := range raw.BlockedBy.Nodes {
+		issue.BlockedBy = append(issue.BlockedBy, driver.Blocker{
+			Repo: b.Repository.NameWithOwner, Number: b.Number, State: strings.ToLower(b.State),
+		})
 	}
 	return issue, nil
 }
