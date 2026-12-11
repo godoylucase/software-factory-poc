@@ -1,12 +1,12 @@
 # Software factory
 
-Guía de este repo como cliente de la factory: cómo llevar acá un issue `ready-for-agent` a un PR con el **Driver**. La factory vive en `factory/` y funciona sola ([ADR «Frontera de la factory»](../../factory/docs/adr/0002-factory-boundary.md)); el detalle de cada **Stage**, de la config y de lo que el **Driver** da por hecho está en [`factory/README.md`](../../factory/README.md). El diseño está en el ADR [«Factory v2»](../../factory/docs/adr/0001-deterministic-driver-and-atomic-agents.md) y el vocabulario en [`factory/GLOSSARY.md`](../../factory/GLOSSARY.md). Para cambiar la factory, empezá por [`factory/AGENTS.md`](../../factory/AGENTS.md).
+Guía de este repo como cliente de la factory: cómo llevar acá un issue `ready-for-agent` a un PR con el **Driver**, que en este repo cambia la propia factory. La factory vive en `factory/` y funciona sola ([ADR «Frontera de la factory»](../../factory/docs/adr/0002-factory-boundary.md)); el detalle de cada **Stage**, de la config y de lo que el **Driver** da por hecho está en [`factory/README.md`](../../factory/README.md). El diseño está en el ADR [«Factory v2»](../../factory/docs/adr/0001-deterministic-driver-and-atomic-agents.md) y el vocabulario en [`factory/GLOSSARY.md`](../../factory/GLOSSARY.md). Para cambiar la factory, empezá por [`factory/AGENTS.md`](../../factory/AGENTS.md).
 
 ## Instalar la factory en un cliente
 
-Este repo es el de origen de la factory y también su primer cliente. Para sumar la factory a otro repo, o actualizarla ahí, el recorrido es el del [Contrato del cliente](../../factory/README.md#contrato-del-cliente) ([ADR «Contrato del cliente»](../../factory/docs/adr/0003-client-contract.md)):
+Este repo es el de origen de la factory y también su primer cliente: solo `factory/` viaja a los clientes, y la raíz (este manual, `AGENTS.md`, el CI, `website/`) queda acá. Para sumar la factory a otro repo, o actualizarla ahí, el recorrido es el del [Contrato del cliente](../../factory/README.md#contrato-del-cliente) ([ADR «Contrato del cliente»](../../factory/docs/adr/0003-client-contract.md)):
 
-1. Desde este repo, `make -C factory deploy TO=<ruta absoluta del cliente>` copia `factory/` al cliente, sin commitear.
+1. Desde este repo, `make deploy TO=<ruta absoluta del cliente>` (o `make -C factory deploy …`) copia `factory/` al cliente, sin commitear.
 2. En el cliente, `make -f factory/factory.mk factory-init` crea los archivos que faltan a partir de `factory/templates/` y muestra las líneas que hay que pegar en los archivos que ya existían.
 3. Completá cada `TODO(factory):` y pegá esas líneas.
 4. `make factory-doctor` lista todo lo que falta, cada cosa con su arreglo, hasta terminar con `factory-doctor: OK`.
@@ -22,8 +22,8 @@ El [Contrato del cliente](../../factory/README.md#contrato-del-cliente) lista lo
 | --- | --- |
 | `factory.mk` incluido | El `Makefile` de la raíz empieza con `include factory/factory.mk`, que trae `make factory`. |
 | Config del **Driver** | [`factory.json`](../../factory.json) en la raíz. |
-| Target `factory-gate` | En el `Makefile` de la raíz: `factory-gate: check test-integration`, que cubren el motor y delegan en `factory/`. La raíz sigue delegando sus checks en `factory/` porque la factory se desarrolla acá; otro cliente no lo necesita. |
-| Context pointers | `context_pointers` de `factory.json` lista `AGENTS.md`, `CODING_STANDARDS.md` y `GLOSSARY-MAP.md`, en la raíz. Va `GLOSSARY-MAP.md` en lugar de `GLOSSARY.md` porque el repo tiene dos contextos, el motor y la factory. `AGENTS.md` manda a `factory/AGENTS.md` a quien toque `factory/`. |
+| Target `factory-gate` | En el `Makefile` de la raíz: `factory-gate: check test-integration`. Todo el código está en `factory/`, así que la raíz delega cada target en `factory/Makefile`. |
+| Context pointers | `context_pointers` de `factory.json` lista `AGENTS.md`, `factory/CODING_STANDARDS.md` y `factory/GLOSSARY.md`. La guía de estilo y el glosario son los de la factory, sin copia en la raíz. `AGENTS.md` manda a `factory/AGENTS.md` a quien toque `factory/`. |
 | `CLAUDE.md` | En la raíz, con `@AGENTS.md`. |
 | `.factory/` ignorada | En el `.gitignore` de la raíz. |
 | Ningún `TODO(factory):` pendiente | Los archivos que creó `factory-init` ya no tienen la marca. Esta guía la nombra citada como código, que no cuenta como pendiente. |
@@ -76,16 +76,13 @@ Un **Run** frenado deja sus worktrees para auditar. Rescatá lo que quieras cons
 
 ## Configuración del repositorio en GitHub
 
-Estos ajustes no viven en el código: se cambian en GitHub. No son parte del contrato del cliente ni los comprueba `factory-doctor`, porque el **Driver** termina con el PR listo para review, antes del merge. Son una sugerencia: este repo los usa por release-please y su CI, y la [lista de sugerencias](../../factory/README.md#contrato-del-cliente) del contrato recomienda los de merge a cualquier cliente.
+Estos ajustes no viven en el código: se cambian en GitHub. No son parte del contrato del cliente ni los comprueba `factory-doctor`, porque el **Driver** termina con el PR listo para review, antes del merge. Son una sugerencia: este repo los usa por su CI, y la [lista de sugerencias](../../factory/README.md#contrato-del-cliente) del contrato recomienda los de merge a cualquier cliente.
 
 | Ajuste | Valor | Por qué |
 | --- | --- | --- |
-| Estrategia de merge | Solo squash; merge commit y rebase desactivados | release-please lee el título del PR y los commits intermedios de la factory (`Refs #<ticket>`) no tienen que cumplir Conventional Commits. |
+| Estrategia de merge | Solo squash; merge commit y rebase desactivados | El título del PR queda como mensaje del commit en `main` y los commits intermedios de la factory (`Refs #<ticket>`) no tienen que cumplir Conventional Commits. |
 | Mensaje del squash | Título = título del PR; cuerpo = cuerpo del PR | El título del PR ya está validado por CI; el cuerpo trae los `Closes #<n>` que cierran los issues. |
 | Borrar rama al mergear | Activado | Las ramas de integración y de ticket no quedan colgadas en el remoto. |
-| Actions: crear y aprobar PRs | Activado (`Allow GitHub Actions to create and approve pull requests`) | Sin él, release-please no puede abrir el release PR y su workflow falla. |
 | Protección de rama | No disponible | El repo es privado en plan gratuito. «CI es el gate» es una convención: se mergea solo con CI en verde. Pasar a un plan de pago o hacer público el repo habilitaría exigir los checks. |
 
-Se aplicaron el 2026-12-02. Si el repo se recrea o se mueve, hay que repetirlos.
-
-**Límite conocido: el release PR no tiene checks.** release-please abre y actualiza el release PR con `GITHUB_TOKEN`, y GitHub no dispara workflows por eventos generados con ese token. Por eso `ci` y `pr-title` no corren sobre el release PR. Hoy no bloquea nada porque no hay protección de rama ni checks requeridos. Si se habilitan checks requeridos, el release PR quedaría esperando checks que nunca llegan y no se podría mergear. En ese caso hay que darle a release-please un token que sí dispare workflows (un PAT o una GitHub App) con el input `token` de la action.
+Se aplicaron al crear el repo. Si el repo se recrea o se mueve, hay que repetirlos.

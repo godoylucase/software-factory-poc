@@ -1,0 +1,26 @@
+# Valida que el título del PR siga Conventional Commits: con squash merge es
+# el mensaje del commit que interpreta release-please.
+name: pr-title
+
+on:
+  pull_request:
+    types:
+      - opened
+      - reopened
+      - edited
+      - synchronize
+
+permissions: {}
+
+jobs:
+  semantic-title:
+    name: Título semántico
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      # Leer el título del PR.
+      pull-requests: read
+    steps:
+      - uses: amannn/action-semantic-pull-request@66e72920af32222769c386d81f89656ebcb6d6d5 # v6.1.4
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

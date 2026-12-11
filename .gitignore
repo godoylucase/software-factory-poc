@@ -1,0 +1,9 @@
+.DS_Store
+
+# Worktrees, Breakdown local y auditoría de la software factory
+.factory/
+
+# Herramientas instaladas por el Makefile
+/bin/
+
+.claude/worktrees/

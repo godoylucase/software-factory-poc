@@ -1,0 +1,105 @@
+# CI del repo: corre los mismos targets de make que humanos, agentes y la
+# software factory. No invoca herramientas directamente.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: make check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: true
+          cache-dependency-path: "**/go.sum"
+      - name: make check
+        run: make check
+      - name: Cobertura
+        run: |
+          make cover | tee cover.txt
+          {
+            echo "### Cobertura"
+            echo
+            echo '```'
+            grep -E '^total:' cover.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  factory-standalone:
+    name: make test-factory-standalone
+    # Fuera de make check porque corre el check entero de la factory otra vez,
+    # copiada fuera del repo, como la recibe un cliente (factory/docs/adr/0002).
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: true
+          cache-dependency-path: "**/go.sum"
+      - name: make test-factory-standalone
+        run: make test-factory-standalone
+
+  test:
+    name: make test-race (${{ matrix.go }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        go:
+          - oldstable
+          - stable
+    env:
+      # Sin esto, la directiva `toolchain` de go.mod haría que ambas patas
+      # descarguen el mismo toolchain y la matriz no probaría oldstable.
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ matrix.go }}
+          cache: true
+          cache-dependency-path: "**/go.sum"
+      - name: go version
+        run: go version
+      - name: make test-race
+        run: make test-race
+
+  integration:
+    name: make test-integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: true
+          cache-dependency-path: "**/go.sum"
+      - name: make test-integration
+        run: make test-integration
