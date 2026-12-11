@@ -79,6 +79,9 @@ func preflight(ctx context.Context, opts Options, log *runLog) (runSetup, error)
 	if !slices.Contains(issue.Labels, readyLabel) {
 		return runSetup{}, preflightErr("el issue #%d no tiene la etiqueta %s: triagealo antes de correr la factory", issue.Number, readyLabel)
 	}
+	if err := checkBlockers(issue); err != nil {
+		return runSetup{}, err
+	}
 	if !testingDecisions.MatchString(issue.Body) {
 		return runSetup{}, preflightErr("el issue #%d no tiene la sección Testing Decisions: un Run no arranca sin los seams acordados", issue.Number)
 	}
@@ -99,6 +102,23 @@ func preflight(ctx context.Context, opts Options, log *runLog) (runSetup, error)
 		cfg: cfg, github: gh, runtime: env.ready[runtime], runtimeName: runtime, issue: issue, base: base, breakdown: bd,
 		ws: wt.ws, worktrees: wt,
 	}, nil
+}
+
+// checkBlockers rejects an issue blocked by an issue that is not closed,
+// whatever the reason a closed one was closed for: the Run would build on a
+// base without the change it depends on. It names every such blocker.
+func checkBlockers(issue Issue) error {
+	var open []string
+	for _, b := range issue.BlockedBy {
+		if b.State != StateClosed {
+			open = append(open, fmt.Sprintf("#%d (abierto)", b.Number))
+		}
+	}
+	if len(open) == 0 {
+		return nil
+	}
+	return preflightErr("el issue #%d está bloqueado por %s. Cerrá los bloqueantes o sacá la dependencia en GitHub y volvé a correr",
+		issue.Number, strings.Join(open, ", "))
 }
 
 // findBreakdown returns the Breakdown of issue: its local Breakdown, if there

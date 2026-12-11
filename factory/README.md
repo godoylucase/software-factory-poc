@@ -279,6 +279,7 @@ Falla cerrado: no crea ramas ni publica nada en GitHub. Antes de leer el issue, 
 Después rechaza el issue si:
 
 - no tiene la etiqueta `ready-for-agent`;
+- tiene algún bloqueante (`blockedBy`, una dependencia nativa de GitHub) que no está cerrado. El motivo del cierre no importa: uno cerrado como *not planned* deja de bloquear, la misma regla de los tickets de un **Breakdown**. El mensaje lista todos los bloqueantes abiertos, por ejemplo «el issue #174 está bloqueado por #173 (abierto)», y frena igual en un **Resume**. No hay flag para saltearlo: cerrá los bloqueantes o sacá la dependencia en GitHub y volvé a correr. Si no se puede leer `blockedBy`, frena con el error de lectura del issue;
 - su cuerpo no tiene un encabezado *Testing Decisions*;
 - su **Breakdown** local (`.factory/issue-<n>/tickets.json`) es inválido: no cumple el schema, repite un `id`, un `blocked_by` apunta a un `id` que no existe o los `blocked_by` forman un ciclo (ver [Breakdown](#breakdown));
 - tiene sub-issues sin el marcador del **Driver** y su **Breakdown** todavía no está publicado: hay que sacarlos del issue;
@@ -472,6 +473,7 @@ Cómo retomar según la causa del freno:
 - `open_question` en un **Direct Run** o en las correcciones del review: contestá la pregunta en el issue, cambiá `needs-info` por `ready-for-agent` y volvé a correr el comando.
 - Tickets en `needs-info`: contestá las preguntas comentadas en cada sub-issue (si ya hay PR en draft, su sección «Preguntas abiertas» lista esos tickets), volveles a poner `ready-for-agent` y volvé a correr el comando. El **Run** retoma desde los tickets que faltan.
 - Ticket sin `ready-for-agent` o bloqueado por un issue de afuera del **Run**: poné la etiqueta o cerrá el bloqueante y volvé a correr el comando.
+- Preflight frenado porque el issue del **Run** está bloqueado por un issue abierto: cerrá cada bloqueante que lista el mensaje, o sacá la dependencia en GitHub, y volvé a correr el comando. El chequeo es el mismo en cada arranque, sin caso especial para un **Resume**.
 - Preflight frenado porque la base no cumple el [Contrato del cliente](#contrato-del-cliente): corré `make factory-doctor`, arreglá lo que falte, llevalo a la base y volvé a correr el comando.
 - **Run** interrumpido, porque el **Driver** murió sin llegar a salir: volvé a correr el comando en el worktree que muestra el **Dashboard**.
 - PR listo para review: no hay nada que retomar; revisá el PR en GitHub y mergealo.

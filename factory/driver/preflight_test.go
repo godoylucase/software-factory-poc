@@ -170,6 +170,48 @@ func TestPreflight_RejectsTheIssue(t *testing.T) {
 			wantMsg: []string{"ready-for-agent"},
 		},
 		{
+			name: "blocked by an open issue",
+			arrange: func(_ *testing.T, env *preflightEnv) {
+				env.github.blockIssue(41)
+			},
+			wantMsg: []string{"el issue #42 está bloqueado por #41 (abierto)", "Cerrá los bloqueantes o sacá la dependencia en GitHub y volvé a correr"},
+		},
+		{
+			name: "blocked by several open issues and a closed one",
+			arrange: func(_ *testing.T, env *preflightEnv) {
+				env.github.blockIssue(41, 40, 39)
+				env.github.closeIssue(40)
+			},
+			wantMsg: []string{"el issue #42 está bloqueado por #41 (abierto), #39 (abierto)"},
+		},
+		{
+			// The check runs before the Testing Decisions and the Breakdown.
+			name: "blocked by an open issue and without the Testing Decisions section",
+			arrange: func(t *testing.T, env *preflightEnv) {
+				t.Helper()
+				env.github.addIssue(driver.Issue{Number: issueNumber, Body: "Algo.\n", Labels: []string{"ready-for-agent"}})
+				env.github.blockIssue(41)
+				writeTickets(t, env, "[")
+			},
+			wantMsg: []string{"bloqueado por #41"},
+		},
+		{
+			name: "whose blockers cannot be read",
+			arrange: func(_ *testing.T, env *preflightEnv) {
+				env.github.blockedByErr = errors.New("gh api graphql: HTTP 502: blockedBy")
+			},
+			wantMsg: []string{"no se pudo leer el issue #42", "HTTP 502: blockedBy"},
+		},
+		{
+			name: "blocked by an open issue on a Resume, with the branch of the Run in the remote",
+			arrange: func(t *testing.T, env *preflightEnv) {
+				t.Helper()
+				env.repo.pushRunBranch(t, "README.md")
+				env.github.blockIssue(41)
+			},
+			wantMsg: []string{"bloqueado por #41 (abierto)"},
+		},
+		{
 			name: "without the Testing Decisions section",
 			arrange: func(_ *testing.T, env *preflightEnv) {
 				env.github.addIssue(driver.Issue{
@@ -486,6 +528,15 @@ func TestPreflight_Passes(t *testing.T) {
 		{
 			name:    "issue ready for a Direct Run",
 			arrange: func(*testing.T, *preflightEnv) {},
+		},
+		{
+			// However it was closed: as completed or as not planned, GitHub
+			// reads it as closed.
+			name: "blocked only by a closed issue",
+			arrange: func(_ *testing.T, env *preflightEnv) {
+				env.github.blockIssue(41)
+				env.github.closeIssue(41)
+			},
 		},
 		{
 			name: "with FACTORY_RUNTIME empty, which means claude",

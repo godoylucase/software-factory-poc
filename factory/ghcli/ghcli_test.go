@@ -40,27 +40,74 @@ func TestClient_CheckAuth_NotLoggedIn(t *testing.T) {
 func TestClient_Issue(t *testing.T) {
 	t.Parallel()
 	f := newFakeGH(t)
-	f.respond(t, 1, `{"number":42,"title":"Algo","body":"## Testing Decisions\n","labels":[{"name":"ready-for-agent"},{"name":"bug"}],"state":"OPEN"}`)
+	f.respond(t, 1, `{"number":42,"title":"Algo","body":"## Testing Decisions\n",`+
+		`"labels":{"nodes":[{"name":"ready-for-agent"},{"name":"bug"}]},"state":"OPEN",`+
+		`"blockedBy":{"nodes":[{"number":41,"state":"OPEN"},{"number":40,"state":"CLOSED"}]}}`)
 
 	issue, err := newClient(f).Issue(t.Context(), 42)
 
 	require.NoError(t, err)
 	require.Equal(t, driver.Issue{
-		Number: 42,
-		Title:  "Algo",
-		Body:   "## Testing Decisions\n",
-		Labels: []string{"ready-for-agent", "bug"},
-		State:  driver.StateOpen,
+		Number:    42,
+		Title:     "Algo",
+		Body:      "## Testing Decisions\n",
+		Labels:    []string{"ready-for-agent", "bug"},
+		State:     driver.StateOpen,
+		BlockedBy: []driver.Blocker{{Number: 41, State: driver.StateOpen}, {Number: 40, State: driver.StateClosed}},
 	}, issue)
-	require.Equal(t, []ghCall{
-		{args: []string{"issue", "view", "42", "--repo", repo, "--json", "number,title,body,labels,state"}},
-	}, f.calls(t))
+	calls := f.calls(t)
+	require.Len(t, calls, 1)
+	args := calls[0].args
+	require.Equal(t, []string{"api", "graphql", "-F", "owner=owner", "-F", "name=repo", "-F", "number=42"}, args[:8])
+	require.Equal(t, "-f", args[8])
+	require.True(t, strings.HasPrefix(args[9], "query="), args[9])
+	for _, field := range []string{"issueOrPullRequest", "title", "body", "state", "labels", "blockedBy", "number state"} {
+		require.Contains(t, args[9], field)
+	}
+	require.Equal(t, []string{"--jq", ".data.repository.issueOrPullRequest"}, args[10:])
+}
+
+// GitHub reads a blocker closed as not planned as closed, like one closed as
+// completed.
+func TestClient_Issue_BlockedByAnIssueClosedAsNotPlanned(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.respond(t, 1, `{"number":42,"title":"Algo","body":"","labels":{"nodes":[]},"state":"OPEN",`+
+		`"blockedBy":{"nodes":[{"number":41,"state":"CLOSED","stateReason":"NOT_PLANNED"}]}}`)
+
+	issue, err := newClient(f).Issue(t.Context(), 42)
+
+	require.NoError(t, err)
+	require.Equal(t, []driver.Blocker{{Number: 41, State: driver.StateClosed}}, issue.BlockedBy)
+}
+
+func TestClient_Issue_NotBlocked(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.respond(t, 1, `{"number":42,"title":"Algo","body":"","labels":{"nodes":[]},"state":"OPEN","blockedBy":{"nodes":[]}}`)
+
+	issue, err := newClient(f).Issue(t.Context(), 42)
+
+	require.NoError(t, err)
+	require.Empty(t, issue.BlockedBy)
+}
+
+// A pull request is not an issue: the fragment on Issue of the query reads
+// nothing of it.
+func TestClient_Issue_PullRequest(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.respond(t, 1, `{}`)
+
+	_, err := newClient(f).Issue(t.Context(), 42)
+
+	require.ErrorIs(t, err, driver.ErrNotFound)
 }
 
 func TestClient_Issue_Closed(t *testing.T) {
 	t.Parallel()
 	f := newFakeGH(t)
-	f.respond(t, 1, `{"number":7,"title":"Otro","body":"","labels":[],"state":"CLOSED"}`)
+	f.respond(t, 1, `{"number":7,"title":"Otro","body":"","labels":{"nodes":[]},"state":"CLOSED"}`)
 
 	issue, err := newClient(f).Issue(t.Context(), 7)
 
@@ -71,7 +118,7 @@ func TestClient_Issue_Closed(t *testing.T) {
 func TestClient_Issue_WithoutLabels(t *testing.T) {
 	t.Parallel()
 	f := newFakeGH(t)
-	f.respond(t, 1, `{"number":42,"title":"Algo","body":"","labels":[]}`)
+	f.respond(t, 1, `{"number":42,"title":"Algo","body":"","labels":{"nodes":[]}}`)
 
 	issue, err := newClient(f).Issue(t.Context(), 42)
 
