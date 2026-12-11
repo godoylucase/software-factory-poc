@@ -1,9 +1,19 @@
 // @ts-check
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
+import { unified } from '@astrojs/markdown-remark';
 import { codeThemes } from './src/styles/code-themes.mjs';
+import { rehypeBase } from './src/plugins/rehype-base.mjs';
+
+// El sitio se publica en GitHub Pages, bajo el nombre del repo. Con un dominio
+// propio, `base` pasa a ser '/' y `site` el dominio.
+const site = 'https://godoylucase.github.io';
+const base = '/software-factory-poc';
 
 export default defineConfig({
+	site,
+	base,
+	markdown: { processor: unified({ rehypePlugins: [[rehypeBase, { base }]] }) },
 	integrations: [
 		starlight({
 			title: 'factory',

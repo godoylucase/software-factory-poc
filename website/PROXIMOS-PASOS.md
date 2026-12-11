@@ -1,6 +1,6 @@
 # Próximos pasos del sitio de documentación
 
-El sitio es una prueba de concepto: muestra cómo quedaría la documentación de la factory para quien la usa, y no va a producción por ahora. Para publicarlo faltan algunas cosas, que están abajo en el orden en que conviene resolverlas.
+El sitio es una prueba de concepto: muestra cómo quedaría la documentación de la factory para quien la usa. Se publica en GitHub Pages, con el aviso de borrador a la vista, y lo que falta para sacarle ese aviso está abajo en el orden en que conviene resolverlo.
 
 ## Qué hay
 
@@ -35,18 +35,19 @@ El `--force` importa después de tocar `astro.config.mjs` o los colores del cód
 
 ## Qué falta
 
-1. **Decidir cómo consigue la factory alguien de afuera.** La guía de instalación empieza copiándola desde «el repo que tiene la factory», y ese repo es privado y no tiene licencia. Mientras siga así, un sitio público describe algo que el lector no puede instalar. Las salidas son darle a la factory un repo propio o dejar el sitio para uso interno.
+1. **Decidir cómo consigue la factory alguien de afuera.** La guía de instalación empieza copiándola desde «el repo que tiene la factory». Con el repo público, falta que ese repo tenga una licencia y que la guía diga dónde está.
 2. **Probar las guías en un repo vacío**, siguiéndolas al pie de la letra: instalar, correr `make factory-doctor` y completar un `Run` con un issue chico.
 3. **Revisar los textos.** No pasaron por una revisión de estilo aparte (el skill `reviewing-technical-prose`).
 4. **Completar el contenido.** Faltan el formato de `tickets.json`, cómo leer la salida de `make factory-stats` y capturas del `Dashboard`.
 5. **Evitar que se desactualice.** Varios datos están dos veces, en `factory/README.md` y en el sitio. Hay que elegir cuál manda y sumar a CI que el sitio compile.
-6. **Publicar.** La opción elegida es Cloudflare en el plan gratuito, con `website` como directorio, `npm run build` como comando y `dist` como salida. Falta completar `site` en `astro.config.mjs` para que se genere el sitemap. El sitio quedaría a la vista de cualquiera aunque el repo siga privado.
+6. **Sacar el aviso de borrador.** Está en `src/content.config.ts`.
 
 ## Decisiones tomadas
 
 - **Starlight**, porque es open source, es lo que usa [la documentación de Warp](https://docs.warp.dev/) (una de las referencias de partida) y ya trae buscador e interfaz en español. Docusaurus convendría solo si hiciera falta publicar varias versiones a la vez.
 - **El sitio vive en `website/` y no en `factory/`**, porque `make -C factory deploy` copia `factory/` entera a cada repo cliente.
-- **Cloudflare y no GitHub Pages**, porque en el plan gratuito de GitHub, Pages solo publica repos públicos.
+- **GitHub Pages**, con el repo público: en el plan gratuito de GitHub, Pages solo publica repos públicos, y así el sitio no necesita otro servicio. El workflow `.github/workflows/docs.yml` compila el sitio en cada PR que lo toca y lo publica al mergear a `main`. Antes se había elegido Cloudflare, que permitía publicar con el repo privado.
+- **El sitio vive bajo `/software-factory-poc/`.** `base` y `site` están en `astro.config.mjs`. Astro no antepone `base` a los enlaces de los `.md` y `.mdx`, así que lo hace el plugin `src/plugins/rehype-base.mjs`; los enlaces del `hero` de la portada, que Starlight tampoco prefija, llevan el prefijo escrito a mano. Con un dominio propio, `base` pasa a `/` y se sacan esos prefijos.
 - **La marca está copiada a mano**: la paleta en `src/styles/` y las fuentes y logos en `src/assets/`, tomados del repo de la marca. Si la marca cambia, hay que volver a copiarlos.
 - **El lima marca la acción principal y el violeta los links y lo elegido.** En modo claro el botón principal va en negro, porque el lima casi no se distingue sobre fondo claro.
 
