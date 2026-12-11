@@ -9,7 +9,7 @@ This repo has a single context, the software factory, and its domain docs live i
 - **`factory/GLOSSARY.md`**: the factory's vocabulary.
 - **`factory/docs/adr/`**: read ADRs that touch the area you're about to work in.
 
-`website/` has no vocabulary of its own: when you write or edit its pages, use the terms of `factory/GLOSSARY.md` and avoid the synonyms it marks as «Evitar».
+`website/` no tiene vocabulario propio: al escribir o editar sus páginas, usá los términos de `factory/GLOSSARY.md` y evitá los sinónimos que marca como «Evitar».
 
 There is no `GLOSSARY.md` or `docs/adr/` at the repo root. Don't create them: new terms go to `factory/GLOSSARY.md` and new ADRs to `factory/docs/adr/`, numbered after the last one there.
 
