@@ -61,7 +61,7 @@ _Evitar_: Judge, auditor
 _Evitar_: Redactor, describer
 
 **Brief**:
-Entrada de un **Atomic Agent** que arma el **Driver**: el **Role**, el ticket, el issue padre, la falla a corregir y context pointers al repo.
+Entrada de un **Atomic Agent** que arma el **Driver**: el **Role**, el ticket, el issue padre, la **Failure** a corregir y context pointers al repo.
 _Evitar_: Prompt, contexto, input
 
 **Report**:
@@ -71,6 +71,10 @@ _Evitar_: Outcome, resultado, respuesta
 **Attempt**:
 Una invocación de un **Atomic Agent** dentro de un **Stage**, seguida del **Gate** que la verifica.
 _Evitar_: Retry, intento, iteración
+
+**Failure**:
+Lo que un **Attempt** tiene que corregir, de un tipo de una lista cerrada (`gate`, `conflict`, `findings`, `schema`, `side_effect`, `timeout`, `runtime`). Viene del **Attempt** anterior, del merge que hizo el **Driver** antes del primer **Attempt**, o de los **Findings** del **Reviewer**.
+_Evitar_: Falla, error, problema
 
 **Gate**:
 Control computacional cuyo exit code decide si el **Run** sigue, sin que un modelo lo interprete.
