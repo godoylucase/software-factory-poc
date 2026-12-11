@@ -1,0 +1,48 @@
+---
+title: factory
+description: De un issue de GitHub a un pull request listo para revisar.
+template: splash
+hero:
+  tagline: Describís el cambio en un issue y la factory te devuelve un pull request probado y revisado.
+  actions:
+    - text: Instalar
+      link: /empezar/instalar/
+      icon: right-arrow
+    - text: Cómo funciona
+      link: /empezar/como-funciona/
+      variant: minimal
+---
+
+import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+Un solo comando, en la raíz de tu repo:
+
+```bash
+make factory ISSUE=42
+```
+
+<CardGrid>
+	<Card title="Tus pruebas deciden" icon="approve-check">
+		Ningún cambio avanza porque un agente diga que terminó. Avanza cuando los
+		comandos de verificación de tu repo quedan en verde.
+	</Card>
+	<Card title="Otro agente revisa" icon="magnifier">
+		Antes de que el pull request llegue a vos, un agente distinto del que
+		escribió el código lo revisa contra tus estándares y contra el issue.
+	</Card>
+	<Card title="Vos mergeás" icon="seti:git">
+		La factory termina con el pull request listo para review. La última
+		decisión es tuya.
+	</Card>
+	<Card title="Podés retomar" icon="forward-slash">
+		Si algo frena el trabajo, lo destrabás y volvés a correr el mismo comando.
+		Lo que ya estaba hecho se conserva.
+	</Card>
+</CardGrid>
+
+## Por dónde seguir
+
+<CardGrid>
+	<LinkCard title="Instalar en tu repo" href="/empezar/instalar/" />
+	<LinkCard title="Tu primer Run" href="/empezar/primer-run/" />
+</CardGrid>

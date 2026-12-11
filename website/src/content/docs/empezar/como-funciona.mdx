@@ -1,0 +1,30 @@
+---
+title: Cómo funciona
+description: Qué pasa entre que corrés el comando y te llega el pull request.
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+Pedirle un cambio a un agente de código es fácil. Lo difícil es saber si de verdad lo terminó, porque el agente puede decir que sí con las pruebas en rojo. La factory resuelve esto separando las tareas: los agentes escriben y opinan, y un programa común y corriente decide si se puede seguir.
+
+Cada vez que corrés `make factory ISSUE=<n>` empieza un `Run`: el recorrido completo de ese issue hasta un pull request.
+
+<Steps>
+
+1. **Revisa que se pueda empezar.** Comprueba que tu repo esté bien configurado, que el issue tenga la etiqueta `ready-for-agent` y que tus pruebas pasen antes de tocar nada. Si algo falla, frena acá, sin gastar en modelos.
+
+2. **Escribe el código.** Un agente, el `Implementer`, trabaja sobre una copia aparte de tu repo, así tu carpeta de trabajo no cambia.
+
+3. **Corre tus pruebas.** Este control se llama `Gate` y es el comando `make factory-gate`, donde vos decidís qué se verifica. Solo si queda en verde, el `Run` sigue.
+
+4. **Revisa el cambio.** Otro agente, el `Reviewer`, compara el resultado con tus estándares y con lo que pedía el issue. Si encuentra problemas, los deja comentados en el pull request y el `Implementer` los corrige en una sola ronda.
+
+5. **Prepara el pull request.** Un tercer agente, el `PRWriter`, escribe el resumen, la evidencia y los riesgos del merge. Después de una última pasada del `Gate`, el pull request queda listo para review.
+
+</Steps>
+
+Lo que sigue es tuyo: leés el pull request y decidís si lo mergeás.
+
+## Si algo sale mal
+
+Un `Run` puede frenar porque las pruebas siguen en rojo, o porque al agente le falta una decisión que solo vos podés tomar. En los dos casos te dice la causa y qué hacer. Cómo retomarlo está en [Qué hacer si un Run frena](/guias/run-frenado/).

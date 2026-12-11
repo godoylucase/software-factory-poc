@@ -1,0 +1,73 @@
+---
+title: Instalar en tu repo
+description: Los requisitos y los pasos para dejar la factory lista en un repositorio.
+---
+
+import { Steps, Aside } from '@astrojs/starlight/components';
+
+La factory se copia dentro de tu repo, en la carpeta `factory/`. Al terminar esta página, `make factory-doctor` te va a confirmar que todo está en su lugar.
+
+## Antes de empezar
+
+En tu máquina necesitás:
+
+- [Go](https://go.dev/dl/) 1.26 o posterior, aunque tu proyecto use otro lenguaje.
+- [GitHub CLI](https://cli.github.com/) (`gh`), con la sesión iniciada.
+- [Claude Code](https://claude.com/claude-code) (`claude`), con el plugin `mattpocock-skills` activo.
+- Git con `user.name` y `user.email` configurados.
+
+Tu repo tiene que estar en GitHub, con el remoto llamado `origin`.
+
+## Pasos
+
+<Steps>
+
+1. Desde el repo que tiene la factory, copiala a tu proyecto. La ruta tiene que ser absoluta:
+
+   ```bash
+   make -C factory deploy TO=/ruta/absoluta/a/tu-repo
+   ```
+
+2. En tu repo, creá los archivos que faltan. Este comando nunca modifica uno que ya exista; si a alguno le falta una línea, te la muestra para que la pegues.
+
+   ```bash
+   make -f factory/factory.mk factory-init
+   ```
+
+3. Completá cada marca `TODO(factory):`. Las dos que importan para arrancar son el nombre de tu repo en `factory.json` y qué verifica `factory-gate` en el `Makefile`, por ejemplo:
+
+   ```make
+   factory-gate: lint test
+   ```
+
+4. Creá las dos etiquetas que usa la factory en GitHub:
+
+   ```bash
+   gh label create ready-for-agent
+   ```
+
+   ```bash
+   gh label create needs-info
+   ```
+
+5. Comprobá que no falte nada. El comando lista todos los problemas juntos, cada uno con su arreglo:
+
+   ```bash
+   make factory-doctor
+   ```
+
+6. Cuando termine con `factory-doctor: OK`, commiteá los archivos y llevalos a tu rama principal.
+
+</Steps>
+
+<Aside type="caution">
+`factory-gate` es lo único que protege a tu repo de un cambio roto. Si queda en verde sin verificar nada, cualquier cambio pasa.
+</Aside>
+
+## Actualizar
+
+Volvé a correr el paso 1 desde la versión nueva y después `make factory-doctor`. La actualización reemplaza la carpeta `factory/` entera, así que no la edites: tus ajustes van en tus propios archivos.
+
+## Siguiente paso
+
+[Corré tu primer Run](/empezar/primer-run/).

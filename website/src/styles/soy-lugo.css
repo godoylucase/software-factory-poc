@@ -1,0 +1,156 @@
+/*
+ * Marca Soy Lugo sobre Starlight. El lima señala la acción principal; el
+ * violeta (púrpura sobre fondo claro) marca links y lo que está elegido.
+ *
+ * La paleta está copiada de identidad/sistema/tokens.css del repo de la marca.
+ * Si la marca cambia, se vuelve a copiar a mano.
+ */
+
+@font-face {
+	font-family: 'Figtree';
+	src: url('../assets/fonts/Figtree.ttf') format('truetype');
+	font-weight: 300 900;
+	font-display: swap;
+}
+
+@font-face {
+	font-family: 'Bricolage Grotesque';
+	src: url('../assets/fonts/BricolageGrotesque.ttf') format('truetype');
+	font-weight: 200 800;
+	font-display: swap;
+}
+
+/* Modo oscuro, el principal de la marca. */
+:root,
+::backdrop {
+	--ink: #101012;
+	--surface: #1b1b20;
+	--paper: #f5f5f7;
+	--muted: #b7b7c0;
+	--line: #34343b;
+	--lime: #c0f46b;
+	--violet: #b4a1fa;
+	--purple: #6e51c6;
+	--lime-hover: #d2ff90;
+	--dark-hover: #303038;
+	--light-panel: #e9e2fd;
+	--text-on-light: #5a5862;
+
+	--sl-font: 'Figtree';
+	--display: 'Bricolage Grotesque', sans-serif;
+
+	--sl-color-white: var(--paper);
+	--sl-color-gray-1: #e6e6eb;
+	--sl-color-gray-2: #d3d3da;
+	--sl-color-gray-3: var(--muted);
+	--sl-color-gray-4: #6c6c76;
+	--sl-color-gray-5: var(--line);
+	--sl-color-gray-6: var(--surface);
+	--sl-color-black: var(--ink);
+
+	--sl-color-accent-low: #2a2444;
+	--sl-color-accent: var(--purple);
+	--sl-color-accent-high: var(--violet);
+	--sl-color-text-accent: var(--violet);
+	--sl-color-text-invert: var(--ink);
+
+	/* Las notas de Starlight son azules; acá van en violeta. */
+	--sl-color-blue-low: #2a2444;
+	--sl-color-blue: var(--violet);
+	--sl-color-blue-high: var(--light-panel);
+
+	--card-background: var(--surface);
+	--action-background: var(--lime);
+	--action-text: var(--ink);
+	--action-hover: var(--lime-hover);
+}
+
+/* Modo claro: papel, tinta y púrpura. */
+:root[data-theme='light'],
+[data-theme='light'] ::backdrop {
+	--sl-color-white: var(--ink);
+	--sl-color-gray-1: var(--surface);
+	--sl-color-gray-2: var(--line);
+	--sl-color-gray-3: var(--text-on-light);
+	--sl-color-gray-4: #8b8994;
+	--sl-color-gray-5: #d3d2da;
+	--sl-color-gray-6: #e7e7ec;
+	--sl-color-gray-7: #ececf0;
+	--sl-color-black: var(--paper);
+
+	--sl-color-accent-low: var(--light-panel);
+	--sl-color-accent: var(--purple);
+	--sl-color-accent-high: #46338c;
+	--sl-color-text-accent: var(--purple);
+	--sl-color-text-invert: #fff;
+
+	--sl-color-blue-low: var(--light-panel);
+	--sl-color-blue: var(--purple);
+	--sl-color-blue-high: #3a2a75;
+
+	--sl-color-bg-nav: #fff;
+	--sl-color-bg-sidebar: #fff;
+
+	--card-background: #fff;
+	--action-background: var(--ink);
+	--action-text: var(--paper);
+	--action-hover: var(--dark-hover);
+}
+
+h1,
+h2,
+h3,
+h4,
+.sidebar-content .large,
+.card .title,
+.sl-link-card .title {
+	font-family: var(--display);
+}
+
+/* El monograma sl más «factory» en letra de código, como en el Dashboard. */
+.site-title span {
+	font-family: var(--__sl-font-mono);
+	font-size: var(--sl-text-base);
+	font-weight: 500;
+	color: var(--sl-color-gray-3);
+}
+
+.sl-link-button.primary,
+.sl-link-button.primary:hover {
+	background: var(--action-background);
+	border-color: var(--action-background);
+	color: var(--action-text);
+	font-weight: 600;
+}
+
+.sl-link-button.primary:hover {
+	background: var(--action-hover);
+	border-color: var(--action-hover);
+}
+
+.sidebar-content a {
+	border-radius: 7px;
+}
+
+.card {
+	border-radius: 17px;
+	background: var(--card-background);
+}
+
+/* Starlight rota cinco colores entre las tarjetas; la marca usa uno. */
+.card.card .icon {
+	border-color: var(--violet);
+	background: var(--violet);
+	color: var(--ink);
+	border-radius: 7px;
+}
+
+.sl-link-card {
+	border-radius: 12px;
+	background: var(--card-background);
+}
+
+.sl-link-card:hover {
+	background: var(--card-background);
+	border-color: var(--sl-color-text-accent);
+}

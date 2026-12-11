@@ -1,0 +1,47 @@
+---
+title: Tu primer Run
+description: Del issue al pull request, paso a paso.
+---
+
+import { Steps, Aside } from '@astrojs/starlight/components';
+
+Los agentes solo saben lo que dice el issue y lo que hay en tu repo. Por eso el resultado depende mucho de cómo lo escribas. Para la primera prueba elegí un cambio chico, que puedas revisar en pocos minutos.
+
+Necesitás tener la factory [instalada](/empezar/instalar/).
+
+<Steps>
+
+1. Creá un issue en GitHub. Si usás el formulario **Spec para la software factory**, que se instaló en tu repo, ya vienen las secciones armadas. La única obligatoria para la factory es `Testing Decisions`, donde decís cómo se comprueba que el cambio funciona.
+
+   ```markdown
+   ## Problem Statement
+   El comando `export` falla sin explicar nada cuando el archivo ya existe.
+
+   ## Solution
+   Mostrar un mensaje con la ruta del archivo y salir con error.
+
+   ## Testing Decisions
+   Un test que corre `export` sobre un archivo existente y comprueba el mensaje.
+   ```
+
+2. Ponele la etiqueta `ready-for-agent`. Es la forma de decir que el issue está listo para que lo tome un agente.
+
+3. En la raíz de tu repo, corré la factory con el número del issue:
+
+   ```bash
+   make factory ISSUE=42
+   ```
+
+4. Esperá. En la terminal ves cada paso a medida que ocurre, y en otra podés abrir el [Dashboard](/guias/seguir-un-run/).
+
+5. Cuando el comando termina bien, el pull request está listo para review. Leelo y, si te convence, mergealo.
+
+</Steps>
+
+<Aside>
+El pull request queda listo sin esperar a tu CI. Mirá que esté en verde antes de mergear.
+</Aside>
+
+## Si el comando termina con error
+
+El mensaje dice por qué frenó y qué tenés que hacer. En [Qué hacer si un Run frena](/guias/run-frenado/) están todos los casos.
