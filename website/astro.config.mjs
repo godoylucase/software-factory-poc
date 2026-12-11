@@ -26,6 +26,17 @@ export default defineConfig({
 					items: ['empezar/como-funciona', 'empezar/instalar', 'empezar/primer-run'],
 				},
 				{
+					label: 'Adaptar a tu proyecto',
+					items: [
+						'personalizar/panorama',
+						'personalizar/factory-gate',
+						'personalizar/arquitectura-y-estandares',
+						'personalizar/escribir-issues',
+						'personalizar/ajustar-config',
+						'personalizar/ci-y-github',
+					],
+				},
+				{
 					label: 'Guías',
 					items: ['guias/seguir-un-run', 'guias/run-frenado', 'guias/dividir-un-issue'],
 				},

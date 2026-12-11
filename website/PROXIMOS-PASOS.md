@@ -4,9 +4,10 @@ El sitio es una prueba de concepto: muestra cómo quedaría la documentación de
 
 ## Qué hay
 
-- Nueve páginas en `src/content/docs/`: la portada, primeros pasos, guías y referencia.
+- Quince páginas en `src/content/docs/`: la portada, primeros pasos, la sección «Adaptar a tu proyecto» (el `Gate`, la arquitectura y los estándares, los issues, la config y el CI), guías y referencia.
 - [Starlight](https://starlight.astro.build/) con la marca Soy Lugo, en modo oscuro y claro, con buscador.
 - Los pasos de instalación y de uso salen de `factory/README.md` y **no se probaron en un repo real**.
+- La sección «Adaptar a tu proyecto» sale de los prompts de los **Roles**, de `claudecli` y de la validación de la config. Se comprobó en un repo vacío que `make factory-doctor` acepta un `factory-gate` con varios prerrequisitos y rechaza un `context_pointers` que apunta a una carpeta, y que el target de formato de Go falla con un archivo sin formatear. Los comandos de las pestañas de Node y Python, y el de `depcruise`, son de la forma y **no se corrieron**.
 
 ## Cómo levantarlo
 

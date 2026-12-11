@@ -58,4 +58,6 @@ La configuración vive en `factory.json`, en la raíz de tu repo. `make factory-
 | `attempts.<etapa>` | Cuántos intentos tiene cada etapa: `implementation`, `integration`, `review` y `pr`. | `2` |
 | `gate.failure_log_lines` | Cuántas líneas del log recibe el agente cuando tus pruebas fallan. | Es obligatorio |
 
-Qué pruebas se corren no se configura acá, sino en el target `factory-gate` de tu `Makefile`.
+Qué pruebas se corren no se configura acá, sino en el target `factory-gate` de tu `Makefile` ([cómo definirlo](/personalizar/factory-gate/)).
+
+Cada `context_pointers` es un archivo, no una carpeta, y `factory-doctor` falla si falta. Para saber cuándo tocar cada campo, mirá [Ajustar modelos, tiempos e intentos](/personalizar/ajustar-config/).
