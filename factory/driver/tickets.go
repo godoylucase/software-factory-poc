@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -293,7 +292,7 @@ func (r *run) startTicket(ctx context.Context, ts *tickets, s SubIssue) (Issue, 
 // Gate green. It runs in parallel with other tickets.
 func (r *run) implementTicket(ctx context.Context, ticket Issue, worktree, tip string) implemented {
 	done := implemented{ticket: ticket}
-	round := r.implementerRound(StageImplementation, fmt.Sprintf("ticket-%d", ticket.Number), tip, &ticket, nil, &done.report)
+	round := r.implementerRound(StageImplementation, tip, &ticket, nil, &done.report)
 	done.worktree, done.err = r.runAttempts(ctx, round, worktree)
 	return done
 }
@@ -384,39 +383,4 @@ func (r *run) pendingErr(ts *tickets) error {
 		fmt.Sprintf("quedan tickets sin hacer y ninguno puede correr: %s; el PR queda en draft y el review no corre", strings.Join(reasons, ", ")),
 		fmt.Sprintf("contestá las preguntas comentadas en los tickets en %s, volveles a poner %s y corré `make factory ISSUE=%d` para retomar el Run",
 			needsInfoLabel, readyLabel, r.issue.Number)))
-}
-
-// ticketWorktree is the worktree of ticket t of the Run.
-func (r *run) ticketWorktree(t int) string {
-	return filepath.Join(r.issueDir(), "worktrees", fmt.Sprintf("ticket-%d", t))
-}
-
-// ticketBranch is the local branch of ticket t.
-func ticketBranch(t int) string {
-	return fmt.Sprintf("factory/ticket-%d", t)
-}
-
-// prepareTicketWorktree (re)creates the worktree of ticket t, on its branch
-// reset to startPoint.
-func (r *run) prepareTicketWorktree(ctx context.Context, stage Stage, t int, startPoint string) (string, error) {
-	r.worktreesMu.Lock()
-	defer r.worktreesMu.Unlock()
-	worktree := r.ticketWorktree(t)
-	if err := removeWorktree(ctx, r.repoDir, worktree); err != nil {
-		return "", stageErr(stage, "no se pudo limpiar el worktree %s: %v", worktree, err)
-	}
-	if err := git(ctx, r.repoDir, "worktree", "add", "--quiet", "-B", ticketBranch(t), worktree, startPoint); err != nil {
-		return "", stageErr(stage, "no se pudo crear el worktree %s sobre %s: %v", worktree, startPoint, err)
-	}
-	return worktree, nil
-}
-
-// removeTicketWorktree removes the worktree of ticket t and its branch.
-func (r *run) removeTicketWorktree(ctx context.Context, worktree string, t int) error {
-	r.worktreesMu.Lock()
-	defer r.worktreesMu.Unlock()
-	if err := removeWorktree(ctx, r.repoDir, worktree); err != nil {
-		return err
-	}
-	return git(ctx, r.repoDir, "branch", "--quiet", "-D", ticketBranch(t))
 }

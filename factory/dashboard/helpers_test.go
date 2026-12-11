@@ -3,7 +3,6 @@ package dashboard_test
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -11,6 +10,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/godoylucase/event-handlers/factory/driver"
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 // t0 is the time of the first line of every log of the tests.
@@ -48,7 +50,38 @@ func writeLog(t *testing.T, checkout string, issue int, start time.Time, lines .
 		r.Add(l.args...)
 		require.NoError(t, logger.Handler().Handle(context.Background(), r))
 	}
-	writeAudit(t, checkout, issue, "driver.log", b.String())
+	writeAudit(t, checkout, issue, workspace.LogFile, b.String())
+}
+
+// attemptOf is Attempt n of role in stage on ticket, in the Resume resume; n
+// 0 is the Gate outside an Attempt.
+func attemptOf(stage driver.Stage, role driver.Role, ticket, n, resume int) workspace.Attempt {
+	return workspace.Attempt{Stage: string(stage), Role: string(role), Ticket: ticket, N: n, Resume: resume}
+}
+
+// implementation is Attempt n of the Implementer of a Direct Run of issue 42
+// in the Resume resume.
+func implementation(n, resume int) workspace.Attempt {
+	return attemptOf(driver.StageImplementation, driver.RoleImplementer, 42, n, resume)
+}
+
+// inAttempt is the path of the file name in the folder of Attempt a of the
+// Run of issue 42, relative to the folder of the issue, as writeAudit takes
+// it. The tests ask workspace for the paths: its own table pins them to their
+// literal values.
+func inAttempt(t *testing.T, a workspace.Attempt, name string) string {
+	t.Helper()
+	ws := workspace.ForIssue("", 42)
+	rel, err := filepath.Rel(ws.Dir(), filepath.Join(ws.AttemptDir(a), name))
+	require.NoError(t, err)
+	return rel
+}
+
+// inGate is the path of the log of the target of the Gate of Attempt a of the
+// Run of issue 42, relative to the folder of the issue.
+func inGate(t *testing.T, a workspace.Attempt, target string) string {
+	t.Helper()
+	return inAttempt(t, a, filepath.Join(workspace.GateFolder, target+".log"))
 }
 
 // writeAudit writes content as the file name of the audit of issue in the
@@ -66,7 +99,7 @@ func writeAudit(t *testing.T, checkout string, issue int, name, content string) 
 
 // issueDir is the folder of the audit of issue in the checkout.
 func issueDir(checkout string, issue int) string {
-	return filepath.Join(checkout, ".factory", fmt.Sprintf("issue-%d", issue))
+	return workspace.ForIssue(checkout, issue).Dir()
 }
 
 // unreadable takes the permissions off path until the test ends.

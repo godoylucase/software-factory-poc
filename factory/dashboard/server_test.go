@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/godoylucase/event-handlers/factory/dashboard"
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 // newServer serves the Dashboard of the checkout on a test server of
@@ -60,7 +61,7 @@ func TestHandler_ShowsTheListWithTheTextOfEveryStatus(t *testing.T) {
 	writeLog(t, checkout, 1, t0, preflightOK, prReady)
 	writeLog(t, checkout, 2, t0, preflightOK, stopped)
 	writeLog(t, checkout, 3, t0, preflightOK, attemptOn)
-	writeAudit(t, checkout, 4, "tickets.json", "{}")
+	writeAudit(t, checkout, 4, workspace.TicketsFile, "{}")
 	srv := newServer(t, checkout)
 
 	status, body := get(t, srv, "/", nil)

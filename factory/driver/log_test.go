@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -15,7 +14,7 @@ import (
 
 // driverLogPath is the log of the Driver for the issue of env.
 func driverLogPath(env *preflightEnv) string {
-	return filepath.Join(env.repo.dir, ".factory", "issue-42", "driver.log")
+	return layout(env.repo.dir).Log()
 }
 
 // driverLog returns the content of the log of the Driver for the issue of env.

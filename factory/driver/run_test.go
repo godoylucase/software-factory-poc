@@ -11,9 +11,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/godoylucase/event-handlers/factory/driver"
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
-const runBranch = "factory/issue-42"
+// runBranch is the branch of the Run of the issue of the tests.
+var runBranch = layout("").Branch()
 
 // doneReport is a valid done Report of the Implementer with two Behavior
 // Changes.
@@ -321,17 +323,17 @@ func TestRun_KeepsTheAuditOfEachAttempt(t *testing.T) {
 	err := driver.Run(t.Context(), env.opts)
 
 	require.NoError(t, err)
-	dir := filepath.Join(env.repo.dir, ".factory", "issue-42", "attempts", "resume-0", "implementation-1")
+	dir := layout(env.repo.dir).AttemptDir(implementation(1, 0))
 	read := func(name string) string {
 		t.Helper()
 		data, err := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // the test reads the audit it just made
 		require.NoError(t, err, name)
 		return string(data)
 	}
-	require.Equal(t, env.runtime.received(driver.RoleImplementer)[0].Brief, read("brief.md"))
-	require.Equal(t, doneReport, read("report.json"))
-	require.JSONEq(t, `{"uncached_input": 10, "cache_write": 20, "cache_read": 30, "output": 5}`, read("tokens.json"))
-	gateLog := read(filepath.Join("gate", "factory-gate.log"))
+	require.Equal(t, env.runtime.received(driver.RoleImplementer)[0].Brief, read(workspace.BriefFile))
+	require.Equal(t, doneReport, read(workspace.ReportFile))
+	require.JSONEq(t, `{"uncached_input": 10, "cache_write": 20, "cache_read": 30, "output": 5}`, read(workspace.TokensFile))
+	gateLog := read(filepath.Join(workspace.GateFolder, "factory-gate.log"))
 	require.Contains(t, gateLog, "check: verde", "the Gate is make factory-gate, with what the Makefile runs inside")
 	require.Contains(t, gateLog, "test-integration: verde")
 }
@@ -350,7 +352,7 @@ func TestRun_InvokesTheImplementerInTheWorktreeOfTheRun(t *testing.T) {
 	invs := env.runtime.received(driver.RoleImplementer)
 	require.Len(t, invs, 1)
 	inv := invs[0]
-	require.Equal(t, filepath.Join(env.repo.dir, ".factory", "issue-42", "worktrees"), filepath.Dir(inv.Worktree))
+	require.Equal(t, layout(env.repo.dir).RunWorktree(), inv.Worktree)
 	require.Contains(t, worktrees(t, env.repo.dir), resolved(t, inv.Worktree), "a git worktree of the repo")
 	require.Equal(t, runBranch, strings.TrimSpace(runGit(t, inv.Worktree, "branch", "--show-current")))
 	require.Equal(t, "claude-opus-5-5", inv.Model)
@@ -372,21 +374,27 @@ func TestRun_KeepsTheTranscriptOfEachAttemptOfEveryRole(t *testing.T) {
 	err := driver.Run(t.Context(), env.opts)
 
 	require.NoError(t, err)
-	attempts := filepath.Join(env.repo.dir, ".factory", "issue-42", "attempts", "resume-0")
+	ws := layout(env.repo.dir)
+	attempts := ws.ResumeDir(0)
 	entries, err := os.ReadDir(attempts)
 	require.NoError(t, err)
 	var dirs []string
 	for _, e := range entries {
 		// Only the folders of the Attempts keep a Brief.
-		if _, err := os.Stat(filepath.Join(attempts, e.Name(), "brief.md")); err == nil {
-			dirs = append(dirs, e.Name())
+		if _, err := os.Stat(filepath.Join(attempts, e.Name(), workspace.BriefFile)); err == nil {
+			dirs = append(dirs, filepath.Join(attempts, e.Name()))
 		}
 	}
-	require.ElementsMatch(t, []string{"implementation-1", "implementation-2", "review-reviewer-1", "pr-pr_writer-1"}, dirs)
+	require.ElementsMatch(t, []string{
+		ws.AttemptDir(implementation(1, 0)),
+		ws.AttemptDir(implementation(2, 0)),
+		ws.AttemptDir(attemptOf(driver.StageReview, driver.RoleReviewer, 42, 1, 0)),
+		ws.AttemptDir(attemptOf(driver.StagePR, driver.RolePRWriter, 42, 1, 0)),
+	}, dirs)
 	for _, dir := range dirs {
-		data, err := os.ReadFile(filepath.Join(attempts, dir, "events.jsonl")) //nolint:gosec // the test reads the audit it just made
+		data, err := os.ReadFile(filepath.Join(dir, workspace.TranscriptFile)) //nolint:gosec // the test reads the audit it just made
 		require.NoError(t, err, dir)
-		brief, err := os.ReadFile(filepath.Join(attempts, dir, "brief.md")) //nolint:gosec // the test reads the audit it just made
+		brief, err := os.ReadFile(filepath.Join(dir, workspace.BriefFile)) //nolint:gosec // the test reads the audit it just made
 		require.NoError(t, err, dir)
 		require.Equal(t, fakeTranscript(string(brief)), string(data), "the events the runtime wrote in the Attempt %s", dir)
 	}
@@ -395,14 +403,14 @@ func TestRun_KeepsTheTranscriptOfEachAttemptOfEveryRole(t *testing.T) {
 func TestRun_ATranscriptThatCannotBeWrittenDoesNotChangeTheAttempt(t *testing.T) {
 	t.Parallel()
 	env := newPreflightEnv(t)
-	attempts := filepath.Join(env.repo.dir, ".factory", "issue-42", "attempts", "resume-0")
+	reviewer := layout(env.repo.dir).AttemptDir(attemptOf(driver.StageReview, driver.RoleReviewer, 42, 1, 0))
 	env.runtime.script(driver.RoleImplementer, fakeAttempt{
 		edits:  featureEdits,
 		report: doneReport,
 		// A folder where the transcript of the Reviewer goes makes it
 		// impossible to create.
 		before: func() error {
-			return os.MkdirAll(filepath.Join(attempts, "review-reviewer-1", "events.jsonl"), 0o750)
+			return os.MkdirAll(filepath.Join(reviewer, workspace.TranscriptFile), 0o750)
 		},
 	})
 
@@ -419,7 +427,7 @@ func TestRun_ATranscriptThatCannotBeWrittenDoesNotChangeTheAttempt(t *testing.T)
 		}
 	}
 	require.Len(t, warnings, 1, "warns about the transcript of the Reviewer only: %v", data.Warnings)
-	require.Contains(t, warnings[0], filepath.Join("review-reviewer-1", "events.jsonl"))
+	require.Contains(t, warnings[0], filepath.Join(reviewer, workspace.TranscriptFile))
 }
 
 // resolved returns path with its symbolic links resolved, as git lists it.

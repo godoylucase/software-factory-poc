@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 // integration is the integration of a ticket in progress on its worktree.
@@ -61,7 +63,7 @@ func (r *run) integrate(ctx context.Context, ts *tickets, ticket Issue, worktree
 	}
 	ts.tip = in.head
 	ts.done[ticket.Number] = true
-	if err := r.removeTicketWorktree(ctx, in.worktree, ticket.Number); err != nil {
+	if err := r.worktrees.RemoveTicket(ctx, ticket.Number); err != nil {
 		return stageErr(StageIntegration, "el ticket #%d quedó integrado, pero no se pudo borrar su worktree %s: %v", ticket.Number, in.worktree, err)
 	}
 	return nil
@@ -105,8 +107,7 @@ func (r *run) mergeTip(ctx context.Context, in *integration, report implementerR
 	if err := in.readHead(ctx); err != nil {
 		return nil, err
 	}
-	logDir := filepath.Join(r.attemptsDir(), MergeGateFolder(in.ticket.Number), GateDir)
-	gate, err := r.gate(ctx, r.outsideAttemptAttrs(StageIntegration, RoleImplementer, &in.ticket), in.worktree, logDir)
+	gate, err := r.gateOutsideAttempt(ctx, StageIntegration, RoleImplementer, &in.ticket, in.worktree)
 	if err != nil {
 		return nil, stageErr(StageIntegration, "%v", err)
 	}
@@ -137,7 +138,6 @@ func (r *run) fixIntegration(ctx context.Context, in *integration, first *fault)
 	round := attemptRound{
 		stage:   StageIntegration,
 		role:    RoleImplementer,
-		audit:   fmt.Sprintf("ticket-%d-integration", in.ticket.Number),
 		ticket:  &in.ticket,
 		initial: first,
 		kind: &mergeAttempt{
@@ -350,7 +350,7 @@ func (r *run) mergeEntry(in *integration, fix *implementerReport) ledgerEntry {
 	e := ledgerEntry{
 		ref:     in.ticket.Number,
 		subject: fmt.Sprintf("integra %s en el ticket", r.branch()),
-		body:    fmt.Sprintf("Mergea la punta %s de %s en %s.", in.tip, r.branch(), ticketBranch(in.ticket.Number)),
+		body:    fmt.Sprintf("Mergea la punta %s de %s en %s.", in.tip, r.branch(), workspace.TicketBranch(in.ticket.Number)),
 	}
 	if fix != nil {
 		e.body += "\n\n" + strings.TrimSpace(fix.Summary)

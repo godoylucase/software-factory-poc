@@ -13,6 +13,8 @@ import (
 	"io"
 	"os"
 	"sync"
+
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 // Options are the inputs of a Run.
@@ -47,18 +49,11 @@ type run struct {
 	// resume is the number of the Resume of this invocation, 0 for the first
 	// one: its Attempts keep their audit under attemptsDir.
 	resume int
-	// worktreesMu serializes the git commands that create and remove
-	// worktrees and branches in repoDir, which the tickets in parallel share.
-	worktreesMu sync.Mutex
-}
-
-func (r *run) issueDir() string {
-	return IssueDir(r.repoDir, r.issue.Number)
 }
 
 // attemptsDir is the folder of the audit of the Attempts of this invocation.
 func (r *run) attemptsDir() string {
-	return ResumeDir(r.issueDir(), r.resume)
+	return r.ws.ResumeDir(r.resume)
 }
 
 // firstFree returns the first number from from on whose folder dir does not
@@ -76,7 +71,7 @@ func firstFree(from int, dir func(int) string) int {
 }
 
 func (r *run) branch() string {
-	return RunBranch(r.issue.Number)
+	return r.ws.Branch()
 }
 
 // Run runs the Run of opts.Issue. It returns an error that says why the Run
@@ -88,9 +83,10 @@ func Run(ctx context.Context, opts Options) error {
 	if out == nil {
 		out = io.Discard
 	}
-	log := openLog(ctx, out, IssueDir(opts.RepoDir, opts.Issue))
+	ws := workspace.ForIssue(opts.RepoDir, opts.Issue)
+	log := openLog(ctx, out, ws.Log())
 	defer log.close()
-	release := holdLock(ctx, log, IssueDir(opts.RepoDir, opts.Issue))
+	release := holdLock(ctx, log, ws.Lock())
 	defer release()
 	err := runIssue(ctx, opts, log)
 	if err != nil {

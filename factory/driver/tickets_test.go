@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/godoylucase/event-handlers/factory/driver"
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 // ticketDone is the Attempt of the Implementer of ticket id that leaves the
@@ -133,7 +134,7 @@ func requireIntegrated(t *testing.T, env *preflightEnv, want map[int]string, ord
 
 // ticketWorktree is the worktree of ticket t under the checkout.
 func ticketWorktree(env *preflightEnv, t int) string {
-	return filepath.Join(env.repo.dir, ".factory", "issue-42", "worktrees", fmt.Sprintf("ticket-%d", t))
+	return layout(env.repo.dir).TicketWorktree(t)
 }
 
 // labelsOf returns the labels of the sub-issues of the issue of env.
@@ -342,7 +343,7 @@ func TestBreakdown_Scenarios(t *testing.T) {
 				}
 				for _, n := range tt.integrated {
 					require.NoDirExists(t, ticketWorktree(env, n), "removes the worktree of an integrated ticket")
-					require.NotContains(t, branches(t, env.repo.dir), fmt.Sprintf("factory/ticket-%d", n))
+					require.NotContains(t, branches(t, env.repo.dir), workspace.TicketBranch(n))
 				}
 
 				summary := ticketsSummaryOf(t, env)
@@ -480,7 +481,8 @@ func TestBrief_TheImplementerOfATicketGetsTheSubIssueAndTheParent(t *testing.T) 
 	for _, other := range []string{"Ticket a", "Cuerpo de a.", "Ticket c", "Cuerpo de c.", "#101", "#103"} {
 		require.NotContains(t, brief, other, "no other ticket")
 	}
-	require.FileExists(t, filepath.Join(env.repo.dir, ".factory", "issue-42", "attempts", "resume-0", "ticket-102-1", "brief.md"), "keeps the audit of the Attempt")
+	ticketAttempt := attemptOf(driver.StageImplementation, driver.RoleImplementer, 102, 1, 0)
+	require.FileExists(t, filepath.Join(layout(env.repo.dir).AttemptDir(ticketAttempt), workspace.BriefFile), "keeps the audit of the Attempt")
 }
 
 func TestBreakdown_TheTicketStartsFromTheTopOfTheIntegrationBranch(t *testing.T) {
@@ -492,7 +494,7 @@ func TestBreakdown_TheTicketStartsFromTheTopOfTheIntegrationBranch(t *testing.T)
 	require.Error(t, driver.Run(t.Context(), env.opts))
 
 	worktree := ticketWorktree(env, 102)
-	require.Equal(t, "factory/ticket-102", strings.TrimSpace(runGit(t, worktree, "branch", "--show-current")))
+	require.Equal(t, workspace.TicketBranch(102), strings.TrimSpace(runGit(t, worktree, "branch", "--show-current")))
 	require.Equal(t, strings.TrimSpace(runGit(t, env.repo.remote, "rev-parse", runBranch)),
 		strings.TrimSpace(runGit(t, worktree, "rev-parse", "HEAD")), "created from the top of the integration branch")
 	require.FileExists(t, filepath.Join(worktree, "a.go"), "with the ticket integrated before")

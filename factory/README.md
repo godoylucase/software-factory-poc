@@ -563,6 +563,8 @@ Cada invocación del **Driver** escribe su auditoría en carpetas propias: ningu
 
 Para elegir la carpeta, el **Driver** solo mira qué carpetas existen, nunca lo que tienen.
 
+Las rutas de este árbol, las ramas y los worktrees los nombra un solo paquete, [`workspace`](workspace/workspace.go), que leen el **Driver** y el **Dashboard**: cambiar el layout es cambiar ese paquete. La carpeta de un **Attempt** se pide con los mismos atributos de sus líneas del [log](#log) (`stage`, `role`, `ticket`, `attempt` y `resume`), así que quien lee el log llega a la carpeta sin conocer la regla de sus nombres.
+
 ```
 .factory/issue-<n>/
 ├── tickets.json                    # el Breakdown local que escribe /to-tickets
@@ -571,6 +573,7 @@ Para elegir la carpeta, el **Driver** solo mira qué carpetas existen, nunca lo 
 ├── preflight/<k>/factory-gate.log  # el Gate sobre la base de cada arranque (1 el primero)
 ├── worktrees/
 │   ├── run/                        # el worktree del Run (se borra con el PR listo)
+│   ├── preflight/                  # el worktree de la base durante el preflight (se borra al terminarlo)
 │   └── ticket-<t>/                 # el worktree de cada ticket (se borra al integrarlo)
 └── attempts/
     └── resume-<r>/                     # los Attempts de la invocación del Resume <r> (0 la primera)

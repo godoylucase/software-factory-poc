@@ -14,6 +14,7 @@ import (
 
 	"github.com/godoylucase/event-handlers/factory/dashboard"
 	"github.com/godoylucase/event-handlers/factory/driver"
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 // rows is the issue and the status of every row of the list, in order.
@@ -34,23 +35,23 @@ func TestHandler_AddsWhatGitHubSaysInOrderOfUrgency(t *testing.T) {
 	writeConfig(t, checkout, validConfig)
 	gh := newFakeGitHub()
 	// PR listo: a folder without log whose pull request is ready.
-	writeAudit(t, checkout, 1, "tickets.json", "{}")
-	gh.pullRequest("factory/issue-1", "trunk", dashboard.PullRequest{URL: "https://github.com/acme/app/pull/11", State: dashboard.PullRequestOpen})
+	writeAudit(t, checkout, 1, workspace.TicketsFile, "{}")
+	gh.pullRequest(workspace.RunBranch(1), "trunk", dashboard.PullRequest{URL: "https://github.com/acme/app/pull/11", State: dashboard.PullRequestOpen})
 	// Necesita respuesta: a Run that stopped and whose issue is in needs-info.
 	writeLog(t, checkout, 2, t0, preflightOK, stopped)
 	// Mergeado: its pull request was merged.
 	writeLog(t, checkout, 3, t0, preflightOK, prReady)
-	gh.pullRequest("factory/issue-3", "trunk", dashboard.PullRequest{URL: "https://github.com/acme/app/pull/13", State: dashboard.PullRequestMerged})
+	gh.pullRequest(workspace.RunBranch(3), "trunk", dashboard.PullRequest{URL: "https://github.com/acme/app/pull/13", State: dashboard.PullRequestMerged})
 	// Listo: ready-for-agent without folder.
 	// Necesita respuesta: needs-info without folder.
 	// Frenado: GitHub says nothing of it.
 	writeLog(t, checkout, 6, t0, preflightOK, stopped)
 	// Sin datos: its pull request is still a draft.
-	writeAudit(t, checkout, 7, "tickets.json", "{}")
-	gh.pullRequest("factory/issue-7", "trunk", dashboard.PullRequest{URL: "https://github.com/acme/app/pull/17", State: dashboard.PullRequestOpen, Draft: true})
+	writeAudit(t, checkout, 7, workspace.TicketsFile, "{}")
+	gh.pullRequest(workspace.RunBranch(7), "trunk", dashboard.PullRequest{URL: "https://github.com/acme/app/pull/17", State: dashboard.PullRequestOpen, Draft: true})
 	// A pull request against another base is not the one of the Run.
-	writeAudit(t, checkout, 8, "tickets.json", "{}")
-	gh.pullRequest("factory/issue-8", "main", dashboard.PullRequest{URL: "https://github.com/acme/app/pull/18", State: dashboard.PullRequestMerged})
+	writeAudit(t, checkout, 8, workspace.TicketsFile, "{}")
+	gh.pullRequest(workspace.RunBranch(8), "main", dashboard.PullRequest{URL: "https://github.com/acme/app/pull/18", State: dashboard.PullRequestMerged})
 	gh.label("ready-for-agent", 4)
 	gh.label("needs-info", 2, 5)
 	srv := newServerWith(t, checkout, gh)

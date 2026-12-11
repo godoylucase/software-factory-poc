@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/godoylucase/event-handlers/factory/driver"
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 // GitHub is what the measurement reads from GitHub. It only reads.
@@ -155,7 +156,7 @@ func measure(ctx context.Context, gh GitHub, c Comment, opts Options) (run, bool
 		return run{}, false
 	}
 	r.tokens, r.noCost = cost(s)
-	pr, hasPR, err := gh.LastPullRequest(ctx, driver.RunBranch(c.Issue))
+	pr, hasPR, err := gh.LastPullRequest(ctx, workspace.RunBranch(c.Issue))
 	if err != nil {
 		// Its tokens still add up, as the ones of a Run whose pull request
 		// was not merged.

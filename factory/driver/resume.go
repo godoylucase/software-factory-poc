@@ -95,6 +95,6 @@ func (r *run) previousSummary(ctx context.Context, fresh *runSummary) (*runSumma
 // Summary could not be read. It only looks at which folders exist, never at
 // what they hold, and the Resumes of s follow it.
 func (r *run) claimAudit(s *runSummary) {
-	resume := firstFree(s.Resumes, func(n int) string { return ResumeDir(r.issueDir(), n) })
+	resume := firstFree(s.Resumes, r.ws.ResumeDir)
 	r.resume, s.Resumes = resume, resume
 }

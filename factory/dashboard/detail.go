@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/godoylucase/event-handlers/factory/driver"
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 // TicketStatus is the status of a ticket of a Run, computed with GitHub, git,
@@ -193,7 +194,7 @@ func fetchIssue(ctx context.Context, gh GitHub, cfg driver.GitHubConfig, issue i
 	if err != nil {
 		return nil, err
 	}
-	pr, hasPR, err := gh.PullRequest(ctx, driver.RunBranch(issue), cfg.BaseBranch)
+	pr, hasPR, err := gh.PullRequest(ctx, workspace.RunBranch(issue), cfg.BaseBranch)
 	if err != nil {
 		return nil, err
 	}
@@ -226,12 +227,13 @@ func fetchIssue(ctx context.Context, gh GitHub, cfg driver.GitHubConfig, issue i
 func buildDetail(ctx context.Context, checkout string, run Run, choices []Run, data *issueData) detail {
 	d := detail{Run: run, Choices: choices}
 	var all, lines []logLine
-	var dir string
+	var attempts string
 	if run.Worktree != "" {
-		dir = driver.IssueDir(run.Worktree, run.Issue)
-		all = readLog(filepath.Join(dir, driver.LogFile))
+		ws := workspace.ForIssue(run.Worktree, run.Issue)
+		attempts = ws.AttemptsDir()
+		all = readLog(ws.Log())
 		lines = lastStart(all)
-		d.Lock = lockHeld(filepath.Join(dir, driver.LockFile))
+		d.Lock = lockHeld(ws.Lock())
 		for _, l := range lines {
 			d.Log = append(d.Log, LogEntry{Level: l.level, Msg: l.msg, Time: l.time.Local().Format("15:04:05")})
 		}
@@ -242,7 +244,7 @@ func buildDetail(ctx context.Context, checkout string, run Run, choices []Run, d
 	if data != nil {
 		summary = data.summary
 	}
-	d.Timeline = buildTimeline(dir, run.Issue, all, summary, alive)
+	d.Timeline = buildTimeline(attempts, run.Issue, all, summary, alive)
 
 	switch {
 	case data != nil && len(data.subs) > 0:
@@ -312,7 +314,7 @@ func hasBreakdown(run Run) bool {
 	if run.Worktree == "" {
 		return false
 	}
-	_, err := os.Stat(filepath.Join(driver.IssueDir(run.Worktree, run.Issue), driver.TicketsFile))
+	_, err := os.Stat(workspace.ForIssue(run.Worktree, run.Issue).Tickets())
 	return err == nil
 }
 
@@ -586,7 +588,7 @@ func issueURL(repo string, issue int) string {
 func runCommits(ctx context.Context, repoDir, base string, issue int) map[int][]Commit {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	branch := driver.RunBranch(issue)
+	branch := workspace.RunBranch(issue)
 	var ref string
 	for _, r := range []string{"refs/remotes/origin/" + branch, "refs/heads/" + branch} {
 		if exec.CommandContext(ctx, "git", "-C", repoDir, "rev-parse", "--verify", "--quiet", r).Run() == nil { //nolint:gosec // git on the repo the Dashboard shows

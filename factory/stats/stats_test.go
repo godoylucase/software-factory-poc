@@ -9,6 +9,7 @@ import (
 
 	"github.com/godoylucase/event-handlers/factory/driver"
 	"github.com/godoylucase/event-handlers/factory/stats"
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 // report runs the measurement on gh with opts and returns what it prints.
@@ -175,7 +176,7 @@ func TestReport_Autonomy(t *testing.T) {
 			name: "a PR that cannot be read has no data",
 			setup: func(gh *fakeGitHub) {
 				gh.run(10, summary(day, 0, "pr_ready"), noPR)
-				gh.prErrs[driver.RunBranch(10)] = errGitHubDown
+				gh.prErrs[workspace.RunBranch(10)] = errGitHubDown
 			},
 			want: []string{
 				"Runs en curso: 0. Runs sin datos: 1.",
@@ -344,7 +345,7 @@ func TestReport_ARunWhosePRCannotBeReadStillAddsItsTokens(t *testing.T) {
 	gh := newFakeGitHub(t)
 	gh.run(1, summaryWithTokens(tokens("implementer", "claude", "opus", new(100), new(10), new(1000), new(50))), merged(21))
 	gh.run(2, summaryWithTokens(tokens("implementer", "claude", "opus", new(300), new(30), new(3000), new(60))), noPR)
-	gh.prErrs[driver.RunBranch(2)] = errGitHubDown
+	gh.prErrs[workspace.RunBranch(2)] = errGitHubDown
 
 	out := report(t, gh, stats.Options{})
 
@@ -360,7 +361,7 @@ func TestReport_PrintsTheWarningsInOrder(t *testing.T) {
 	gh.commits[21] = []stats.Commit{{
 		SHA:     "1234567890abcdef1234567890abcdef12345678",
 		Parents: []string{"abcdef1234567890abcdef1234567890abcdef12", "fedcba0987654321fedcba0987654321fedcba09"},
-		Message: "Merge branch 'main' into " + driver.RunBranch(1),
+		Message: "Merge branch 'main' into " + workspace.RunBranch(1),
 	}}
 	gh.run(2, summaryWithTokens(tokens("implementer", "claude", "opus", new(1), nil, nil, new(1))), merged(22))
 	gh.runBody(3, driver.SummaryMarker+"\n## Run Summary\n\nsin JSON\n", merged(23))

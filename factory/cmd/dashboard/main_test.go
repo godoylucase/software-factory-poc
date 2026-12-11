@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 func TestDashboard_ServesThePageOfTheCheckoutOnLoopback(t *testing.T) {
@@ -20,9 +22,9 @@ func TestDashboard_ServesThePageOfTheCheckoutOnLoopback(t *testing.T) {
 	out, err := build.CombinedOutput()
 	require.NoError(t, err, "go build: %s", out)
 	checkout := t.TempDir()
-	issueDir := filepath.Join(checkout, ".factory", "issue-42")
-	require.NoError(t, os.MkdirAll(issueDir, 0o750))
-	require.NoError(t, os.WriteFile(filepath.Join(issueDir, "driver.log"),
+	ws := workspace.ForIssue(checkout, 42)
+	require.NoError(t, os.MkdirAll(ws.Dir(), 0o750))
+	require.NoError(t, os.WriteFile(ws.Log(),
 		[]byte(`time=2026-12-09T10:00:00.000-03:00 level=INFO msg="PR listo para review: https://github.com/acme/app/pull/7"`+"\n"), 0o600))
 
 	cmd := exec.CommandContext(t.Context(), bin, "-dir", checkout, "-open=false") //nolint:gosec // the test chooses the arguments

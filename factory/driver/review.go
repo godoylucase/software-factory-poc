@@ -88,7 +88,7 @@ func (r *run) correct(ctx context.Context, worktree, start string, findings []fi
 	r.measure(func(s *runSummary) { s.CorrectionRounds++ })
 	var fix implementerReport
 	worktree, err := r.runAttempts(ctx,
-		r.implementerRound(StageReview, "review-implementer", start, nil,
+		r.implementerRound(StageReview, start, nil,
 			&fault{kind: faultFindings, origin: originReview, findings: findings}, &fix), worktree)
 	return worktree, fix, err
 }
@@ -115,7 +115,6 @@ func (r *run) readOnlyRound(stage Stage, role Role, start string, data briefData
 	return attemptRound{
 		stage: stage,
 		role:  role,
-		audit: fmt.Sprintf("%s-%s", stage, role),
 		data:  data,
 		kind:  &readOnlyAttempt{r: r, stage: stage, start: start, rep: report},
 	}

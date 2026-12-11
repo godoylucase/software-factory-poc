@@ -6,11 +6,12 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 // ticketsSchema is the JSON Schema of the local Breakdown of an issue,
@@ -55,11 +56,6 @@ type breakdown struct {
 	done bool
 }
 
-// ticketsPath returns the path of the local Breakdown of issue.
-func ticketsPath(repoDir string, issue int) string {
-	return filepath.Join(IssueDir(repoDir, issue), TicketsFile)
-}
-
 // ticketMarkerOf returns the marker of the ticket id of issue.
 func ticketMarkerOf(issue int, id string) string {
 	return fmt.Sprintf("<!-- factory:ticket %d/%s -->", issue, id)
@@ -97,7 +93,7 @@ func loadTickets(path string) ([]ticket, bool, error) {
 	var file struct {
 		Tickets []ticket `json:"tickets"`
 	}
-	if err := validateJSON(ticketsSchema, raw, TicketsFile, &file); err != nil {
+	if err := validateJSON(ticketsSchema, raw, workspace.TicketsFile, &file); err != nil {
 		return nil, false, err
 	}
 	if err := checkTickets(file.Tickets); err != nil {

@@ -452,7 +452,7 @@ func TestPreflight_RejectsTheIssue(t *testing.T) {
 				t.Helper()
 				env.repo.pushRunBranch(t, "fail-check")
 			},
-			wantMsg: []string{"make factory-gate", "factory/issue-42"},
+			wantMsg: []string{"make factory-gate", runBranch},
 		},
 	}
 	for _, tt := range tests {
@@ -632,7 +632,7 @@ func TestPreflight_BaseIsTheBranchOfARunAlreadyStarted(t *testing.T) {
 	err := driver.Run(t.Context(), env.opts)
 
 	require.NoError(t, err)
-	require.Contains(t, env.out.String(), "factory/issue-42")
+	require.Contains(t, env.out.String(), runBranch)
 	require.Equal(t, branchHead, implementationLog(t, env, "%P"), "the Run goes on from the branch already started")
 }
 
@@ -737,7 +737,7 @@ func TestPreflight_ChecksEachThingOnce(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, 1, env.github.authChecked(), "CheckAuth")
-	base := []string{filepath.Join(env.repo.dir, ".factory", "issue-42", "worktrees", "preflight")}
+	base := []string{layout(env.repo.dir).PreflightWorktree()}
 	require.Equal(t, base, env.runtime.checked(), "one Check of claude, on the worktree of the base and not on the checkout")
 	require.Equal(t, base, codex.checked(), "one Check of codex, on the worktree of the base and not on the checkout")
 }
@@ -783,7 +783,7 @@ func requireStoppedBeforeTheGate(t *testing.T, env *preflightEnv, remoteBefore [
 	require.Equal(t, []string{"main"}, branches(t, env.repo.dir), "local branches")
 	require.Equal(t, remoteBefore, branches(t, env.repo.remote), "remote branches")
 	require.Len(t, worktrees(t, env.repo.dir), 1, "worktrees")
-	require.NoDirExists(t, filepath.Join(env.repo.dir, ".factory", "issue-42", "preflight"), "ran the Gate of the base")
+	require.NoDirExists(t, filepath.Dir(layout(env.repo.dir).PreflightGateDir(1)), "ran the Gate of the base")
 }
 
 func TestPreflight_StopsIfTheBaseLacksARequirementTheCheckoutHas(t *testing.T) {
@@ -813,7 +813,7 @@ func TestPreflight_ListsEveryMissingRequirementWithItsFixInTheLog(t *testing.T) 
 	err := driver.Run(t.Context(), env.opts)
 
 	require.Error(t, err)
-	log, readErr := os.ReadFile(filepath.Join(env.repo.dir, ".factory", "issue-42", "driver.log"))
+	log, readErr := os.ReadFile(layout(env.repo.dir).Log())
 	require.NoError(t, readErr)
 	for _, msg := range []string{
 		"faltan 3 requisitos", "falta `GLOSSARY.md`", "git no ignora `.factory/`", "pegá en `.gitignore`",
@@ -848,7 +848,7 @@ func TestPreflight_ChecksTheBranchOfARunAlreadyStarted(t *testing.T) {
 
 	err := driver.Run(t.Context(), env.opts)
 
-	require.ErrorContains(t, err, "origin/factory/issue-42")
+	require.ErrorContains(t, err, "origin/"+runBranch)
 	require.ErrorContains(t, err, "falta `CLAUDE.md`")
 	requireStoppedBeforeTheGate(t, env, remoteBefore)
 }

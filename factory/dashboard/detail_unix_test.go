@@ -14,6 +14,7 @@ import (
 
 	"github.com/godoylucase/event-handlers/factory/dashboard"
 	"github.com/godoylucase/event-handlers/factory/driver"
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 // The lines of the log of an Attempt of the Implementer and of a Gate of a
@@ -89,9 +90,9 @@ func breakdown(t *testing.T, repo string, gh *fakeGitHub) {
 		sub(18, "outside-open", ready, 500),
 		sub(19, "outside-closed", ready, 501),
 	)
-	commitOnRunBranch(t, repo, "refs/remotes/origin/factory/issue-42", "Refs #11: el núcleo", "42")
+	commitOnRunBranch(t, repo, "refs/remotes/origin/"+workspace.RunBranch(42), "Refs #11: el núcleo", "42")
 	// A commit of ticket 12 of another Run does not integrate it.
-	commitOnRunBranch(t, repo, "refs/remotes/origin/factory/issue-42", "Refs #12: la lista", "7")
+	commitOnRunBranch(t, repo, "refs/remotes/origin/"+workspace.RunBranch(42), "Refs #12: la lista", "7")
 }
 
 // halfDone is the log of a Breakdown half done: ticket 14 has its
@@ -213,7 +214,7 @@ func TestHandler_GivesTheStatusOfTheIssueAndOfEveryTicket(t *testing.T) {
 			arrange: func(t *testing.T, repo string, gh *fakeGitHub) {
 				t.Helper()
 				gh.issue(driver.Issue{Number: 42, Labels: ready})
-				commitOnRunBranch(t, repo, "refs/heads/factory/issue-42", "Refs #42: el issue", "42")
+				commitOnRunBranch(t, repo, "refs/heads/"+workspace.RunBranch(42), "Refs #42: el issue", "42")
 				writeLog(t, repo, 42, t0, preflightOK, attemptStarts(42), attemptEnds(42, "ok"), reviewStarts)
 				holdLock(t, repo, 42)
 			},
@@ -224,7 +225,7 @@ func TestHandler_GivesTheStatusOfTheIssueAndOfEveryTicket(t *testing.T) {
 			arrange: func(t *testing.T, repo string, gh *fakeGitHub) {
 				t.Helper()
 				gh.issue(driver.Issue{Number: 42, Labels: ready})
-				commitOnRunBranch(t, repo, "refs/heads/factory/issue-42", "Refs #42: el issue", "42")
+				commitOnRunBranch(t, repo, "refs/heads/"+workspace.RunBranch(42), "Refs #42: el issue", "42")
 				writeLog(t, repo, 42, t0, preflightOK, attemptStarts(42), attemptEnds(42, "ok"), reviewStarts)
 			},
 			issue: "interrumpido",
@@ -234,7 +235,7 @@ func TestHandler_GivesTheStatusOfTheIssueAndOfEveryTicket(t *testing.T) {
 			arrange: func(t *testing.T, repo string, gh *fakeGitHub) {
 				t.Helper()
 				gh.issue(driver.Issue{Number: 42, Labels: ready})
-				commitOnRunBranch(t, repo, "refs/heads/factory/issue-42", "Refs #42: el issue", "42")
+				commitOnRunBranch(t, repo, "refs/heads/"+workspace.RunBranch(42), "Refs #42: el issue", "42")
 				writeLog(t, repo, 42, t0, preflightOK, attemptStarts(42), attemptEnds(42, "ok"), reviewStarts, stopped)
 			},
 			issue: "frenado",
@@ -262,7 +263,7 @@ func TestHandler_GivesTheStatusOfTheIssueAndOfEveryTicket(t *testing.T) {
 			arrange: func(t *testing.T, repo string, gh *fakeGitHub) {
 				t.Helper()
 				gh.issue(driver.Issue{Number: 42, Labels: ready})
-				commitOnRunBranch(t, repo, "refs/heads/factory/issue-42", "Refs #42: el issue", "42")
+				commitOnRunBranch(t, repo, "refs/heads/"+workspace.RunBranch(42), "Refs #42: el issue", "42")
 				writeLog(t, repo, 42, t0, preflightOK, attemptStarts(42), attemptEnds(42, "ok"), prReady)
 			},
 			issue: "PR listo",
@@ -272,7 +273,7 @@ func TestHandler_GivesTheStatusOfTheIssueAndOfEveryTicket(t *testing.T) {
 			arrange: func(t *testing.T, repo string, gh *fakeGitHub) {
 				t.Helper()
 				gh.issue(driver.Issue{Number: 42, Labels: ready})
-				writeAudit(t, repo, 42, "attempts/resume-0/implementation-1/brief.md", "el Brief")
+				writeAudit(t, repo, 42, inAttempt(t, implementation(1, 0), workspace.BriefFile), "el Brief")
 			},
 			issue: "listo",
 			want:  map[string]ticketRow{"42": {status: "listo"}},
@@ -482,7 +483,7 @@ func TestHandler_GivesTheNextStepOfEveryCauseOfAStop(t *testing.T) {
 				t.Helper()
 				gh.issue(driver.Issue{Number: 42, Labels: ready})
 				gh.subIssues(42, sub(11, "core", ready))
-				writeAudit(t, other, 42, "tickets.json", "{}")
+				writeAudit(t, other, 42, workspace.TicketsFile, "{}")
 				writeLog(t, other, 42, t0, preflightOK, publicationStop)
 			},
 			text: "volvé a correr el comando desde el mismo checkout, con `tickets.json` en su lugar. " +
@@ -503,7 +504,7 @@ func TestHandler_GivesTheNextStepOfEveryCauseOfAStop(t *testing.T) {
 			arrange: func(t *testing.T, other string, gh *fakeGitHub) {
 				t.Helper()
 				gh.issue(driver.Issue{Number: 42, Labels: ready})
-				gh.pullRequest("factory/issue-42", "trunk", dashboard.PullRequest{URL: "https://github.com/acme/app/pull/7", State: dashboard.PullRequestOpen})
+				gh.pullRequest(workspace.RunBranch(42), "trunk", dashboard.PullRequest{URL: "https://github.com/acme/app/pull/7", State: dashboard.PullRequestOpen})
 				writeLog(t, other, 42, t0, preflightOK, prReady)
 			},
 			text:  "revisá el PR en GitHub y mergealo.",

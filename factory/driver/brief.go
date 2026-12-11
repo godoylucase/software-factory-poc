@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/godoylucase/event-handlers/factory/roles"
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 // briefData fills the template of a Brief.
@@ -284,7 +285,7 @@ func findingsBrief(findings []finding) string {
 // sides says which commits of each side the merge joins.
 func (m *mergeState) sides() string {
 	return fmt.Sprintf("- Rama de integración `%s`: `%s`\n- Rama del ticket `%s`: `%s`\n\n",
-		m.branch, m.tip, ticketBranch(m.ticket), m.head)
+		m.branch, m.tip, workspace.TicketBranch(m.ticket), m.head)
 }
 
 // conflictList lists the paths in conflict of the merge.

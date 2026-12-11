@@ -11,6 +11,7 @@ import (
 
 	"github.com/godoylucase/event-handlers/factory/driver"
 	"github.com/godoylucase/event-handlers/factory/stats"
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 // gitIn runs git in dir and returns its trimmed output.
@@ -62,7 +63,7 @@ func commitOf(t *testing.T, dir, sha string) stats.Commit {
 func prWithMerge(t *testing.T, runFile, runContent string, resolve func(dir string)) (string, []stats.Commit) {
 	t.Helper()
 	origin := newRepo(t)
-	branch := driver.RunBranch(10)
+	branch := workspace.RunBranch(10)
 	gitIn(t, origin, "checkout", "-q", "-b", branch)
 	run := commitFile(t, origin, runFile, runContent, "Refs #10: lo hizo el Driver\n\n"+driver.TrailerRun+": 10")
 	gitIn(t, origin, "checkout", "-q", "main")
@@ -164,7 +165,7 @@ func TestReport_MergesOfTheBase(t *testing.T) {
 func TestReport_ACleanMergeOfABranchThatIsNotTheBaseIsAnIntervention(t *testing.T) {
 	t.Parallel()
 	origin := newRepo(t)
-	branch := driver.RunBranch(10)
+	branch := workspace.RunBranch(10)
 	gitIn(t, origin, "checkout", "-q", "-b", "otra")
 	other := commitFile(t, origin, "otra.txt", "otra\n", "Refs #11: otra rama\n\n"+driver.TrailerRun+": 11")
 	gitIn(t, origin, "checkout", "-q", "main")
@@ -193,7 +194,7 @@ func TestReport_AMergeWhoseCommitsGitDoesNotHaveIsUnverified(t *testing.T) {
 	gh.commits[20] = []stats.Commit{{
 		SHA:     "1234567890abcdef1234567890abcdef12345678",
 		Parents: []string{"abcdef1234567890abcdef1234567890abcdef12", "fedcba0987654321fedcba0987654321fedcba09"},
-		Message: "Merge branch 'main' into " + driver.RunBranch(10),
+		Message: "Merge branch 'main' into " + workspace.RunBranch(10),
 	}}
 
 	out := report(t, gh, stats.Options{Dir: dir})

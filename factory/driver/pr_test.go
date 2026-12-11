@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/godoylucase/event-handlers/factory/driver"
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 // prWriterReport is a valid done Report of the PR Writer.
@@ -40,7 +41,7 @@ func runPullRequest(t *testing.T, env *preflightEnv) driver.PullRequest {
 
 // runWorktree is the worktree of the Run under the checkout.
 func runWorktree(env *preflightEnv) string {
-	return filepath.Join(env.repo.dir, ".factory", "issue-42", "worktrees", "run")
+	return layout(env.repo.dir).RunWorktree()
 }
 
 func TestPR_TheDriverWritesThePullRequestAndMarksItReady(t *testing.T) {
@@ -75,7 +76,7 @@ func TestPR_TheDriverWritesThePullRequestAndMarksItReady(t *testing.T) {
 	require.GreaterOrEqual(t, edit, 0, writes)
 	require.Less(t, edit, ready, "edits the pull request before marking it ready")
 
-	gateLog := filepath.Join(env.repo.dir, ".factory", "issue-42", "attempts", "resume-0", "pr", "gate", "factory-gate.log")
+	gateLog := filepath.Join(layout(env.repo.dir).GateDir(prGate(0)), "factory-gate.log")
 	log, err := os.ReadFile(gateLog) //nolint:gosec // the test reads the audit the Driver made
 	require.NoError(t, err, "runs the Gate one last time")
 	require.Contains(t, string(log), "check: verde")
@@ -126,8 +127,8 @@ func TestPR_InvokesThePRWriterWithTheIssueTheFixedPointAndTheBehaviorChanges(t *
 	require.Contains(t, changes, "Config acepta un campo más")
 	require.Contains(t, section(t, inv.Brief, "Falla"), "Ninguna")
 
-	dir := filepath.Join(env.repo.dir, ".factory", "issue-42", "attempts", "resume-0", "pr-pr_writer-1")
-	brief, err := os.ReadFile(filepath.Join(dir, "brief.md")) //nolint:gosec // the test reads the audit it just made
+	dir := layout(env.repo.dir).AttemptDir(attemptOf(driver.StagePR, driver.RolePRWriter, 42, 1, 0))
+	brief, err := os.ReadFile(filepath.Join(dir, workspace.BriefFile)) //nolint:gosec // the test reads the audit it just made
 	require.NoError(t, err)
 	require.Equal(t, inv.Brief, string(brief), "keeps the audit of the PR Writer")
 }

@@ -16,7 +16,7 @@ import (
 
 // lockPath is the lock of the Driver for the issue of env.
 func lockPath(env *preflightEnv) string {
-	return filepath.Join(env.repo.dir, ".factory", "issue-42", "driver.lock")
+	return layout(env.repo.dir).Lock()
 }
 
 // tryLock tries to take the lock at path without waiting, as whoever watches

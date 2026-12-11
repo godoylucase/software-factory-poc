@@ -24,7 +24,7 @@ func (r *run) publishTickets(ctx context.Context) error {
 	bd := r.breakdown
 	if !bd.done {
 		if bd.tickets == nil {
-			path := ticketsPath(r.repoDir, n)
+			path := r.ws.Tickets()
 			return stageStopErr(StagePublication,
 				fmt.Sprintf("la publicación del Breakdown del issue #%d quedó incompleta (sub-issues %s, sin el comentario de publicación) y falta el Breakdown local %s para completarla",
 					n, issueRefs(r.ticketNumbers()), path),

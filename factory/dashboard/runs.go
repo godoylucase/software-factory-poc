@@ -9,13 +9,13 @@ import (
 	"cmp"
 	"context"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/godoylucase/event-handlers/factory/driver"
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 // Status is the status of a Run as .factory/ tells it.
@@ -149,50 +149,33 @@ func rank(r Run) int {
 // readWorktree reads the Runs of the .factory/ of the worktree wt. It is
 // empty if wt has no .factory/ or cannot be read.
 func readWorktree(wt string) []Run {
-	root := filepath.Join(wt, driver.FactoryDir)
-	entries, err := os.ReadDir(root)
+	entries, err := os.ReadDir(workspace.Root(wt))
 	if err != nil {
 		return nil
 	}
 	var runs []Run
 	for _, e := range entries {
-		issue, ok := issueOf(e)
-		if !ok {
+		issue, ok := workspace.IssueOf(e.Name())
+		if !ok || !e.IsDir() {
 			continue
 		}
-		run := readRun(filepath.Join(root, e.Name()), issue)
+		run := readRun(issue, workspace.ForIssue(wt, issue))
 		run.Worktree = wt
 		runs = append(runs, run)
 	}
 	return runs
 }
 
-// issueOf is the issue of a folder issue-<n> of .factory/.
-func issueOf(e os.DirEntry) (int, bool) {
-	if !e.IsDir() {
-		return 0, false
-	}
-	n, ok := strings.CutPrefix(e.Name(), driver.IssueDirPrefix)
-	if !ok {
-		return 0, false
-	}
-	issue, err := strconv.Atoi(n)
-	if err != nil || issue <= 0 || strconv.Itoa(issue) != n {
-		return 0, false
-	}
-	return issue, true
-}
-
-// readRun reads the Run of issue from its folder dir.
-func readRun(dir string, issue int) Run {
+// readRun reads the Run of issue from its folder, named by ws.
+func readRun(issue int, ws workspace.Issue) Run {
 	run := Run{Issue: issue, Status: StatusUnknown}
-	lines := readLog(filepath.Join(dir, driver.LogFile))
+	lines := readLog(ws.Log())
 	if len(lines) > 0 {
 		last := lines[len(lines)-1]
 		run.LastActivity, run.LastEvent = last.time, last.msg
 		run.Status = statusOf(last)
 	}
-	if lockHeld(filepath.Join(dir, driver.LockFile)) {
+	if lockHeld(ws.Lock()) {
 		run.Status = StatusRunning
 	}
 	return run

@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/godoylucase/event-handlers/factory/dashboard"
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 func TestReadRuns_ShowsWhatIsMissingAsUnknown(t *testing.T) {
@@ -16,20 +17,20 @@ func TestReadRuns_ShowsWhatIsMissingAsUnknown(t *testing.T) {
 	tests := map[string]func(t *testing.T, checkout string){
 		"a folder without driver.log": func(t *testing.T, checkout string) {
 			t.Helper()
-			writeAudit(t, checkout, 42, "tickets.json", "{}")
+			writeAudit(t, checkout, 42, workspace.TicketsFile, "{}")
 		},
 		"an empty driver.log": func(t *testing.T, checkout string) {
 			t.Helper()
-			writeAudit(t, checkout, 42, "driver.log", "")
+			writeAudit(t, checkout, 42, workspace.LogFile, "")
 		},
 		"a driver.log of another format": func(t *testing.T, checkout string) {
 			t.Helper()
-			writeAudit(t, checkout, 42, "driver.log", "arranca el Run\nlisto\n")
+			writeAudit(t, checkout, 42, workspace.LogFile, "arranca el Run\nlisto\n")
 		},
 		"a driver.log it cannot read": func(t *testing.T, checkout string) {
 			t.Helper()
 			writeLog(t, checkout, 42, t0, preflightOK, prReady)
-			unreadable(t, filepath.Join(issueDir(checkout, 42), "driver.log"))
+			unreadable(t, workspace.ForIssue(checkout, 42).Log())
 		},
 		"a folder it cannot read": func(t *testing.T, checkout string) {
 			t.Helper()
@@ -58,10 +59,10 @@ func TestReadRuns_SkipsTheLinesItCannotParse(t *testing.T) {
 	t.Parallel()
 	checkout := t.TempDir()
 	writeLog(t, checkout, 42, t0, preflightOK, stopped)
-	path := filepath.Join(issueDir(checkout, 42), "driver.log")
+	path := workspace.ForIssue(checkout, 42).Log()
 	content, err := os.ReadFile(path) //nolint:gosec // a file of the test
 	require.NoError(t, err)
-	writeAudit(t, checkout, 42, "driver.log", "una línea vieja\n"+string(content)+"time=no-es-una-hora level=INFO msg=x\n")
+	writeAudit(t, checkout, 42, workspace.LogFile, "una línea vieja\n"+string(content)+"time=no-es-una-hora level=INFO msg=x\n")
 
 	runs := dashboard.ReadRuns(t.Context(), checkout)
 
@@ -73,7 +74,7 @@ func TestReadRuns_PutsTheRunsWithoutDataBeforeTheFinishedOnes(t *testing.T) {
 	t.Parallel()
 	checkout := t.TempDir()
 	writeLog(t, checkout, 1, t0, preflightOK, prReady)
-	writeAudit(t, checkout, 2, "tickets.json", "{}")
+	writeAudit(t, checkout, 2, workspace.TicketsFile, "{}")
 	writeLog(t, checkout, 3, t0, preflightOK, stopped)
 
 	runs := dashboard.ReadRuns(t.Context(), checkout)
@@ -86,10 +87,10 @@ func TestReadRuns_OnlyListsTheFoldersOfAnIssue(t *testing.T) {
 	t.Parallel()
 	checkout := t.TempDir()
 	writeLog(t, checkout, 42, t0, preflightOK, prReady)
-	require.NoError(t, os.MkdirAll(filepath.Join(checkout, ".factory", "issue-abc"), 0o750))
-	require.NoError(t, os.MkdirAll(filepath.Join(checkout, ".factory", "issue-0"), 0o750))
-	require.NoError(t, os.MkdirAll(filepath.Join(checkout, ".factory", "otra"), 0o750))
-	require.NoError(t, os.WriteFile(filepath.Join(checkout, ".factory", "issue-7"), nil, 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(workspace.Root(checkout), "issue-abc"), 0o750))
+	require.NoError(t, os.MkdirAll(filepath.Join(workspace.Root(checkout), "issue-0"), 0o750))
+	require.NoError(t, os.MkdirAll(filepath.Join(workspace.Root(checkout), "otra"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(workspace.Root(checkout), "issue-7"), nil, 0o600))
 
 	runs := dashboard.ReadRuns(t.Context(), checkout)
 
@@ -107,7 +108,7 @@ func TestReadRuns_IsEmptyWhenItCannotReadDotFactory(t *testing.T) {
 	t.Parallel()
 	checkout := t.TempDir()
 	writeLog(t, checkout, 42, t0, preflightOK, prReady)
-	unreadable(t, filepath.Join(checkout, ".factory"))
+	unreadable(t, workspace.Root(checkout))
 
 	require.Empty(t, dashboard.ReadRuns(t.Context(), checkout))
 }

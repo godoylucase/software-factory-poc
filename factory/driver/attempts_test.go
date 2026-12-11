@@ -72,7 +72,7 @@ func gateFailure(attempt int) []string {
 		"`gate`",
 		"make factory-gate",
 		"test-integration: algo salió mal",
-		filepath.Join(".factory", "issue-42", "attempts", "resume-0", fmt.Sprintf("implementation-%d", attempt), "gate", "factory-gate.log"),
+		filepath.Join(layout("").GateDir(implementation(attempt, 0)), "factory-gate.log"),
 		`"summary": "Agrega feature.go con su test."`,
 	}
 }

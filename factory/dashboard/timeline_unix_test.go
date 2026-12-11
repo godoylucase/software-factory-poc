@@ -6,6 +6,7 @@ import (
 	"html"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/godoylucase/event-handlers/factory/driver"
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 // began is the line of the log that starts an Attempt.
@@ -106,15 +108,39 @@ func twoResumes(t *testing.T, repo string) {
 		ended("pr", "pr_writer", 42, 1, 1, "ok", ""),
 		prReady,
 	)
-	writeAudit(t, repo, 42, "attempts/resume-0/implementation-1/tokens.json", `{"uncached_input":10,"cache_write":90,"cache_read":900,"output":200}`)
-	writeAudit(t, repo, 42, "attempts/resume-0/implementation-2/tokens.json", `null`)
+	writeAudit(t, repo, 42, inAttempt(t, implementation(1, 0), workspace.TokensFile), `{"uncached_input":10,"cache_write":90,"cache_read":900,"output":200}`)
+	writeAudit(t, repo, 42, inAttempt(t, implementation(2, 0), workspace.TokensFile), `null`)
 	// The tokens.json of a previous Driver, with the whole input in input.
-	writeAudit(t, repo, 42, "attempts/resume-0/review-reviewer-1/tokens.json", `{"input":50,"output":20}`)
-	writeAudit(t, repo, 42, "attempts/resume-0/review-reviewer-1/report.json", reviewerReport)
-	writeAudit(t, repo, 42, "attempts/resume-0/review-implementer-1/brief.md", "el Brief")
-	writeAudit(t, repo, 42, "attempts/resume-0/pr/gate/factory-gate.log", "ok")
+	writeAudit(t, repo, 42, inAttempt(t, reviewBy(driver.RoleReviewer), workspace.TokensFile), `{"input":50,"output":20}`)
+	writeAudit(t, repo, 42, inAttempt(t, reviewBy(driver.RoleReviewer), workspace.ReportFile), reviewerReport)
+	writeAudit(t, repo, 42, inAttempt(t, reviewBy(driver.RoleImplementer), workspace.BriefFile), "el Brief")
+	writeAudit(t, repo, 42, inGate(t, prWriter(0, 0), "factory-gate"), "ok")
 	// The tokens.json of a runtime that does not report the cache.
-	writeAudit(t, repo, 42, "attempts/resume-1/pr-pr_writer-1/tokens.json", `{"uncached_input":10,"cache_write":null,"cache_read":null,"output":5}`)
+	writeAudit(t, repo, 42, inAttempt(t, prWriter(1, 1), workspace.TokensFile), `{"uncached_input":10,"cache_write":null,"cache_read":null,"output":5}`)
+}
+
+// reviewBy is the first Attempt of role in the review of issue 42, in the
+// first Resume.
+func reviewBy(role driver.Role) workspace.Attempt {
+	return attemptOf(driver.StageReview, role, 42, 1, 0)
+}
+
+// prWriter is Attempt n of the PR Writer of issue 42 in the Resume resume; n
+// 0 is the final Gate of the PR.
+func prWriter(n, resume int) workspace.Attempt {
+	return attemptOf(driver.StagePR, driver.RolePRWriter, 42, n, resume)
+}
+
+// ticketAttempt is Attempt n of the Implementer of ticket, in the first
+// Resume.
+func ticketAttempt(ticket, n int) workspace.Attempt {
+	return attemptOf(driver.StageImplementation, driver.RoleImplementer, ticket, n, 0)
+}
+
+// integrationAttempt is Attempt n of the Implementer in the integration of
+// ticket, in the first Resume; n 0 is the Gate after its merge.
+func integrationAttempt(ticket, n int) workspace.Attempt {
+	return attemptOf(driver.StageIntegration, driver.RoleImplementer, ticket, n, 0)
 }
 
 func TestHandler_ShowsTheAttemptsOfEveryResumeInOrder(t *testing.T) {
@@ -248,7 +274,7 @@ func TestHandler_ShowsTheTimeAndTheTokensOfTheRunFromTheRunSummary(t *testing.T)
 func TestHandler_ShowsTheTotalOfTheRunAsUnknownWithoutTheRunSummary(t *testing.T) {
 	t.Parallel()
 	repo := newRepo(t)
-	writeAudit(t, repo, 42, "attempts/resume-0/implementation-1/brief.md", "el Brief")
+	writeAudit(t, repo, 42, inAttempt(t, implementation(1, 0), workspace.BriefFile), "el Brief")
 	srv := newServer(t, repo)
 
 	_, body := get(t, srv, "/issues/42", nil)
@@ -268,14 +294,15 @@ func TestHandler_ShowsTheAttemptsOfAnOldFolderWithWhatItCanRead(t *testing.T) {
 	t.Parallel()
 	repo := newRepo(t)
 	writeConfig(t, repo, validConfig)
-	writeAudit(t, repo, 42, "attempts/resume-0/ticket-12-1/brief.md", "el Brief")
-	writeAudit(t, repo, 42, "attempts/resume-0/ticket-11-integration-1/tokens.json", "ilegible")
-	writeAudit(t, repo, 42, "attempts/resume-0/ticket-11-1/tokens.json", `{"input":4,"output":2}`)
-	writeAudit(t, repo, 42, "attempts/resume-0/ticket-11-merge/gate/factory-gate.log", "ok")
-	writeAudit(t, repo, 42, "attempts/resume-0/review-reviewer-1/report.json", "ilegible")
-	writeAudit(t, repo, 42, "attempts/resume-0/review-implementer-1/brief.md", "el Brief")
-	writeAudit(t, repo, 42, "attempts/resume-x/ticket-13-1/brief.md", "no es de un Resume")
-	writeAudit(t, repo, 42, "attempts/resume-0/otra-cosa/brief.md", "no es de un Attempt")
+	writeAudit(t, repo, 42, inAttempt(t, ticketAttempt(12, 1), workspace.BriefFile), "el Brief")
+	writeAudit(t, repo, 42, inAttempt(t, integrationAttempt(11, 1), workspace.TokensFile), "ilegible")
+	writeAudit(t, repo, 42, inAttempt(t, ticketAttempt(11, 1), workspace.TokensFile), `{"input":4,"output":2}`)
+	writeAudit(t, repo, 42, inGate(t, integrationAttempt(11, 0), "factory-gate"), "ok")
+	writeAudit(t, repo, 42, inAttempt(t, reviewBy(driver.RoleReviewer), workspace.ReportFile), "ilegible")
+	writeAudit(t, repo, 42, inAttempt(t, reviewBy(driver.RoleImplementer), workspace.BriefFile), "el Brief")
+	resume := filepath.Dir(inAttempt(t, ticketAttempt(13, 1), ""))
+	writeAudit(t, repo, 42, filepath.Join(filepath.Dir(resume), "resume-x", "ticket-13-1", workspace.BriefFile), "no es de un Resume")
+	writeAudit(t, repo, 42, filepath.Join(resume, "otra-cosa", workspace.BriefFile), "no es de un Attempt")
 	gh := newFakeGitHub()
 	gh.issue(driver.Issue{Number: 42, Labels: ready})
 	gh.comment(42, runSummary(`{"mode":"breakdown","issue":42,"started_at":"2026-12-09T10:00:00Z","attempts":[
@@ -360,10 +387,10 @@ func TestHandler_DrawsEveryPassBetweenAgents(t *testing.T) {
 		began("pr", "pr_writer", 42, 1, 0),
 	)
 	holdLock(t, repo, 42)
-	writeAudit(t, repo, 42, "attempts/resume-0/ticket-11-1/report.json", `{"status":"done","summary":"el primer intento"}`)
-	writeAudit(t, repo, 42, "attempts/resume-0/ticket-11-2/report.json", implementerReport)
-	writeAudit(t, repo, 42, "attempts/resume-0/ticket-11-integration-1/brief.md", "el Brief")
-	writeAudit(t, repo, 42, "attempts/resume-0/pr-pr_writer-1/brief.md",
+	writeAudit(t, repo, 42, inAttempt(t, ticketAttempt(11, 1), workspace.ReportFile), `{"status":"done","summary":"el primer intento"}`)
+	writeAudit(t, repo, 42, inAttempt(t, ticketAttempt(11, 2), workspace.ReportFile), implementerReport)
+	writeAudit(t, repo, 42, inAttempt(t, integrationAttempt(11, 1), workspace.BriefFile), "el Brief")
+	writeAudit(t, repo, 42, inAttempt(t, prWriter(1, 0), workspace.BriefFile),
 		"## Contexto\n\nLos trailers `Behavior-Change:` de los commits del **Run**, leídos por el **Driver**:\n\n"+
 			"- la lista ordena por urgencia\n- el detalle muestra el próximo paso\n\n## Falla\n\nNinguna.\n")
 	srv := newServer(t, repo)
@@ -406,7 +433,7 @@ func TestHandler_SaysWhenThePRWriterGetsNoBehaviorChanges(t *testing.T) {
 	repo := newRepo(t)
 	writeLog(t, repo, 42, t0, preflightOK, began("pr", "pr_writer", 42, 1, 0))
 	holdLock(t, repo, 42)
-	writeAudit(t, repo, 42, "attempts/resume-0/pr-pr_writer-1/brief.md",
+	writeAudit(t, repo, 42, inAttempt(t, prWriter(1, 0), workspace.BriefFile),
 		"Los trailers `Behavior-Change:` de los commits del **Run**, leídos por el **Driver**:\n\nNinguno.\n\n## Falla\n")
 	srv := newServer(t, repo)
 
@@ -452,8 +479,8 @@ func TestHandler_ShowsTheGatesOutsideAnAttemptAndOpensTheirLog(t *testing.T) {
 		outsideGate(driver.MsgGateEnds, "pr", "pr_writer", 42, "outcome", "failed", "target", "check"),
 		stopped,
 	)
-	writeAudit(t, repo, 42, "attempts/resume-0/ticket-15-merge/gate/factory-gate.log", "ok")
-	writeAudit(t, repo, 42, "attempts/resume-0/pr/gate/check.log", "FAIL ./x")
+	writeAudit(t, repo, 42, inGate(t, integrationAttempt(15, 0), "factory-gate"), "ok")
+	writeAudit(t, repo, 42, inGate(t, prWriter(0, 0), "check"), "FAIL ./x")
 	get := getter(t, repo)
 
 	_, body, _ := get("/issues/42")
@@ -490,9 +517,9 @@ func TestHandler_AddsUpTheTokensOfEveryAttemptBeforeTheRunSummaryCatchesUp(t *te
 		began("implementation", "implementer", 42, 2, 1),
 		ended("implementation", "implementer", 42, 2, 1, "ok", ""),
 	)
-	writeAudit(t, repo, 42, "attempts/resume-0/implementation-1/tokens.json", `{"uncached_input":10,"cache_write":90,"cache_read":900,"output":200}`)
-	writeAudit(t, repo, 42, "attempts/resume-1/implementation-2/tokens.json", `{"uncached_input":1,"cache_write":null,"cache_read":null,"output":5}`)
-	writeAudit(t, repo, 42, "attempts/resume-0/pr/gate/factory-gate.log", "ok")
+	writeAudit(t, repo, 42, inAttempt(t, implementation(1, 0), workspace.TokensFile), `{"uncached_input":10,"cache_write":90,"cache_read":900,"output":200}`)
+	writeAudit(t, repo, 42, inAttempt(t, implementation(2, 1), workspace.TokensFile), `{"uncached_input":1,"cache_write":null,"cache_read":null,"output":5}`)
+	writeAudit(t, repo, 42, inGate(t, prWriter(0, 0), "factory-gate"), "ok")
 	gh := newFakeGitHub()
 	gh.issue(driver.Issue{Number: 42, Labels: ready})
 	// The Run Summary of the first start: the second one has not left yet.
@@ -510,7 +537,7 @@ func TestHandler_AddsUpTheTokensOfEveryAttemptBeforeTheRunSummaryCatchesUp(t *te
 func TestHandler_ShowsTheTokensOfTheRunWithoutTheRunSummary(t *testing.T) {
 	t.Parallel()
 	repo := newRepo(t)
-	writeAudit(t, repo, 42, "attempts/resume-0/implementation-1/tokens.json", `{"input":7,"output":3}`)
+	writeAudit(t, repo, 42, inAttempt(t, implementation(1, 0), workspace.TokensFile), `{"input":7,"output":3}`)
 	srv := newServer(t, repo)
 
 	_, body := get(t, srv, "/issues/42", nil)

@@ -16,6 +16,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 // attemptPath is the page of the first Attempt of the Implementer of a Direct
@@ -84,14 +86,22 @@ func getter(t *testing.T, repo string) func(path string) (int, string, http.Head
 func directRun(t *testing.T, repo string) {
 	t.Helper()
 	writeLog(t, repo, 42, t0, preflightOK, attemptOn)
-	require.NoError(t, os.MkdirAll(filepath.Join(issueDir(repo, 42), "attempts/resume-0/implementation-1"), 0o750))
+	require.NoError(t, os.MkdirAll(filepath.Join(issueDir(repo, 42), firstAttempt(t, "")), 0o750))
+}
+
+// firstAttempt is the file name in the folder of the first Attempt of the
+// Implementer of a Direct Run of issue 42, in its first Resume, relative to
+// the folder of the issue; with name empty, the folder itself.
+func firstAttempt(t *testing.T, name string) string {
+	t.Helper()
+	return inAttempt(t, implementation(1, 0), name)
 }
 
 func TestHandler_TranscriptShowsTextsToolsAndThinkingApart(t *testing.T) {
 	t.Parallel()
 	repo := newRepo(t)
 	directRun(t, repo)
-	writeAudit(t, repo, 42, "attempts/resume-0/implementation-1/events.jsonl",
+	writeAudit(t, repo, 42, firstAttempt(t, workspace.TranscriptFile),
 		events(initEvent, thinkingEvent, textEvent, toolEvent, resultEvent, `no es JSON`, reportEvent))
 
 	got, _ := pull(t, getter(t, repo), 0)
@@ -107,7 +117,7 @@ func TestHandler_TranscriptFoldsEveryToolAndHidesTheThinking(t *testing.T) {
 	t.Parallel()
 	repo := newRepo(t)
 	directRun(t, repo)
-	writeAudit(t, repo, 42, "attempts/resume-0/implementation-1/events.jsonl", events(thinkingEvent, toolEvent, resultEvent))
+	writeAudit(t, repo, 42, firstAttempt(t, workspace.TranscriptFile), events(thinkingEvent, toolEvent, resultEvent))
 	get := getter(t, repo)
 
 	_, body, _ := get(attemptPath + "/transcript?from=0")
@@ -123,8 +133,8 @@ func TestHandler_TranscriptAddsALineWrittenAfterTheFirstRead(t *testing.T) {
 	t.Parallel()
 	repo := newRepo(t)
 	directRun(t, repo)
-	path := filepath.Join(issueDir(repo, 42), "attempts/resume-0/implementation-1/events.jsonl")
-	writeAudit(t, repo, 42, "attempts/resume-0/implementation-1/events.jsonl", events(textEvent))
+	path := filepath.Join(issueDir(repo, 42), firstAttempt(t, workspace.TranscriptFile))
+	writeAudit(t, repo, 42, firstAttempt(t, workspace.TranscriptFile), events(textEvent))
 	get := getter(t, repo)
 
 	first, next := pull(t, get, 0)
@@ -150,11 +160,11 @@ func TestHandler_TranscriptPutsAResultOfAnEarlierReadWithItsTool(t *testing.T) {
 	t.Parallel()
 	repo := newRepo(t)
 	directRun(t, repo)
-	writeAudit(t, repo, 42, "attempts/resume-0/implementation-1/events.jsonl", events(toolEvent))
+	writeAudit(t, repo, 42, firstAttempt(t, workspace.TranscriptFile), events(toolEvent))
 	get := getter(t, repo)
 
 	_, next := pull(t, get, 0)
-	writeAudit(t, repo, 42, "attempts/resume-0/implementation-1/events.jsonl", events(toolEvent, resultEvent))
+	writeAudit(t, repo, 42, firstAttempt(t, workspace.TranscriptFile), events(toolEvent, resultEvent))
 	_, body, _ := get(attemptPath + "/transcript?from=" + strconv.FormatInt(next, 10))
 
 	require.Regexp(t, `class="tool-result"[^>]* data-tool-id="t1"`, body, "the page moves the result into the tool of the same id")
@@ -173,7 +183,7 @@ func TestHandler_TranscriptOfAlmostOneMegabyteOpensInPieces(t *testing.T) {
 	}
 	require.Greater(t, b.Len(), 900*1024)
 	require.Less(t, b.Len(), 1024*1024)
-	writeAudit(t, repo, 42, "attempts/resume-0/implementation-1/events.jsonl", b.String())
+	writeAudit(t, repo, 42, firstAttempt(t, workspace.TranscriptFile), b.String())
 	get := getter(t, repo)
 
 	_, page, _ := get(attemptPath)
@@ -227,11 +237,10 @@ func TestHandler_AttemptShowsItsBriefReportGateAndTranscript(t *testing.T) {
 	t.Parallel()
 	repo := newRepo(t)
 	directRun(t, repo)
-	dir := "attempts/resume-0/implementation-1/"
-	writeAudit(t, repo, 42, dir+"brief.md", "# Brief\n\nhacé <esto>")
-	writeAudit(t, repo, 42, dir+"report.json", `{"status":"done","summary":"hice X","behavior_changes":[{"description":"cambia Y"}],"open_questions":[]}`)
-	writeAudit(t, repo, 42, dir+"gate/factory-gate.log", "go test ./...\nok")
-	writeAudit(t, repo, 42, dir+"events.jsonl", events(textEvent))
+	writeAudit(t, repo, 42, firstAttempt(t, workspace.BriefFile), "# Brief\n\nhacé <esto>")
+	writeAudit(t, repo, 42, firstAttempt(t, workspace.ReportFile), `{"status":"done","summary":"hice X","behavior_changes":[{"description":"cambia Y"}],"open_questions":[]}`)
+	writeAudit(t, repo, 42, inGate(t, implementation(1, 0), "factory-gate"), "go test ./...\nok")
+	writeAudit(t, repo, 42, firstAttempt(t, workspace.TranscriptFile), events(textEvent))
 
 	status, page, _ := getter(t, repo)(attemptPath)
 
@@ -265,7 +274,7 @@ func TestHandler_AttemptShowsAReportThatIsNotJSONAsItIs(t *testing.T) {
 	t.Parallel()
 	repo := newRepo(t)
 	directRun(t, repo)
-	writeAudit(t, repo, 42, "attempts/resume-0/implementation-1/report.json", "no es JSON")
+	writeAudit(t, repo, 42, firstAttempt(t, workspace.ReportFile), "no es JSON")
 
 	_, page, _ := getter(t, repo)(attemptPath)
 

@@ -3,7 +3,6 @@ package driver
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"strings"
 )
 
@@ -15,7 +14,7 @@ import (
 // Run.
 func (r *run) implement(ctx context.Context, worktree string) (PullRequest, string, error) {
 	var report implementerReport
-	worktree, err := r.runAttempts(ctx, r.implementerRound(StageImplementation, string(StageImplementation), r.base, nil, nil, &report), worktree)
+	worktree, err := r.runAttempts(ctx, r.implementerRound(StageImplementation, r.base, nil, nil, &report), worktree)
 	if err != nil {
 		return PullRequest{}, "", err
 	}
@@ -28,11 +27,10 @@ func (r *run) implement(ctx context.Context, worktree string) (PullRequest, stri
 // Findings in the review, which are its initial Falla (nil without one). Its
 // worktree is recreated from start, and its Attempts decode the Report into
 // report.
-func (r *run) implementerRound(stage Stage, audit, start string, ticket *Issue, initial *fault, report *implementerReport) attemptRound {
+func (r *run) implementerRound(stage Stage, start string, ticket *Issue, initial *fault, report *implementerReport) attemptRound {
 	return attemptRound{
 		stage:   stage,
 		role:    RoleImplementer,
-		audit:   audit,
 		ticket:  ticket,
 		initial: initial,
 		kind:    &implementerAttempt{r: r, stage: stage, ticket: ticket, start: start, rep: report},
@@ -92,7 +90,7 @@ func (k *implementerAttempt) ask(ctx context.Context, a attempt) (attemptResult,
 // runGate runs the Gate of the ticket on the worktree of Attempt a, which
 // fails with it red.
 func (k *implementerAttempt) runGate(ctx context.Context, a attempt) (attemptResult, error) {
-	gate, err := k.r.gate(ctx, k.r.attemptAttrs(a.round, a.n), a.worktree, filepath.Join(a.dir, GateDir))
+	gate, err := k.r.gate(ctx, k.r.attemptAttrs(a.round, a.n), a.worktree, k.r.ws.GateDir(k.r.audit(a.round, a.n)))
 	if err != nil {
 		return attemptResult{}, attemptErr(k.stage, a.n, "%v", err)
 	}

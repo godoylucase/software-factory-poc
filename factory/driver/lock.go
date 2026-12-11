@@ -7,11 +7,10 @@ import (
 	"path/filepath"
 )
 
-// holdLock takes the lock of issueDir for the whole Run and returns what lets
-// it go. The lock is never a Gate: if it cannot be taken, it warns in log and
+// holdLock takes the lock at path for the whole Run and returns what lets it
+// go. The lock is never a Gate: if it cannot be taken, it warns in log and
 // the Run goes on the same.
-func holdLock(ctx context.Context, log *runLog, issueDir string) (release func()) {
-	path := filepath.Join(issueDir, LockFile)
+func holdLock(ctx context.Context, log *runLog, path string) (release func()) {
 	release, err := takeLock(path)
 	if err != nil {
 		log.WarnContext(ctx, fmt.Sprintf("no se pudo tomar %s (%v): el Run sigue igual, pero no se ve vivo desde .factory/", path, err))

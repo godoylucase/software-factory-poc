@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/godoylucase/event-handlers/factory/roles"
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 // attemptOutcome is how an Attempt ended, as the Run Summary records it.
@@ -49,9 +50,6 @@ const (
 type attemptRound struct {
 	stage Stage
 	role  Role
-	// audit is the prefix of the folders of its Attempts under
-	// .factory/issue-<n>/attempts/.
-	audit string
 	// ticket is the sub-issue the round works on in a Run with a Breakdown;
 	// nil in a Direct Run and in the review and PR Stages, whose ticket is
 	// the issue of the Run.
@@ -147,6 +145,18 @@ func (r *run) attemptAttrs(round attemptRound, n int) []any {
 	}
 }
 
+// audit names Attempt n of round, 0 for a Gate outside an Attempt, for its
+// folders in workspace: with the same attributes as its lines of the log.
+func (r *run) audit(round attemptRound, n int) workspace.Attempt {
+	return workspace.Attempt{
+		Stage:  string(round.stage),
+		Role:   string(round.role),
+		Ticket: r.ticketOf(round),
+		N:      n,
+		Resume: r.resume,
+	}
+}
+
 // ticketOf is the number of the ticket of round: its sub-issue in a Run with
 // a Breakdown, or else the issue of the Run.
 func (r *run) ticketOf(round attemptRound) int {
@@ -228,7 +238,7 @@ func (r *run) runAttempt(ctx context.Context, round attemptRound, worktree strin
 	if err != nil {
 		return nil, stageErr(round.stage, "%v", err)
 	}
-	dir := filepath.Join(r.attemptsDir(), fmt.Sprintf("%s-%d", round.audit, n))
+	dir := r.ws.AttemptDir(r.audit(round, n))
 	r.log.InfoContext(ctx, MsgAttemptStarts, r.attemptAttrs(round, n)...)
 	inv, err := r.invoke(ctx, round, n, dir, worktree, brief, def.Schema)
 	var res attemptResult
@@ -269,7 +279,7 @@ func (r *run) classify(ctx context.Context, a attempt, schema []byte) (attemptRe
 		return res, r.runtimeFailed(stage, n, res.failure.detail(), a.worktree)
 	}
 	if err := validateReport(schema, a.invoked.report, a.round.kind.report()); err != nil {
-		return a.fail(fault{kind: faultSchema, err: err, reportPath: filepath.Join(a.dir, ReportFile)}), nil
+		return a.fail(fault{kind: faultSchema, err: err, reportPath: filepath.Join(a.dir, workspace.ReportFile)}), nil
 	}
 	var env envelope
 	if err := json.Unmarshal(a.invoked.report, &env); err != nil {
@@ -385,7 +395,7 @@ func (r *run) invoke(ctx context.Context, round attemptRound, n int, dir, worktr
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return invoked{}, stageErr(stage, "no se pudo crear %s: %v", dir, err)
 	}
-	if err := writeAudit(dir, BriefFile, []byte(brief)); err != nil {
+	if err := writeAudit(dir, workspace.BriefFile, []byte(brief)); err != nil {
 		return invoked{}, err
 	}
 	before, err := headOf(ctx, worktree)
@@ -393,7 +403,7 @@ func (r *run) invoke(ctx context.Context, round attemptRound, n int, dir, worktr
 		return invoked{}, attemptErr(stage, n, "%v", err)
 	}
 	settings := r.cfg.Role(role, r.runtimeName)
-	tr := openTranscript(filepath.Join(dir, TranscriptFile))
+	tr := openTranscript(filepath.Join(dir, workspace.TranscriptFile))
 	attemptCtx, cancel := context.WithTimeout(ctx, settings.Timeout)
 	res, invokeErr := r.runtime.Invoke(attemptCtx, Invocation{
 		Role:       role,
@@ -424,11 +434,11 @@ func (r *run) invoke(ctx context.Context, round attemptRound, n int, dir, worktr
 	if err != nil {
 		return invoked{}, err
 	}
-	if err := writeAudit(dir, TokensFile, tokens); err != nil {
+	if err := writeAudit(dir, workspace.TokensFile, tokens); err != nil {
 		return invoked{}, err
 	}
 	if res.Report != nil {
-		if err := writeAudit(dir, ReportFile, res.Report); err != nil {
+		if err := writeAudit(dir, workspace.ReportFile, res.Report); err != nil {
 			return invoked{}, err
 		}
 	}

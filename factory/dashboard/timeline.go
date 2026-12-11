@@ -7,13 +7,13 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/godoylucase/event-handlers/factory/driver"
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 // Timeline is the timeline of a Run: its Resumes, with their Attempts and the
@@ -174,21 +174,10 @@ type attemptRow struct {
 	hasEnd, hasData bool
 }
 
-// attemptFolder matches the folder of an Attempt under attempts/resume-<r>/,
-// as the Driver names it.
-//
-// The folders of the Gates that run outside an Attempt are
-// driver.MergeGateFolder and driver.PRGateFolder: their Attempt is 0, as in
-// the lines of the log of those Gates.
-var attemptFolder = regexp.MustCompile(`^(?:(implementation)|ticket-([0-9]+)(-integration)?|(review|pr)-(implementer|reviewer|pr_writer))-([0-9]+)$`)
-
-// resumeFolder matches the folder of a Resume under attempts/.
-var resumeFolder = regexp.MustCompile(`^resume-(0|[1-9][0-9]*)$`)
-
-// buildTimeline is the timeline of the Run of issue, from its folder dir (empty
-// if it has none), the lines of its log, the Run Summary (nil if unknown),
-// and whether its Driver is alive.
-func buildTimeline(dir string, issue int, lines []logLine, summary *summaryData, alive bool) Timeline {
+// buildTimeline is the timeline of the Run of issue, from the folder of its
+// Resumes attempts (empty if it has none), the lines of its log, the Run
+// Summary (nil if unknown), and whether its Driver is alive.
+func buildTimeline(attempts string, issue int, lines []logLine, summary *summaryData, alive bool) Timeline {
 	rows := map[attemptKey]*attemptRow{}
 	row := func(k attemptKey) *attemptRow {
 		r, ok := rows[k]
@@ -198,8 +187,8 @@ func buildTimeline(dir string, issue int, lines []logLine, summary *summaryData,
 		}
 		return r
 	}
-	if dir != "" {
-		readAttemptFolders(filepath.Join(dir, driver.AttemptsDir), issue, row)
+	if attempts != "" {
+		readAttemptFolders(attempts, issue, row)
 	}
 	for i, l := range lines {
 		gate := l.msg == driver.MsgGateStarts || l.msg == driver.MsgGateEnds
@@ -255,12 +244,8 @@ func readAttemptFolders(attempts string, issue int, row func(attemptKey) *attemp
 		return
 	}
 	for _, re := range resumes {
-		m := resumeFolder.FindStringSubmatch(re.Name())
-		if m == nil || !re.IsDir() {
-			continue
-		}
-		resume, err := strconv.Atoi(m[1])
-		if err != nil {
+		resume, ok := workspace.ResumeOf(re.Name())
+		if !ok || !re.IsDir() {
 			continue
 		}
 		entries, err := os.ReadDir(filepath.Join(attempts, re.Name()))
@@ -280,45 +265,15 @@ func readAttemptFolders(attempts string, issue int, row func(attemptKey) *attemp
 	}
 }
 
-// mergeGateFolder matches driver.MergeGateFolder.
-var mergeGateFolder = regexp.MustCompile(`^ticket-([0-9]+)-merge$`)
-
-// folderKey is the Attempt of the folder name, without its Resume: a folder of
-// a Gate outside an Attempt is its Attempt 0.
+// folderKey is the Attempt of the folder name of a Resume of the Run of
+// issue, without its Resume: a folder of a Gate outside an Attempt is its
+// Attempt 0, as in the lines of the log of those Gates.
 func folderKey(name string, issue int) (attemptKey, bool) {
-	if name == driver.PRGateFolder {
-		return attemptKey{ticket: issue, stage: string(driver.StagePR), role: string(driver.RolePRWriter)}, true
-	}
-	if m := mergeGateFolder.FindStringSubmatch(name); m != nil {
-		t, err := strconv.Atoi(m[1])
-		if err != nil || name != driver.MergeGateFolder(t) {
-			return attemptKey{}, false
-		}
-		return attemptKey{ticket: t, stage: string(driver.StageIntegration), role: string(driver.RoleImplementer)}, true
-	}
-	m := attemptFolder.FindStringSubmatch(name)
-	if m == nil {
+	a, ok := workspace.AttemptOf(name, issue)
+	if !ok {
 		return attemptKey{}, false
 	}
-	n, err := strconv.Atoi(m[6])
-	if err != nil {
-		return attemptKey{}, false
-	}
-	k := attemptKey{ticket: issue, attempt: n, role: string(driver.RoleImplementer), stage: string(driver.StageImplementation)}
-	switch {
-	case m[2] != "":
-		t, err := strconv.Atoi(m[2])
-		if err != nil {
-			return attemptKey{}, false
-		}
-		k.ticket = t
-		if m[3] != "" {
-			k.stage = string(driver.StageIntegration)
-		}
-	case m[4] != "":
-		k.stage, k.role = m[4], m[5]
-	}
-	return k, true
+	return attemptKey{stage: a.Stage, role: a.Role, ticket: a.Ticket, attempt: a.N}, true
 }
 
 // keyOf is the Attempt the attributes of a line of the log name.
@@ -458,7 +413,7 @@ func reportHandoff(from, to *attemptRow, key string) *Handoff {
 	if from.dir == "" {
 		return h
 	}
-	raw, err := os.ReadFile(filepath.Join(from.dir, driver.ReportFile))
+	raw, err := os.ReadFile(filepath.Join(from.dir, workspace.ReportFile))
 	if err != nil || len(strings.TrimSpace(string(raw))) == 0 {
 		return h
 	}
@@ -489,7 +444,7 @@ func changesHandoff(to *attemptRow) *Handoff {
 	if to.dir == "" {
 		return h
 	}
-	raw, err := os.ReadFile(filepath.Join(to.dir, driver.BriefFile))
+	raw, err := os.ReadFile(filepath.Join(to.dir, workspace.BriefFile))
 	if err != nil {
 		return h
 	}
@@ -558,7 +513,7 @@ func reportFindings(dir string) ([]Finding, bool) {
 	if dir == "" {
 		return nil, false
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, driver.ReportFile)) //nolint:gosec // a file of the .factory/ the Dashboard shows
+	raw, err := os.ReadFile(filepath.Join(dir, workspace.ReportFile)) //nolint:gosec // a file of the .factory/ the Dashboard shows
 	if err != nil {
 		return nil, false
 	}
@@ -638,7 +593,7 @@ func readTokens(dir string) *driver.TokenCounts {
 	if dir == "" {
 		return nil
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, driver.TokensFile)) //nolint:gosec // a file of the .factory/ the Dashboard shows
+	raw, err := os.ReadFile(filepath.Join(dir, workspace.TokensFile)) //nolint:gosec // a file of the .factory/ the Dashboard shows
 	if err != nil {
 		return nil
 	}

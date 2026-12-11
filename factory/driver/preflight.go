@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -10,6 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 // readyLabel is the label an issue needs to start a Run.
@@ -34,6 +37,10 @@ type runSetup struct {
 	base string
 	// breakdown is the Breakdown of the issue; nil for a Direct Run.
 	breakdown *breakdown
+	// ws names what the Run leaves in the checkout.
+	ws workspace.Issue
+	// worktrees creates and removes the worktrees of the Run.
+	worktrees *worktrees
 }
 
 // preflight decides whether the Run of opts.Issue can start. It fails closed
@@ -83,11 +90,15 @@ func preflight(ctx context.Context, opts Options, log *runLog) (runSetup, error)
 		return runSetup{}, err
 	}
 
-	base, err := checkBase(ctx, opts, cfg, env.ready, log)
+	wt := newWorktrees(opts.RepoDir, opts.Issue)
+	base, err := checkBase(ctx, opts, cfg, env.ready, wt, log)
 	if err != nil {
 		return runSetup{}, err
 	}
-	return runSetup{cfg: cfg, github: gh, runtime: env.ready[runtime], runtimeName: runtime, issue: issue, base: base, breakdown: bd}, nil
+	return runSetup{
+		cfg: cfg, github: gh, runtime: env.ready[runtime], runtimeName: runtime, issue: issue, base: base, breakdown: bd,
+		ws: wt.ws, worktrees: wt,
+	}, nil
 }
 
 // findBreakdown returns the Breakdown of issue: its local Breakdown, if there
@@ -101,7 +112,7 @@ func findBreakdown(ctx context.Context, gh GitHub, repoDir string, issue int) (*
 	if err != nil {
 		return nil, preflightErr("no se pudieron leer los sub-issues del issue #%d: %v", issue, err)
 	}
-	path := ticketsPath(repoDir, issue)
+	path := workspace.ForIssue(repoDir, issue).Tickets()
 	tickets, found, err := loadTickets(path)
 	if err != nil {
 		return nil, preflightErr("el Breakdown local %s es inválido: %v. Corregilo (o volvé a correr /to-tickets %d) y volvé a correr", path, err, issue)
@@ -128,26 +139,22 @@ func findBreakdown(ctx context.Context, gh GitHub, repoDir string, issue int) (*
 // whose executable the half of the environment found, and then the Gate of
 // the ticket. The contract is checked on the base, which is what the Atomic
 // Agents read, with the config of the checkout. It returns the base.
-func checkBase(ctx context.Context, opts Options, cfg Config, runtimes map[RuntimeName]Runtime, log *runLog) (string, error) {
-	repoDir, issue, gate := opts.RepoDir, opts.Issue, cfg.Gate
+func checkBase(ctx context.Context, opts Options, cfg Config, runtimes map[RuntimeName]Runtime, wt *worktrees, log *runLog) (string, error) {
+	repoDir, gate := opts.RepoDir, cfg.Gate
 	if err := git(ctx, repoDir, "fetch", "--quiet", "--prune", "origin"); err != nil {
 		return "", preflightErr("no se pudo hacer git fetch de origin: %v", err)
 	}
 	base := cfg.baseRef()
-	runBranch := fmt.Sprintf("origin/factory/issue-%d", issue)
+	runBranch := "origin/" + wt.ws.Branch()
 	if err := git(ctx, repoDir, "rev-parse", "--verify", "--quiet", "refs/remotes/"+runBranch); err == nil {
 		base = runBranch
 	}
 
-	issueDir := IssueDir(repoDir, issue)
-	worktree := filepath.Join(issueDir, "worktrees", "preflight")
-	if err := removeWorktree(ctx, repoDir, worktree); err != nil {
-		return "", preflightErr("no se pudo limpiar el worktree del preflight %s: %v", worktree, err)
+	worktree, cleanup, err := wt.Preflight(ctx, base)
+	if err != nil {
+		return "", preflightWorktreeErr(base, err)
 	}
-	if err := git(ctx, repoDir, "worktree", "add", "--quiet", "--detach", worktree, base); err != nil {
-		return "", preflightErr("no se pudo crear el worktree del preflight sobre %s: %v", base, err)
-	}
-	defer func() { _ = removeWorktree(context.WithoutCancel(ctx), repoDir, worktree) }()
+	defer cleanup()
 
 	checkup := checkDirectory(ctx, worktree, cfg, runtimes).all()
 	for _, w := range checkup.Warnings {
@@ -162,7 +169,7 @@ func checkBase(ctx context.Context, opts Options, cfg Config, runtimes map[Runti
 	// The preflight runs before the Run Summary says the Resume of this
 	// invocation: its logs go to the first folder of preflight/ no other
 	// start took.
-	logDir := func(n int) string { return filepath.Join(issueDir, "preflight", strconv.Itoa(n)) }
+	logDir := wt.ws.PreflightGateDir
 	failure, err := runGate(ctx, worktree, gate, logDir(firstFree(1, logDir)))
 	if err != nil {
 		return "", preflightErr("%v", err)
@@ -172,6 +179,20 @@ func checkBase(ctx context.Context, opts Options, cfg Config, runtimes map[Runti
 			base, failure.target, failure.err, failure.logPath, failure.tail)
 	}
 	return base, nil
+}
+
+// preflightWorktreeErr is the error of the preflight for err, a failure of
+// the worktree of the preflight on base.
+func preflightWorktreeErr(base string, err error) error {
+	e, ok := errors.AsType[*worktreeError](err)
+	switch {
+	case !ok:
+		return preflightErr("%v", err)
+	case e.add:
+		return preflightErr("no se pudo crear el worktree del preflight sobre %s: %v", base, e.err)
+	default:
+		return preflightErr("no se pudo limpiar el worktree del preflight %s: %v", e.path, e.err)
+	}
 }
 
 // absolutePath matches what looks like an absolute path: a slash and two
@@ -204,7 +225,7 @@ func checkOutsidePaths(repoDir string, issue Issue, bd *breakdown) error {
 	if bd != nil {
 		for _, t := range bd.tickets {
 			if _, ok := bd.published[t.ID]; !ok {
-				docs = append(docs, doc{fmt.Sprintf("el ticket %q de %s", t.ID, TicketsFile), t.Body})
+				docs = append(docs, doc{fmt.Sprintf("el ticket %q de %s", t.ID, workspace.TicketsFile), t.Body})
 			}
 		}
 		subs := slices.Collect(maps.Values(bd.published))

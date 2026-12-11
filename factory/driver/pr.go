@@ -3,7 +3,6 @@ package driver
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 )
 
 // prWriterReport is the Report of the PR Writer, once validated.
@@ -38,7 +37,7 @@ func (r *run) finishPullRequest(ctx context.Context, worktree string, pr PullReq
 		return err
 	}
 
-	gate, err := r.gate(ctx, r.outsideAttemptAttrs(StagePR, RolePRWriter, nil), worktree, filepath.Join(r.attemptsDir(), PRGateFolder, GateDir))
+	gate, err := r.gateOutsideAttempt(ctx, StagePR, RolePRWriter, nil, worktree)
 	if err != nil {
 		return stageErr(StagePR, "%v", err)
 	}
@@ -51,7 +50,7 @@ func (r *run) finishPullRequest(ctx context.Context, worktree string, pr PullReq
 			fmt.Sprintf("el PR %s queda en draft y el worktree %s para auditar; arreglá la rama y volvé a correr `make factory ISSUE=%d`",
 				pr.URL, worktree, r.issue.Number)))
 	}
-	if err := removeWorktree(ctx, r.repoDir, worktree); err != nil {
+	if err := r.worktrees.RemoveRun(ctx); err != nil {
 		return stageErr(StagePR, "el PR %s quedó listo, pero no se pudo borrar el worktree %s: %v", pr.URL, worktree, err)
 	}
 	return nil

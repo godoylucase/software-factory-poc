@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/godoylucase/event-handlers/factory/driver"
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 // held is attempt waiting, before it touches the worktree, until the test
@@ -737,8 +738,8 @@ func TestBrief_TheFailureConflictCarriesTheFilesAndTheSHAsOfBothSides(t *testing
 	require.Contains(t, section(t, briefs[0], "Attempt"), "1 de 2", "the Attempts of the integration")
 	first := section(t, briefs[0], "Falla")
 	require.Contains(t, first, "`shared.go`", "the files in conflict")
-	require.Contains(t, first, "`factory/issue-42`: `"+tip+"`", "the SHA of the integration branch")
-	require.Contains(t, first, "`factory/ticket-101`: `"+ticketHead+"`", "the SHA of the branch of the ticket")
+	require.Contains(t, first, "`"+runBranch+"`: `"+tip+"`", "the SHA of the integration branch")
+	require.Contains(t, first, "`"+workspace.TicketBranch(101)+"`: `"+ticketHead+"`", "the SHA of the branch of the ticket")
 	require.Contains(t, first, "Report del Attempt anterior", "the previous Report")
 	require.Contains(t, first, "Hace el ticket a.")
 	require.Contains(t, first, "git add")
@@ -758,14 +759,14 @@ func TestBrief_TheFailureGateAfterTheMergeCarriesTheLog(t *testing.T) {
 
 	tests := []struct {
 		name string
-		// taken are the folders of attempts/ of earlier invocations that the
-		// Run Summary does not know about.
-		taken []string
-		// wantResume is the folder of attempts/ of this invocation.
-		wantResume string
+		// taken are the Resumes of earlier invocations whose folders the Run
+		// Summary does not know about.
+		taken []int
+		// wantResume is the Resume of this invocation.
+		wantResume int
 	}{
-		{name: "in the first invocation", wantResume: "resume-0"},
-		{name: "in a Resume", taken: []string{"resume-0"}, wantResume: "resume-1"},
+		{name: "in the first invocation", wantResume: 0},
+		{name: "in a Resume", taken: []int{0}, wantResume: 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -775,9 +776,9 @@ func TestBrief_TheFailureGateAfterTheMergeCarriesTheLog(t *testing.T) {
 				env := newPreflightEnv(t)
 				env.setConcurrency(t, 2)
 				writeTickets(t, env, ticketsJSON(ticket("a"), ticket("b")))
-				attempts := filepath.Join(env.repo.dir, ".factory", "issue-42", "attempts")
-				for _, dir := range tt.taken {
-					require.NoError(t, os.MkdirAll(filepath.Join(attempts, dir), 0o750))
+				ws := layout(env.repo.dir)
+				for _, resume := range tt.taken {
+					require.NoError(t, os.MkdirAll(ws.ResumeDir(resume), 0o750))
 				}
 				a, b := make(chan struct{}), make(chan struct{})
 				env.runtime.scriptTicket(101,
@@ -790,7 +791,8 @@ func TestBrief_TheFailureGateAfterTheMergeCarriesTheLog(t *testing.T) {
 				invs := env.runtime.received(driver.RoleImplementer)
 				require.Len(t, invs, 3)
 				brief = invs[2].Brief
-				logPath = filepath.Join(attempts, tt.wantResume, "ticket-101-merge", "gate", "factory-gate.log")
+				mergeGate := attemptOf(driver.StageIntegration, driver.RoleImplementer, 101, 0, tt.wantResume)
+				logPath = filepath.Join(ws.GateDir(mergeGate), "factory-gate.log")
 				data, err := os.ReadFile(logPath) //nolint:gosec // the test reads the audit the Driver made
 				require.NoError(t, err, "keeps the log of the Gate after the merge in the folder of the invocation")
 				log = string(data)

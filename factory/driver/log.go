@@ -18,11 +18,10 @@ type runLog struct {
 	file *os.File
 }
 
-// openLog opens the log of the Run of issue on out, appending to driver.log
-// of issueDir.
-func openLog(ctx context.Context, out io.Writer, issueDir string) *runLog {
+// openLog opens the log of the Run of issue on out, appending to the
+// driver.log at path.
+func openLog(ctx context.Context, out io.Writer, path string) *runLog {
 	terminal := slog.New(slog.NewTextHandler(out, nil))
-	path := filepath.Join(issueDir, LogFile)
 	file, err := openLogFile(path)
 	if err != nil {
 		terminal.WarnContext(ctx, fmt.Sprintf("no se pudo abrir %s (%v): el log sigue solo en la terminal y el Run sigue igual", path, err))

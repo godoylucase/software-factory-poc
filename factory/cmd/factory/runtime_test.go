@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 // runtimeConfig is a valid config whose gh and claude are the executables in
@@ -87,7 +89,7 @@ func TestFactory_LogsAFailedPreflightOnTheTerminalAndInDriverLog(t *testing.T) {
 
 	out := runFactoryIn(t, dir, "")
 
-	log, err := os.ReadFile(filepath.Join(dir, ".factory", "issue-42", "driver.log")) //nolint:gosec // the test chooses the path
+	log, err := os.ReadFile(workspace.ForIssue(dir, 42).Log())
 	require.NoError(t, err)
 	for name, text := range map[string]string{"terminal": out, "driver.log": string(log)} {
 		require.Equal(t, 1, strings.Count(text, "`gh` no está autenticado"), "%s says it once:\n%s", name, text)

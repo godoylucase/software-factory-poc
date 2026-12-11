@@ -4,13 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/godoylucase/event-handlers/factory/driver"
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 // testTicket is a ticket of a local Breakdown.
@@ -41,9 +41,9 @@ func ticketsJSON(tickets ...testTicket) string {
 // writeTickets writes content as the local Breakdown of the issue of env.
 func writeTickets(t *testing.T, env *preflightEnv, content string) {
 	t.Helper()
-	dir := filepath.Join(env.repo.dir, ".factory", "issue-42")
-	require.NoError(t, os.MkdirAll(dir, 0o750))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "tickets.json"), []byte(content), 0o600))
+	ws := layout(env.repo.dir)
+	require.NoError(t, os.MkdirAll(ws.Dir(), 0o750))
+	require.NoError(t, os.WriteFile(ws.Tickets(), []byte(content), 0o600))
 }
 
 // breakdownTickets is the Breakdown of the publication tests: a has no
@@ -203,14 +203,14 @@ func TestPublication_CutHalfWayWithoutTheLocalBreakdown(t *testing.T) {
 	env.github.createErr = errors.New("HTTP 502")
 	require.ErrorContains(t, driver.Run(t.Context(), env.opts), "HTTP 502")
 	env.github.createErr = nil
-	require.NoError(t, os.RemoveAll(filepath.Join(env.repo.dir, ".factory")))
+	require.NoError(t, os.RemoveAll(workspace.Root(env.repo.dir)))
 	before := writesWith(env.github.published(), "create", "dependency", "labels")
 
 	err := driver.Run(t.Context(), env.opts)
 
 	require.ErrorContains(t, err, "publication")
 	require.ErrorContains(t, err, "incompleta")
-	require.ErrorContains(t, err, "tickets.json")
+	require.ErrorContains(t, err, workspace.TicketsFile)
 	require.Empty(t, env.runtime.received(driver.RoleImplementer), "runs no ticket")
 	require.Equal(t, before, writesWith(env.github.published(), "create", "dependency", "labels"), "publishes nothing")
 	for _, c := range env.github.comments() {
@@ -376,7 +376,7 @@ func TestPublication_AfterPublishing(t *testing.T) {
 			between: func(t *testing.T, env *preflightEnv) {
 				t.Helper()
 				env.github.editSubIssue(102, func(is *fakeIssue) { is.issue.Body = "Otro cuerpo, sin marcador.\n" })
-				require.NoError(t, os.RemoveAll(filepath.Join(env.repo.dir, ".factory")))
+				require.NoError(t, os.RemoveAll(workspace.Root(env.repo.dir)))
 			},
 			want: map[int]published{
 				101: wantBreakdown[101],
@@ -414,7 +414,7 @@ func TestPublication_AfterPublishing(t *testing.T) {
 			name: "with .factory/ deleted",
 			between: func(t *testing.T, env *preflightEnv) {
 				t.Helper()
-				require.NoError(t, os.RemoveAll(filepath.Join(env.repo.dir, ".factory")))
+				require.NoError(t, os.RemoveAll(workspace.Root(env.repo.dir)))
 			},
 			want:        wantBreakdown,
 			wantTickets: []int{101, 102, 103},

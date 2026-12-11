@@ -3,12 +3,8 @@ package driver
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
-	"io/fs"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 )
 
@@ -31,32 +27,24 @@ func gitOutput(ctx context.Context, dir string, args ...string) (string, error) 
 	return strings.TrimSpace(string(out)), nil
 }
 
-// prepareWorktree (re)creates the worktree of the Run under
-// .factory/issue-<n>/worktrees/, on the branch of the Run reset to
-// startPoint.
+// prepareWorktree (re)creates the worktree of the Run on the branch of the
+// Run reset to startPoint, with the error of stage.
 func (r *run) prepareWorktree(ctx context.Context, stage Stage, startPoint string) (string, error) {
-	worktree := filepath.Join(r.issueDir(), "worktrees", "run")
-	if err := removeWorktree(ctx, r.repoDir, worktree); err != nil {
-		return "", stageErr(stage, "no se pudo limpiar el worktree %s: %v", worktree, err)
-	}
-	if err := git(ctx, r.repoDir, "worktree", "add", "--quiet", "-B", r.branch(), worktree, startPoint); err != nil {
-		return "", stageErr(stage, "no se pudo crear el worktree %s sobre %s: %v", worktree, startPoint, err)
+	worktree, err := r.worktrees.Run(ctx, startPoint)
+	if err != nil {
+		return "", stageWorktreeErr(stage, err)
 	}
 	return worktree, nil
 }
 
-// removeWorktree removes the worktree at path, if there is one.
-func removeWorktree(ctx context.Context, repoDir, path string) error {
-	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-		return git(ctx, repoDir, "worktree", "prune")
+// prepareTicketWorktree (re)creates the worktree of ticket t, on its branch
+// reset to startPoint, with the error of stage.
+func (r *run) prepareTicketWorktree(ctx context.Context, stage Stage, t int, startPoint string) (string, error) {
+	worktree, err := r.worktrees.Ticket(ctx, t, startPoint)
+	if err != nil {
+		return "", stageWorktreeErr(stage, err)
 	}
-	if err := git(ctx, repoDir, "worktree", "remove", "--force", path); err != nil {
-		if err := os.RemoveAll(path); err != nil {
-			return err
-		}
-		return git(ctx, repoDir, "worktree", "prune")
-	}
-	return nil
+	return worktree, nil
 }
 
 // head is where HEAD of a worktree is: its commit and its branch.

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/godoylucase/event-handlers/factory/driver"
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 // refreshInterval is how often the page rereads the list of .factory/.
@@ -171,7 +172,7 @@ func NewHandler(checkout, addr string, newGitHub NewGitHub) http.Handler {
 			return
 		}
 		dir := attemptDir(a.Worktree, a.Issue, a.Resume, a.Folder)
-		entries, next := readTranscript(filepath.Join(dir, driver.TranscriptFile), from)
+		entries, next := readTranscript(filepath.Join(dir, workspace.TranscriptFile), from)
 		w.Header().Set("X-Transcript-Next", strconv.FormatInt(next, 10))
 		renderTemplate(w, "transcript", entries)
 	})

@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/godoylucase/event-handlers/factory/dashboard"
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 // lockHolderEnv names the lock the test binary takes when it runs as the
@@ -26,7 +27,7 @@ const lockHolderEnv = "FACTORY_TEST_DASHBOARD_LOCK_HOLDER"
 // does, until the test ends.
 func holdLock(t *testing.T, checkout string, issue int) {
 	t.Helper()
-	path := filepath.Join(issueDir(checkout, issue), "driver.lock")
+	path := workspace.ForIssue(checkout, issue).Lock()
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600) //nolint:gosec // the path is built by the test
 	require.NoError(t, err)
@@ -57,7 +58,7 @@ func TestReadRuns_GivesTheStatusOfEveryRunInOrderOfUrgency(t *testing.T) {
 	writeLog(t, checkout, 4, t0, preflightOK, attemptOn, attemptOff, stopped)
 	// Interrumpido: its last start has no exit and nobody holds the lock.
 	writeLog(t, checkout, 5, t0, preflightOK, attemptOn, attemptOff, stopped, preflightOK, attemptOn)
-	writeAudit(t, checkout, 5, "driver.lock", "")
+	writeAudit(t, checkout, 5, workspace.LockFile, "")
 	// En curso although its last start already exited: the lock wins.
 	writeLog(t, checkout, 6, t0.Add(time.Hour), preflightOK, stopped)
 	holdLock(t, checkout, 6)
@@ -97,7 +98,7 @@ func TestHandler_ARunningRunStaysRunningWhateverGitHubSays(t *testing.T) {
 	holdLock(t, checkout, 42)
 	gh := newFakeGitHub()
 	gh.label("needs-info", 42)
-	gh.pullRequest("factory/issue-42", "trunk", dashboard.PullRequest{State: dashboard.PullRequestMerged})
+	gh.pullRequest(workspace.RunBranch(42), "trunk", dashboard.PullRequest{State: dashboard.PullRequestMerged})
 	srv := newServerWith(t, checkout, gh)
 
 	_, body := get(t, srv, "/runs", nil)
@@ -124,7 +125,7 @@ func TestReadRuns_SeesTheRunInterruptedOnceItsDriverIsKilled(t *testing.T) {
 	// A real process of the operating system, because what is seen is that
 	// the system lets the lock go when it kills the Driver.
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestReadRuns_LockHolderProcess$") //nolint:gosec // the test binary itself
-	cmd.Env = append(os.Environ(), lockHolderEnv+"="+filepath.Join(issueDir(checkout, 42), "driver.lock"))
+	cmd.Env = append(os.Environ(), lockHolderEnv+"="+workspace.ForIssue(checkout, 42).Lock())
 	out, err := cmd.StdoutPipe()
 	require.NoError(t, err)
 	require.NoError(t, cmd.Start())
@@ -166,7 +167,7 @@ func TestReadRuns_DoesNotWriteInDotFactory(t *testing.T) {
 	t.Parallel()
 	checkout := t.TempDir()
 	writeLog(t, checkout, 42, t0, preflightOK, attemptOn)
-	writeAudit(t, checkout, 7, "tickets.json", "{}")
+	writeAudit(t, checkout, 7, workspace.TicketsFile, "{}")
 	before := tree(t, checkout)
 
 	dashboard.ReadRuns(t.Context(), checkout)

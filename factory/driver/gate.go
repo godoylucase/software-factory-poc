@@ -61,11 +61,13 @@ func (r *run) gate(ctx context.Context, attrs []any, dir, logDir string) (*gateF
 	return failure, err
 }
 
-// outsideAttemptAttrs are the attributes of the lines of the log of a Gate
-// that runs outside an Attempt, the one after the merge of a ticket and the
-// final one: its Attempt is 0.
-func (r *run) outsideAttemptAttrs(stage Stage, role Role, ticket *Issue) []any {
-	return r.attemptAttrs(attemptRound{stage: stage, role: role, ticket: ticket}, 0)
+// gateOutsideAttempt runs the Gate of the ticket in dir, as gate, outside an
+// Attempt of role in stage on ticket (nil for the issue of the Run): the one
+// after the merge of a ticket and the final one. Its Attempt is 0, in the
+// lines of the log and in its folder.
+func (r *run) gateOutsideAttempt(ctx context.Context, stage Stage, role Role, ticket *Issue, dir string) (*gateFailure, error) {
+	round := attemptRound{stage: stage, role: role, ticket: ticket}
+	return r.gate(ctx, r.attemptAttrs(round, 0), dir, r.ws.GateDir(r.audit(round, 0)))
 }
 
 // tail returns the last n lines of log.

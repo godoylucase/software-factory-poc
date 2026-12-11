@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 // Internal test: the Run Ledger round trip, written with record and read with
@@ -32,7 +34,7 @@ func newLedgerRepo(t *testing.T) string {
 	ledgerGit(t, dir, "config", "commit.gpgsign", "false")
 	humanCommit(t, dir, "chore: la base")
 	ledgerGit(t, dir, "update-ref", "refs/remotes/"+ledgerBase, "HEAD")
-	ledgerGit(t, dir, "checkout", "--quiet", "-b", RunBranch(ledgerRun))
+	ledgerGit(t, dir, "checkout", "--quiet", "-b", workspace.RunBranch(ledgerRun))
 	return dir
 }
 

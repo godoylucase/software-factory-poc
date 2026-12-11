@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/godoylucase/event-handlers/factory/driver"
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 // resumeSummary is the part of the JSON of the Run Summary about the Resumes.
@@ -185,7 +186,7 @@ func TestResume_Scenarios(t *testing.T) {
 			firstExit: exit("pr", "blocked"),
 			between: func(t *testing.T, env *preflightEnv) {
 				t.Helper()
-				require.NoError(t, os.RemoveAll(filepath.Join(env.repo.dir, ".factory")))
+				require.NoError(t, os.RemoveAll(workspace.Root(env.repo.dir)))
 			},
 			wantRoles: []driver.Role{writer},
 			wantFiles: []string{"feature.go", ""},
@@ -381,7 +382,8 @@ func TestResume_TheOpenQuestionsOfThePRDoNotDependOnTheRunSummary(t *testing.T) 
 // which are not audit.
 func auditFiles(t *testing.T, env *preflightEnv) map[string]string {
 	t.Helper()
-	root := filepath.Join(env.repo.dir, ".factory", "issue-42")
+	ws := layout(env.repo.dir)
+	root := ws.Dir()
 	files := map[string]string{}
 	require.NoError(t, filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -392,7 +394,7 @@ func auditFiles(t *testing.T, env *preflightEnv) map[string]string {
 			return err
 		}
 		if d.IsDir() {
-			if rel == "worktrees" {
+			if path == filepath.Dir(ws.RunWorktree()) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -405,6 +407,15 @@ func auditFiles(t *testing.T, env *preflightEnv) map[string]string {
 		return nil
 	}))
 	return files
+}
+
+// auditPath is path, under the folder of the issue in the checkout, as
+// auditFiles names it.
+func auditPath(t *testing.T, path string) string {
+	t.Helper()
+	rel, err := filepath.Rel(layout("").Dir(), path)
+	require.NoError(t, err)
+	return rel
 }
 
 // TestResume_KeepsTheAuditOfEveryInvocation runs an Implementer that uses up
@@ -438,9 +449,10 @@ func TestResume_KeepsTheAuditOfEveryInvocation(t *testing.T) {
 			env := newPreflightEnv(t)
 			env.runtime.script(driver.RoleImplementer, gateRed, gateRed, gateRed)
 			require.Error(t, driver.Run(t.Context(), env.opts), "the first invocation uses up the Attempts")
+			ws := layout("")
 			first := auditFiles(t, env)
-			require.Contains(t, first, filepath.Join("attempts", "resume-0", "implementation-1", "brief.md"))
-			require.Contains(t, first, filepath.Join("preflight", "1", "factory-gate.log"))
+			require.Contains(t, first, auditPath(t, filepath.Join(ws.AttemptDir(implementation(1, 0)), workspace.BriefFile)))
+			require.Contains(t, first, auditPath(t, filepath.Join(ws.PreflightGateDir(1), "factory-gate.log")))
 			require.Contains(t, runSummaries(env)[0], "| 0 | implementation | #42 | 1 | implementer | failed |",
 				"the readable block says the Resume of each Attempt")
 			if tt.unreadable {
@@ -453,19 +465,19 @@ func TestResume_KeepsTheAuditOfEveryInvocation(t *testing.T) {
 
 			second := auditFiles(t, env)
 			for path, content := range first {
-				if path == "driver.log" {
+				if path == workspace.LogFile {
 					// The one file of the audit every start appends to.
 					require.True(t, strings.HasPrefix(second[path], content), "the Resume appends to driver.log")
 					continue
 				}
 				require.Equal(t, content, second[path], "the Resume keeps %s of the first invocation", path)
 			}
-			resumed := filepath.Join("attempts", "resume-1", "implementation-1")
-			require.JSONEq(t, `{"uncached_input": 7, "cache_write": 0, "cache_read": 0, "output": 1}`, second[filepath.Join(resumed, "tokens.json")],
+			resumed := auditPath(t, ws.AttemptDir(implementation(1, 1)))
+			require.JSONEq(t, `{"uncached_input": 7, "cache_write": 0, "cache_read": 0, "output": 1}`, second[filepath.Join(resumed, workspace.TokensFile)],
 				"the Resume writes its Attempt in a folder of its own")
-			require.Equal(t, doneReport, second[filepath.Join(resumed, "report.json")])
-			require.Contains(t, second, filepath.Join("preflight", "2", "factory-gate.log"), "the preflight of the Resume has a folder of its own")
-			require.Contains(t, second, filepath.Join("attempts", "resume-1", "pr", "gate", "factory-gate.log"),
+			require.Equal(t, doneReport, second[filepath.Join(resumed, workspace.ReportFile)])
+			require.Contains(t, second, auditPath(t, filepath.Join(ws.PreflightGateDir(2), "factory-gate.log")), "the preflight of the Resume has a folder of its own")
+			require.Contains(t, second, auditPath(t, filepath.Join(ws.GateDir(prGate(1)), "factory-gate.log")),
 				"the final Gate of the Resume goes to the folder of the Resume")
 
 			summary := runSummaryJSON(t, env)
@@ -503,16 +515,16 @@ func TestResume_PointsToTheAuditOfItsInvocation(t *testing.T) {
 	t.Parallel()
 	env := newPreflightEnv(t)
 	env.runtime.script(driver.RoleImplementer, gateRed, gateRed, gateRed)
-	attempts := filepath.Join(env.repo.dir, ".factory", "issue-42", "attempts")
-	require.ErrorContains(t, driver.Run(t.Context(), env.opts), filepath.Join(attempts, "resume-0"))
+	ws := layout(env.repo.dir)
+	require.ErrorContains(t, driver.Run(t.Context(), env.opts), ws.ResumeDir(0))
 	rt := freshRuntime(env)
 	rt.script(driver.RoleImplementer, gateRed, gateRed, gateRed)
 
 	err := driver.Run(t.Context(), env.opts)
 
-	require.ErrorContains(t, err, filepath.Join(attempts, "resume-1"), "the exit message points to the audit of the Resume")
+	require.ErrorContains(t, err, ws.ResumeDir(1), "the exit message points to the audit of the Resume")
 	require.Contains(t, rt.received(driver.RoleImplementer)[1].Brief,
-		filepath.Join(attempts, "resume-1", "implementation-1", "gate", "factory-gate.log"),
+		filepath.Join(ws.GateDir(implementation(1, 1)), "factory-gate.log"),
 		"the Falla points to the log of the Attempt of the Resume")
 }
 

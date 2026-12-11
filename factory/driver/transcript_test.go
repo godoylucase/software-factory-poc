@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 // Internal test: a write that fails once the transcript is open cannot be
@@ -16,7 +18,7 @@ import (
 // permissions) does not make a write on the open file fail.
 func TestTranscript_AWriteThatFailsDoesNotFailTheRuntimeAndCloseReturnsIt(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), TranscriptFile)
+	path := filepath.Join(t.TempDir(), workspace.TranscriptFile)
 	tr := openTranscript(path)
 	require.NoError(t, tr.file.Close())
 	// A file opened read only: every write fails and closing it does not.

@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/godoylucase/event-handlers/factory/driver"
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 // noFindingsReport is a valid done Report of the Reviewer without Findings.
@@ -147,11 +148,11 @@ func TestReview_InvokesTheReviewerWithTheFixedPointAndTheIssue(t *testing.T) {
 	require.Contains(t, section(t, inv.Brief, "Ticket"), "#42: Algo")
 	require.Contains(t, section(t, inv.Brief, "Ticket"), "- Tests externos.", "the issue as the spec")
 	require.Contains(t, section(t, inv.Brief, "Falla"), "Ninguna")
-	dir := filepath.Join(env.repo.dir, ".factory", "issue-42", "attempts", "resume-0", "review-reviewer-1")
-	brief, err := os.ReadFile(filepath.Join(dir, "brief.md")) //nolint:gosec // the test reads the audit it just made
+	dir := layout(env.repo.dir).AttemptDir(attemptOf(driver.StageReview, driver.RoleReviewer, 42, 1, 0))
+	brief, err := os.ReadFile(filepath.Join(dir, workspace.BriefFile)) //nolint:gosec // the test reads the audit it just made
 	require.NoError(t, err)
 	require.Equal(t, inv.Brief, string(brief), "keeps the audit of the Reviewer")
-	report, err := os.ReadFile(filepath.Join(dir, "report.json")) //nolint:gosec // the test reads the audit it just made
+	report, err := os.ReadFile(filepath.Join(dir, workspace.ReportFile)) //nolint:gosec // the test reads the audit it just made
 	require.NoError(t, err)
 	require.Equal(t, noFindingsReport, string(report))
 }

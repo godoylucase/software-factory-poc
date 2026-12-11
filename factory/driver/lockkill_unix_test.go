@@ -6,13 +6,14 @@ import (
 	"bufio"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 // lockHolderEnv names the lock the test binary takes when it runs as the
@@ -55,7 +56,7 @@ func isFree(t *testing.T, path string) bool {
 
 func TestLock_IsFreeOnceTheProcessThatHoldsItIsKilled(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "issue-42", LockFile)
+	path := workspace.ForIssue(t.TempDir(), 42).Lock()
 	// A real process of the operating system, because what is tested is that
 	// the system lets the lock go when it kills the process.
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestLock_HolderProcess$") //nolint:gosec // the test binary itself
@@ -76,7 +77,7 @@ func TestLock_IsFreeOnceTheProcessThatHoldsItIsKilled(t *testing.T) {
 
 func TestLock_TakesALockHeldForAnInstantWhenItStarts(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "issue-42", LockFile)
+	path := workspace.ForIssue(t.TempDir(), 42).Lock()
 	// Another open file of the lock, as whoever watches .factory/ has while
 	// it sees whether the Run is alive.
 	f, err := openLock(path)

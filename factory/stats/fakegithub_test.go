@@ -12,6 +12,7 @@ import (
 
 	"github.com/godoylucase/event-handlers/factory/driver"
 	"github.com/godoylucase/event-handlers/factory/stats"
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 // fakeGitHub is a GitHub in memory for the tests of the measurement.
@@ -96,7 +97,7 @@ func (f *fakeGitHub) run(issue int, s driver.RunSummary, pr stats.PullRequest) {
 func (f *fakeGitHub) runBody(issue int, body string, pr stats.PullRequest) {
 	f.comments = append(f.comments, stats.Comment{Issue: issue, Body: body})
 	if pr.Number != 0 {
-		f.prs[driver.RunBranch(issue)] = pr
+		f.prs[workspace.RunBranch(issue)] = pr
 	}
 }
 

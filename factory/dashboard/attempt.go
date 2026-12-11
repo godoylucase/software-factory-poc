@@ -11,13 +11,13 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/godoylucase/event-handlers/factory/driver"
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 // attemptDir is the folder of the Attempt folder of the Resume resume of
 // issue, in the .factory/ of worktree.
 func attemptDir(worktree string, issue, resume int, folder string) string {
-	return filepath.Join(driver.ResumeDir(driver.IssueDir(worktree, issue), resume), folder)
+	return filepath.Join(workspace.ForIssue(worktree, issue).ResumeDir(resume), folder)
 }
 
 // transcriptPiece bounds how much of events.jsonl one read of the transcript
@@ -86,22 +86,22 @@ func readAttempt(run Run, resume int, name string) (attemptView, bool) {
 	}
 	if v.Gate {
 		v.Role = ""
-		v.Gates = gateLogs(filepath.Join(dir, driver.GateDir))
+		v.Gates = gateLogs(filepath.Join(dir, workspace.GateFolder))
 		return v, true
 	}
-	if raw, err := os.ReadFile(filepath.Join(dir, driver.BriefFile)); err == nil { //nolint:gosec // a file of the .factory/ the Dashboard shows
+	if raw, err := os.ReadFile(filepath.Join(dir, workspace.BriefFile)); err == nil { //nolint:gosec // a file of the .factory/ the Dashboard shows
 		brief := string(raw)
 		v.Brief = &brief
 	}
-	if raw, err := os.ReadFile(filepath.Join(dir, driver.ReportFile)); err == nil && len(bytes.TrimSpace(raw)) > 0 { //nolint:gosec // a file of the .factory/ the Dashboard shows
+	if raw, err := os.ReadFile(filepath.Join(dir, workspace.ReportFile)); err == nil && len(bytes.TrimSpace(raw)) > 0 { //nolint:gosec // a file of the .factory/ the Dashboard shows
 		if fields, ok := reportFields(raw); ok {
 			v.Report = fields
 		} else {
 			v.ReportRaw = string(raw)
 		}
 	}
-	v.Gates = gateLogs(filepath.Join(dir, driver.GateDir))
-	if info, err := os.Stat(filepath.Join(dir, driver.TranscriptFile)); err == nil && info.Mode().IsRegular() {
+	v.Gates = gateLogs(filepath.Join(dir, workspace.GateFolder))
+	if info, err := os.Stat(filepath.Join(dir, workspace.TranscriptFile)); err == nil && info.Mode().IsRegular() {
 		v.HasTranscript = true
 	}
 	return v, true

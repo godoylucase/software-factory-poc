@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/godoylucase/event-handlers/factory/driver"
+	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
 // GitHub is what the Dashboard reads from GitHub. It only reads: the Dashboard
@@ -172,7 +173,7 @@ func fetch(ctx context.Context, gh GitHub, base string, runs []Run) (*githubData
 	data := newGitHubData()
 	data.needsInfo, data.ready = needsInfo, ready
 	for _, r := range runs {
-		pr, ok, err := gh.PullRequest(ctx, driver.RunBranch(r.Issue), base)
+		pr, ok, err := gh.PullRequest(ctx, workspace.RunBranch(r.Issue), base)
 		if err != nil {
 			return nil, err
 		}
