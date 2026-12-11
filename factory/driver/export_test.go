@@ -12,6 +12,13 @@ type Summary = summary
 // ReviewerFinding is a Finding of the Report of the Reviewer.
 type ReviewerFinding = finding
 
+// The ends of the hidden block of the comment of the Findings, for the tests
+// that compare the comment as GitHub shows it.
+const (
+	FindingsDataOpen  = findingsDataOpen
+	FindingsDataClose = findingsDataClose
+)
+
 // LoadSummary is the Run Summary of this start of the Run of issue in mode,
 // direct or breakdown, with tickets: see loadSummary.
 func LoadSummary(ctx context.Context, gh GitHub, log *slog.Logger, mode string, issue int, tickets []int, claim func(resumes int) int) *Summary {

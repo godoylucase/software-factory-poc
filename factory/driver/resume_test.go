@@ -121,10 +121,9 @@ func TestResume_Scenarios(t *testing.T) {
 			firstExit: exit("review", "open_question"),
 			between:   answerOpenQuestion,
 			second: func(rt *fakeRuntime) {
-				rt.script(review, fakeAttempt{report: findingsReport})
 				rt.script(impl, fakeAttempt{edits: fixEdits, report: fixReport})
 			},
-			wantRoles: []driver.Role{impl, review, writer},
+			wantRoles: []driver.Role{impl, writer},
 			wantFiles: []string{"feature.go", "fix.go"},
 		},
 		{
@@ -147,10 +146,9 @@ func TestResume_Scenarios(t *testing.T) {
 			},
 			firstExit: gateExit("review"),
 			second: func(rt *fakeRuntime) {
-				rt.script(review, fakeAttempt{report: findingsReport})
 				rt.script(impl, fakeAttempt{edits: fixEdits, report: fixReport})
 			},
-			wantRoles: []driver.Role{impl, review, writer},
+			wantRoles: []driver.Role{impl, writer},
 			wantFiles: []string{"feature.go", "fix.go"},
 		},
 		{
