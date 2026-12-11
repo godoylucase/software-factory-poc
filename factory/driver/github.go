@@ -14,8 +14,8 @@ type GitHub interface {
 	// many labels it has.
 	HasLabel(ctx context.Context, name string) (bool, error)
 	// Issue reads an issue: title, body, labels, state and the issues that
-	// block it. It returns an error
-	// wrapping ErrNotFound if the issue does not exist.
+	// block it. It returns an error wrapping ErrNotFound if the issue does
+	// not exist.
 	Issue(ctx context.Context, number int) (Issue, error)
 	// SubIssues reads the sub-issues of an issue, open and closed.
 	SubIssues(ctx context.Context, issue int) ([]SubIssue, error)

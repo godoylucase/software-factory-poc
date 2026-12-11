@@ -116,7 +116,7 @@ func checkBlockers(issue Issue, repo string) error {
 			continue
 		}
 		ref := fmt.Sprintf("#%d", b.Number)
-		if b.Repo != "" && !strings.EqualFold(b.Repo, repo) {
+		if !strings.EqualFold(b.Repo, repo) {
 			ref = b.Repo + ref
 		}
 		open = append(open, ref+" (abierto)")
