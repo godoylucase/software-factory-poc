@@ -25,6 +25,9 @@ type fakeGitHub struct {
 	// updates a comment of the Findings that already exists: creating it
 	// works.
 	findingsUpdateErr error
+	// findingsReadErr, if set, makes FindComment fail only for the comment
+	// of the Findings of the Reviewer.
+	findingsReadErr error
 	// createErr and dependencyErr, if set, make CreateSubIssue and
 	// AddDependency fail, to cut a publication half way.
 	createErr     error
@@ -299,11 +302,19 @@ func (g *fakeGitHub) EditLabels(_ context.Context, issue int, add, remove []stri
 func (g *fakeGitHub) FindComment(_ context.Context, issue int, marker string) (string, bool, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	is, err := g.issue(issue)
-	if err != nil {
-		return "", false, err
+	if g.findingsReadErr != nil && strings.Contains(marker, "factory:review-findings") {
+		return "", false, g.findingsReadErr
 	}
-	for _, c := range is.comments {
+	comments := g.prComments[issue]
+	// An issue and a pull request share their numbers on GitHub.
+	if _, err := g.pr(issue); err != nil {
+		is, err := g.issue(issue)
+		if err != nil {
+			return "", false, err
+		}
+		comments = is.comments
+	}
+	for _, c := range comments {
 		if strings.Contains(c, marker) {
 			return c, true, nil
 		}
