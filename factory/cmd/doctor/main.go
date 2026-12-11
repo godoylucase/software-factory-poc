@@ -14,8 +14,8 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/godoylucase/event-handlers/factory/cmd/internal/adapters"
-	"github.com/godoylucase/event-handlers/factory/driver"
+	"github.com/godoylucase/software-factory-poc/factory/cmd/internal/adapters"
+	"github.com/godoylucase/software-factory-poc/factory/driver"
 )
 
 const usage = "uso: make factory-doctor"

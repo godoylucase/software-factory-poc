@@ -8,8 +8,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/godoylucase/event-handlers/factory/driver"
-	"github.com/godoylucase/event-handlers/factory/ghcli"
+	"github.com/godoylucase/software-factory-poc/factory/driver"
+	"github.com/godoylucase/software-factory-poc/factory/ghcli"
 )
 
 const repo = "owner/repo"

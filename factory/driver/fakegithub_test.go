@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/godoylucase/event-handlers/factory/driver"
+	"github.com/godoylucase/software-factory-poc/factory/driver"
 )
 
 // fakeGitHub is the in-memory GitHub of the tests: issues with labels,

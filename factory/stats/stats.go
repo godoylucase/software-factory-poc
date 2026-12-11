@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/godoylucase/event-handlers/factory/driver"
-	"github.com/godoylucase/event-handlers/factory/workspace"
+	"github.com/godoylucase/software-factory-poc/factory/driver"
+	"github.com/godoylucase/software-factory-poc/factory/workspace"
 )
 
 // GitHub is what the measurement reads from GitHub. It only reads.

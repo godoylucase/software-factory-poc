@@ -13,7 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/godoylucase/event-handlers/factory/driver"
+	"github.com/godoylucase/software-factory-poc/factory/driver"
 )
 
 // summaryWorld is a Run Summary loaded on a fake GitHub with the issue of the

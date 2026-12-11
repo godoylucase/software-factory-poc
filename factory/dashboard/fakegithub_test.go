@@ -12,8 +12,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/godoylucase/event-handlers/factory/dashboard"
-	"github.com/godoylucase/event-handlers/factory/driver"
+	"github.com/godoylucase/software-factory-poc/factory/dashboard"
+	"github.com/godoylucase/software-factory-poc/factory/driver"
 )
 
 // fakeGitHub is a GitHub in memory for the tests of the Dashboard.

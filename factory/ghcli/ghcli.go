@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/godoylucase/event-handlers/factory/driver"
+	"github.com/godoylucase/software-factory-poc/factory/driver"
 )
 
 var _ driver.GitHub = (*Client)(nil)

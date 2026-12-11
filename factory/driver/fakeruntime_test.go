@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/godoylucase/event-handlers/factory/driver"
+	"github.com/godoylucase/software-factory-poc/factory/driver"
 )
 
 // cachedTokens are the tokens of an Attempt whose runtime reports the cache.

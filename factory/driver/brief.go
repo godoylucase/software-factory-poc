@@ -9,8 +9,8 @@ import (
 	"text/template"
 	"time"
 
-	"github.com/godoylucase/event-handlers/factory/roles"
-	"github.com/godoylucase/event-handlers/factory/workspace"
+	"github.com/godoylucase/software-factory-poc/factory/roles"
+	"github.com/godoylucase/software-factory-poc/factory/workspace"
 )
 
 // briefData fills the template of a Brief.

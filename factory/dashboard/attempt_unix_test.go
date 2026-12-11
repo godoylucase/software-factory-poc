@@ -17,7 +17,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/godoylucase/event-handlers/factory/workspace"
+	"github.com/godoylucase/software-factory-poc/factory/workspace"
 )
 
 // attemptPath is the page of the first Attempt of the Implementer of a Direct

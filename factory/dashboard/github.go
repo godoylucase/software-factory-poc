@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/godoylucase/event-handlers/factory/driver"
-	"github.com/godoylucase/event-handlers/factory/workspace"
+	"github.com/godoylucase/software-factory-poc/factory/driver"
+	"github.com/godoylucase/software-factory-poc/factory/workspace"
 )
 
 // GitHub is what the Dashboard reads from GitHub. It only reads: the Dashboard

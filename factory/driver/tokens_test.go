@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/godoylucase/event-handlers/factory/driver"
+	"github.com/godoylucase/software-factory-poc/factory/driver"
 )
 
 func TestTokenCountsAddSumsEachCountOnItsOwn(t *testing.T) {

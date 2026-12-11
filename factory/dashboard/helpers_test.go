@@ -11,8 +11,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/godoylucase/event-handlers/factory/driver"
-	"github.com/godoylucase/event-handlers/factory/workspace"
+	"github.com/godoylucase/software-factory-poc/factory/driver"
+	"github.com/godoylucase/software-factory-poc/factory/workspace"
 )
 
 // t0 is the time of the first line of every log of the tests.

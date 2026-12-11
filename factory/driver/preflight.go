@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/godoylucase/event-handlers/factory/workspace"
+	"github.com/godoylucase/software-factory-poc/factory/workspace"
 )
 
 // readyLabel is the label an issue needs to start a Run.

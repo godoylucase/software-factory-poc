@@ -13,7 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/godoylucase/event-handlers/factory/dashboard"
+	"github.com/godoylucase/software-factory-poc/factory/dashboard"
 )
 
 // newRepo makes a git repo with one commit in a temporary directory and

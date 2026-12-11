@@ -5,7 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/godoylucase/event-handlers/factory/dashboard"
+	"github.com/godoylucase/software-factory-poc/factory/dashboard"
 )
 
 func TestClient_OpenIssuesWithLabel(t *testing.T) {

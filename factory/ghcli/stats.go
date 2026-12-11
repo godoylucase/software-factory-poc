@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/godoylucase/event-handlers/factory/stats"
+	"github.com/godoylucase/software-factory-poc/factory/stats"
 )
 
 var _ stats.GitHub = (*Client)(nil)

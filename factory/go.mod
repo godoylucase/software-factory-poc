@@ -1,4 +1,4 @@
-module github.com/godoylucase/event-handlers/factory
+module github.com/godoylucase/software-factory-poc/factory
 
 go 1.26.0
 

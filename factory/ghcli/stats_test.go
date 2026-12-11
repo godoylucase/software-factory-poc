@@ -5,7 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/godoylucase/event-handlers/factory/stats"
+	"github.com/godoylucase/software-factory-poc/factory/stats"
 )
 
 func TestClient_CommentsWithMarker(t *testing.T) {

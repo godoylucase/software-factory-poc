@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/godoylucase/event-handlers/factory/claudecli"
+	"github.com/godoylucase/software-factory-poc/factory/claudecli"
 )
 
 // pluginList is what `claude plugin list --json` prints with another plugin

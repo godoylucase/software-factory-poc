@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/godoylucase/event-handlers/factory/workspace"
+	"github.com/godoylucase/software-factory-poc/factory/workspace"
 )
 
 // ticketsSchema is the JSON Schema of the local Breakdown of an issue,

@@ -10,7 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/godoylucase/event-handlers/factory/claudecli"
+	"github.com/godoylucase/software-factory-poc/factory/claudecli"
 )
 
 // doctorOK is how factory-doctor ends when the client has no problem.

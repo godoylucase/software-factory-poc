@@ -12,7 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/godoylucase/event-handlers/factory/workspace"
+	"github.com/godoylucase/software-factory-poc/factory/workspace"
 )
 
 func TestDashboard_ServesThePageOfTheCheckoutOnLoopback(t *testing.T) {

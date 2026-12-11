@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/godoylucase/event-handlers/factory/driver"
-	"github.com/godoylucase/event-handlers/factory/workspace"
+	"github.com/godoylucase/software-factory-poc/factory/driver"
+	"github.com/godoylucase/software-factory-poc/factory/workspace"
 )
 
 // TicketStatus is the status of a ticket of a Run, computed with GitHub, git,

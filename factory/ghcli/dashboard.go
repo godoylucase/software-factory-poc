@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/godoylucase/event-handlers/factory/dashboard"
+	"github.com/godoylucase/software-factory-poc/factory/dashboard"
 )
 
 var _ dashboard.GitHub = (*Client)(nil)

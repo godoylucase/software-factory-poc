@@ -8,7 +8,7 @@ import (
 	"os"
 	"sync"
 
-	"github.com/godoylucase/event-handlers/factory/workspace"
+	"github.com/godoylucase/software-factory-poc/factory/workspace"
 )
 
 // worktrees creates, recreates and removes the worktrees of a Run in the

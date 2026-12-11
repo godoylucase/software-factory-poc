@@ -12,8 +12,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/godoylucase/event-handlers/factory/dashboard"
-	"github.com/godoylucase/event-handlers/factory/workspace"
+	"github.com/godoylucase/software-factory-poc/factory/dashboard"
+	"github.com/godoylucase/software-factory-poc/factory/workspace"
 )
 
 // newServer serves the Dashboard of the checkout on a test server of

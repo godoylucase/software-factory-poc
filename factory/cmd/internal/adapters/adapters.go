@@ -4,9 +4,9 @@
 package adapters
 
 import (
-	"github.com/godoylucase/event-handlers/factory/claudecli"
-	"github.com/godoylucase/event-handlers/factory/driver"
-	"github.com/godoylucase/event-handlers/factory/ghcli"
+	"github.com/godoylucase/software-factory-poc/factory/claudecli"
+	"github.com/godoylucase/software-factory-poc/factory/driver"
+	"github.com/godoylucase/software-factory-poc/factory/ghcli"
 )
 
 // Default returns the adapters of the factory, the same for the Driver and

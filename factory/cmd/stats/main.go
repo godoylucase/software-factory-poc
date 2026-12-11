@@ -15,9 +15,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/godoylucase/event-handlers/factory/driver"
-	"github.com/godoylucase/event-handlers/factory/ghcli"
-	"github.com/godoylucase/event-handlers/factory/stats"
+	"github.com/godoylucase/software-factory-poc/factory/driver"
+	"github.com/godoylucase/software-factory-poc/factory/ghcli"
+	"github.com/godoylucase/software-factory-poc/factory/stats"
 )
 
 const usage = "uso: make factory-stats [SINCE=<AAAA-MM-DD>]"

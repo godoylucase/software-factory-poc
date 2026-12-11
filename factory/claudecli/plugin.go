@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/godoylucase/event-handlers/factory/driver"
+	"github.com/godoylucase/software-factory-poc/factory/driver"
 )
 
 // pluginName is the plugin whose skills the prompts of the Roles invoke by

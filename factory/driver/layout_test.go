@@ -1,8 +1,8 @@
 package driver_test
 
 import (
-	"github.com/godoylucase/event-handlers/factory/driver"
-	"github.com/godoylucase/event-handlers/factory/workspace"
+	"github.com/godoylucase/software-factory-poc/factory/driver"
+	"github.com/godoylucase/software-factory-poc/factory/workspace"
 )
 
 // layout names what the Run of the issue of the tests, 42, leaves in the

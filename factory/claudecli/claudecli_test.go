@@ -15,8 +15,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/godoylucase/event-handlers/factory/claudecli"
-	"github.com/godoylucase/event-handlers/factory/driver"
+	"github.com/godoylucase/software-factory-poc/factory/claudecli"
+	"github.com/godoylucase/software-factory-poc/factory/driver"
 )
 
 const schema = `{"type":"object","required":["status"]}`

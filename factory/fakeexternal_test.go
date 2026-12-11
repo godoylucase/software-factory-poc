@@ -10,7 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/godoylucase/event-handlers/factory/claudecli"
+	"github.com/godoylucase/software-factory-poc/factory/claudecli"
 )
 
 // fakeDoctorGHScript is the fake gh of factory-doctor. It appends every call
