@@ -43,7 +43,7 @@ type startedGitHub struct {
 
 func (g startedGitHub) CommentsWithMarker(context.Context, string) ([]stats.Comment, error) {
 	body, err := driver.RunSummary{
-		Issue: 5, StartedAt: g.startedAt,
+		Mode: "direct", Issue: 5, StartedAt: g.startedAt,
 		Exits: []driver.RunExit{{Stage: driver.StagePR, Cause: "pr_ready"}},
 	}.Comment()
 	if err != nil {

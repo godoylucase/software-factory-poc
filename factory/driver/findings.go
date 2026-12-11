@@ -11,17 +11,6 @@ import (
 // comment.
 const maxCommentLength = 65536
 
-// reviewFinding is a Finding of the Reviewer as the Run Summary records it:
-// without its suggestion, which goes only on the pull request.
-type reviewFinding struct {
-	// Resume is the number of the Resume whose review returned it.
-	Resume  int    `json:"resume"`
-	Axis    string `json:"axis"`
-	File    string `json:"file"`
-	Line    *int   `json:"line,omitempty"`
-	Summary string `json:"summary"`
-}
-
 // findingsMarker is the marker of the comment of the Findings of the review
 // of the Resume resume on the pull request.
 func findingsMarker(resume int) string {
@@ -69,7 +58,6 @@ func (r *run) publishFindings(ctx context.Context, pr PullRequest, findings []fi
 		err = r.github.UpsertComment(ctx, pr.Number, findingsMarker(r.resume), body)
 	}
 	if err != nil {
-		warning := fmt.Sprintf("no se pudieron publicar los Findings del Resume %d en el PR %s (%v); el Run sigue", r.resume, pr.URL, err)
-		r.measure(func(s *runSummary) { s.Warnings = append(s.Warnings, warning) })
+		r.summary.warn(fmt.Sprintf("no se pudieron publicar los Findings del Resume %d en el PR %s (%v); el Run sigue", r.resume, pr.URL, err))
 	}
 }

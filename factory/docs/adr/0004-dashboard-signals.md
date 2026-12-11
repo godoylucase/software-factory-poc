@@ -32,3 +32,7 @@ Mientras un **Run** avanza, lo que dice en qué anda está repartido entre la te
 - **Sin `flock` no hay señal de vida.** En un sistema operativo sin `flock`, el **Driver** avisa y sigue, y el **Run** se ve interrumpido.
 - **Un segundo Driver del mismo issue no toma el bloqueo**: avisa y sigue, y el bloqueo dice vivo mientras corra el primero.
 - **Las líneas del log son un contrato con el Dashboard.** El **Driver** exporta los mensajes del log, los nombres de los archivos y carpetas de `.factory/`, la rama del **Run** y la marca del **Run Summary** en `driver/signals.go`, y el **Dashboard** los lee desde ahí: el compilador los mantiene iguales. Lo que no está ahí, como los atributos de las líneas y el texto de cada causa de freno, sigue siendo texto: cambiarlo obliga a cambiar el **Dashboard** en el mismo PR.
+
+## Actualización
+
+[#159](https://github.com/godoylucase/event-handlers/issues/159) suma el JSON del **Run Summary** a lo que el **Dashboard** lee a través de `driver`. El **Driver** exporta su schema, `RunSummary`, con los tipos de sus valores y sus constantes (el resultado de un **Attempt**, `Outcome`, y las causas, `FailureCause` y `ExitCause`), y un único decodificador, `ParseRunSummary`, que usan el propio **Driver**, sus tests y el **Dashboard**. Un cambio en el JSON del **Run Summary** cambia al **Dashboard** en el mismo PR, y el compilador lo detecta. Un comentario que `ParseRunSummary` no puede leer, por ejemplo uno sin `mode` o sin `started_at`, el **Dashboard** lo muestra como un issue sin **Run Summary**.

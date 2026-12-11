@@ -49,14 +49,7 @@ func (r *run) review(ctx context.Context, worktree string, pr PullRequest) error
 	if err != nil {
 		return err
 	}
-	r.measure(func(s *runSummary) {
-		for _, f := range report.Findings {
-			s.Findings[f.Axis]++
-			s.ReviewFindings = append(s.ReviewFindings, reviewFinding{
-				Resume: r.resume, Axis: f.Axis, File: f.File, Line: f.Line, Summary: f.Summary,
-			})
-		}
-	})
+	r.summary.reviewed(r.resume, report.Findings)
 	findings := report.Findings
 
 	var fix implementerReport
@@ -85,7 +78,7 @@ func (r *run) review(ctx context.Context, worktree string, pr PullRequest) error
 // worktree, which starts from start. It returns the worktree it left and the
 // Report of the Implementer.
 func (r *run) correct(ctx context.Context, worktree, start string, findings []finding) (string, implementerReport, error) {
-	r.measure(func(s *runSummary) { s.CorrectionRounds++ })
+	r.summary.correctionStarted()
 	var fix implementerReport
 	worktree, err := r.runAttempts(ctx,
 		r.implementerRound(StageReview, start, nil,

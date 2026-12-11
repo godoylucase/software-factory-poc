@@ -59,12 +59,12 @@ type faultKind string
 // The types of a Falla. Each type that can be the cause of a failed Attempt
 // takes its value from that cause; findings is the only one that is not.
 const (
-	faultGate                 = faultKind(causeGate)
-	faultConflict             = faultKind(causeConflict)
-	faultSchema               = faultKind(causeSchema)
-	faultSideEffect           = faultKind(causeSideEffect)
-	faultTimeout              = faultKind(causeTimeout)
-	faultRuntime              = faultKind(causeRuntime)
+	faultGate                 = faultKind(CauseGate)
+	faultConflict             = faultKind(CauseConflict)
+	faultSchema               = faultKind(CauseSchema)
+	faultSideEffect           = faultKind(CauseSideEffect)
+	faultTimeout              = faultKind(CauseTimeout)
+	faultRuntime              = faultKind(CauseRuntime)
 	faultFindings   faultKind = "findings"
 )
 
@@ -136,11 +136,11 @@ type mergeState struct {
 
 // cause is the cause of the failed Attempt that left f. A Falla findings is
 // never one: its cause is empty.
-func (f fault) cause() failureCause {
+func (f fault) cause() FailureCause {
 	if f.kind == faultFindings {
 		return ""
 	}
-	return failureCause(f.kind)
+	return FailureCause(f.kind)
 }
 
 // target is the make target that failed, for a gate; empty otherwise.

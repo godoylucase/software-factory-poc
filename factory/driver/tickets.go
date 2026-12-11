@@ -120,12 +120,12 @@ func (ts *tickets) setLabels(number int, labels []string) {
 // with all of them done, runs the review and the Stage of PR as a Direct Run.
 // The Run Summary records the mode, the tickets and the exit.
 func (r *run) runBreakdown(ctx context.Context) error {
-	r.loadSummary(ctx, newRunSummary(modeBreakdown, r.issue.Number, r.ticketNumbers()))
-	r.publishSummary(ctx)
+	r.loadSummary(ctx, modeBreakdown, r.ticketNumbers())
+	r.summary.publish(ctx)
 	pr, err := r.advanceBreakdown(ctx)
-	r.summary.Tickets = r.ticketNumbers()
-	r.summary.exit(err)
-	r.publishSummary(ctx)
+	r.summary.ticketsPublished(r.ticketNumbers())
+	r.summary.exited(err)
+	r.summary.publish(ctx)
 	if err != nil {
 		return err
 	}
@@ -343,9 +343,7 @@ func (r *run) askTicketQuestions(ctx context.Context, stage Stage, ticket Issue,
 	for _, q := range report.OpenQuestions {
 		questions = append(questions, oneLine(q.Question))
 	}
-	r.measure(func(s *runSummary) {
-		s.Questions = append(s.Questions, ticketQuestions{Ticket: ticket.Number, Questions: questions})
-	})
+	r.summary.ticketAsked(ticket.Number, questions)
 	intro := fmt.Sprintf("El **Implementer** tiene preguntas sobre el spec de este ticket (Stage %s, Attempt %d del **Run** del issue #%d). "+
 		"Contestalas, volvé a poner `%s` y corré `make factory ISSUE=%d` para retomar el **Run**.",
 		stage, attempt, r.issue.Number, readyLabel, r.issue.Number)
@@ -375,9 +373,9 @@ func (r *run) pendingErr(ts *tickets) error {
 		}
 		reasons = append(reasons, fmt.Sprintf("#%d (%s)", s.Number, why))
 	}
-	cause := exitError
+	cause := ExitError
 	if needsInfo {
-		cause = exitOpenQuestion
+		cause = ExitOpenQuestion
 	}
 	return withCause(cause, stageStopErr(StageImplementation,
 		fmt.Sprintf("quedan tickets sin hacer y ninguno puede correr: %s; el PR queda en draft y el review no corre", strings.Join(reasons, ", ")),

@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"sync"
 
 	"github.com/godoylucase/event-handlers/factory/workspace"
 )
@@ -42,10 +41,9 @@ type run struct {
 	runSetup
 	repoDir string
 	log     *runLog
-	// summaryMu guards summary while the tickets of a Breakdown run in
-	// parallel: see measure.
-	summaryMu sync.Mutex
-	summary   *runSummary
+	// summary is the Run Summary of this start, which records the events of
+	// the Run.
+	summary *summary
 	// resume is the number of the Resume of this invocation, 0 for the first
 	// one: its Attempts keep their audit under attemptsDir.
 	resume int
@@ -116,11 +114,11 @@ func runIssue(ctx context.Context, opts Options, log *runLog) error {
 		return r.runBreakdown(ctx)
 	}
 
-	r.loadSummary(ctx, newRunSummary(modeDirect, r.issue.Number, []int{r.issue.Number}))
-	r.publishSummary(ctx)
+	r.loadSummary(ctx, modeDirect, []int{r.issue.Number})
+	r.summary.publish(ctx)
 	pr, err := r.advance(ctx, done)
-	r.summary.exit(err)
-	r.publishSummary(ctx)
+	r.summary.exited(err)
+	r.summary.publish(ctx)
 	if err != nil {
 		return err
 	}

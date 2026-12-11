@@ -183,12 +183,8 @@ func TestBrief_PromptOfThePRWriter(t *testing.T) {
 
 // prAttempt is the record of Attempt n of the PR Writer with outcome and, if
 // it failed, cause.
-func prAttempt(n int, outcome, cause string) map[string]any {
-	a := map[string]any{"stage": "pr", "resume": float64(0), "attempt": float64(n), "role": "pr_writer", "outcome": outcome}
-	if cause != "" {
-		a["cause"] = cause
-	}
-	return a
+func prAttempt(n int, outcome driver.Outcome, cause driver.FailureCause) driver.RunAttempt {
+	return driver.RunAttempt{Stage: driver.StagePR, Attempt: n, Role: driver.RolePRWriter, Outcome: outcome, Cause: cause}
 }
 
 // TestPR_Scenarios is the table of scenarios of the Stage of PR. Each row runs
@@ -207,11 +203,11 @@ func TestPR_Scenarios(t *testing.T) {
 		// wantFailures are pieces of the Falla section of the Brief of each
 		// Attempt of the PR Writer.
 		wantFailures [][]string
-		wantAttempts []map[string]any
+		wantAttempts []driver.RunAttempt
 		wantBlocked  int
 		wantTitle    string
 		// wantExit is the record of the exit of the Run; nil skips it.
-		wantExit map[string]any
+		wantExit *driver.RunExit
 		// unwantedErr are pieces the exit message must not carry.
 		unwantedErr []string
 	}{
@@ -219,7 +215,7 @@ func TestPR_Scenarios(t *testing.T) {
 			name:         "invalid title and then a valid one",
 			prWriter:     []fakeAttempt{{report: prWriterWith("Agrega feature")}, {report: prWriterReport}},
 			wantFailures: [][]string{{"Ninguna"}, {"`schema`", previousReport, `"title": "Agrega feature"`}},
-			wantAttempts: []map[string]any{prAttempt(1, "failed", "schema"), prAttempt(2, "ok", "")},
+			wantAttempts: []driver.RunAttempt{prAttempt(1, "failed", "schema"), prAttempt(2, "ok", "")},
 			wantTitle:    "feat: agrega feature",
 		},
 		{
@@ -227,20 +223,20 @@ func TestPR_Scenarios(t *testing.T) {
 			prWriter:     []fakeAttempt{{report: prWriterWith("feature: agrega feature")}, {report: prWriterWith("feat agrega feature")}},
 			wantErr:      []string{"Stage pr, Attempt 2", "se agotaron los 2 Attempts del PR Writer", "`schema`", "Qué hacer", "make factory ISSUE=42"},
 			wantFailures: [][]string{{"Ninguna"}, {"`schema`"}},
-			wantAttempts: []map[string]any{prAttempt(1, "failed", "schema"), prAttempt(2, "failed", "schema")},
+			wantAttempts: []driver.RunAttempt{prAttempt(1, "failed", "schema"), prAttempt(2, "failed", "schema")},
 		},
 		{
 			name:         "title with scope and breaking change",
 			prWriter:     []fakeAttempt{{report: prWriterWith("feat(driver)!: agrega el Resume")}},
 			wantFailures: [][]string{{"Ninguna"}},
-			wantAttempts: []map[string]any{prAttempt(1, "ok", "")},
+			wantAttempts: []driver.RunAttempt{prAttempt(1, "ok", "")},
 			wantTitle:    "feat(driver)!: agrega el Resume",
 		},
 		{
 			name:         "PR Writer that leaves the worktree dirty and then is clean",
 			prWriter:     []fakeAttempt{dirty, {report: prWriterReport}},
 			wantFailures: [][]string{{"Ninguna"}, {"`side_effect`", "notes.md", "recreó", previousReport, "Agrega **feature.go**."}},
-			wantAttempts: []map[string]any{prAttempt(1, "failed", "side_effect"), prAttempt(2, "ok", "")},
+			wantAttempts: []driver.RunAttempt{prAttempt(1, "failed", "side_effect"), prAttempt(2, "ok", "")},
 			wantTitle:    "feat: agrega feature",
 		},
 		{
@@ -248,20 +244,20 @@ func TestPR_Scenarios(t *testing.T) {
 			prWriter:     []fakeAttempt{dirty, dirty},
 			wantErr:      []string{"Stage pr, Attempt 2", "se agotaron", "`side_effect`", "Qué hacer"},
 			wantFailures: [][]string{{"Ninguna"}, {"`side_effect`"}},
-			wantAttempts: []map[string]any{prAttempt(1, "failed", "side_effect"), prAttempt(2, "failed", "side_effect")},
+			wantAttempts: []driver.RunAttempt{prAttempt(1, "failed", "side_effect"), prAttempt(2, "failed", "side_effect")},
 		},
 		{
 			name:         "PR Writer that commits and then is clean",
 			prWriter:     []fakeAttempt{{commit: true, report: prWriterReport}, {report: prWriterReport}},
 			wantFailures: [][]string{{"Ninguna"}, {"`side_effect`", "HEAD"}},
-			wantAttempts: []map[string]any{prAttempt(1, "failed", "side_effect"), prAttempt(2, "ok", "")},
+			wantAttempts: []driver.RunAttempt{prAttempt(1, "failed", "side_effect"), prAttempt(2, "ok", "")},
 			wantTitle:    "feat: agrega feature",
 		},
 		{
 			name:         "timeout of the PR Writer and then done",
 			prWriter:     []fakeAttempt{{timeout: true}, {report: prWriterReport}},
 			wantFailures: [][]string{{"Ninguna"}, {"`timeout`", "10m0s"}},
-			wantAttempts: []map[string]any{prAttempt(1, "failed", "timeout"), prAttempt(2, "ok", "")},
+			wantAttempts: []driver.RunAttempt{prAttempt(1, "failed", "timeout"), prAttempt(2, "ok", "")},
 			wantTitle:    "feat: agrega feature",
 		},
 		{
@@ -269,7 +265,7 @@ func TestPR_Scenarios(t *testing.T) {
 			prWriter:     []fakeAttempt{{report: prWriterBlocked}},
 			wantErr:      []string{"Stage pr, Attempt 1", "el PR Writer devolvió `blocked`", "no hay diff", "Qué hacer"},
 			wantFailures: [][]string{{"Ninguna"}},
-			wantAttempts: []map[string]any{prAttempt(1, "blocked", "")},
+			wantAttempts: []driver.RunAttempt{prAttempt(1, "blocked", "")},
 			wantBlocked:  1,
 		},
 		{
@@ -280,8 +276,8 @@ func TestPR_Scenarios(t *testing.T) {
 			wantErr:      []string{"Stage pr", "Gate final", "make factory-gate", "check: algo salió mal", "draft", "Qué hacer"},
 			unwantedErr:  []string{"Attempt"},
 			wantFailures: [][]string{{"Ninguna"}},
-			wantAttempts: []map[string]any{prAttempt(1, "ok", "")},
-			wantExit:     gateExit("pr"),
+			wantAttempts: []driver.RunAttempt{prAttempt(1, "ok", "")},
+			wantExit:     new(gateExit("pr")),
 		},
 	}
 	for _, tt := range tests {
@@ -300,7 +296,7 @@ func TestPR_Scenarios(t *testing.T) {
 						require.Contains(t, section(t, invs[k].Brief, "Falla"), piece, "Brief of the PR Writer in Attempt %d", k+1)
 					}
 				}
-				summary := runSummaryJSON(t, env)
+				summary := summaryOf(t, env)
 				require.Equal(t, tt.wantAttempts, summary.Attempts[len(summary.Attempts)-len(tt.wantAttempts):])
 				require.Equal(t, tt.wantBlocked, summary.Blocked)
 				require.Equal(t, "done", remoteLog(t, env, "%(trailers:key=Factory-Review,valueonly)"),
@@ -322,7 +318,7 @@ func TestPR_Scenarios(t *testing.T) {
 					require.NotContains(t, err.Error(), piece)
 				}
 				if tt.wantExit != nil {
-					require.Equal(t, []map[string]any{tt.wantExit}, resumeSummaryOf(t, env).Exits)
+					require.Equal(t, []driver.RunExit{*tt.wantExit}, summary.Exits)
 				}
 				require.True(t, pr.Draft, "the pull request stays in draft")
 				require.DirExists(t, runWorktree(env), "keeps the worktree for audit")

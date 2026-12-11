@@ -159,9 +159,9 @@ type issueData struct {
 	outside map[int]string
 	pr      PullRequest
 	hasPR   bool
-	// summary is the JSON of the Run Summary of the issue; nil if it has none
-	// or it cannot be read.
-	summary *summaryData
+	// summary is the Run Summary of the issue; nil if it has none or it
+	// cannot be read.
+	summary *driver.RunSummary
 }
 
 // asList is what d says of issue as the list reads GitHub, so the status of
@@ -204,7 +204,10 @@ func fetchIssue(ctx context.Context, gh GitHub, cfg driver.GitHubConfig, issue i
 	}
 	data := &issueData{repo: cfg.Repo, issue: is, subs: subs, outside: map[int]string{}, pr: pr, hasPR: hasPR}
 	if hasSummary {
-		data.summary = parseRunSummary(body)
+		// A Run Summary the Driver cannot read shows as one the issue lacks.
+		if s, err := driver.ParseRunSummary(body); err == nil {
+			data.summary = &s
+		}
 	}
 	for _, s := range subs {
 		for _, b := range s.BlockedBy {
@@ -240,7 +243,7 @@ func buildDetail(ctx context.Context, checkout string, run Run, choices []Run, d
 	}
 	commits := runCommits(ctx, worktreeOf(run, checkout), baseRef(checkout), run.Issue)
 	alive := run.Status == StatusRunning
-	var summary *summaryData
+	var summary *driver.RunSummary
 	if data != nil {
 		summary = data.summary
 	}

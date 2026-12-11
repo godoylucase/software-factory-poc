@@ -91,28 +91,6 @@ var wantBreakdown = map[int]published{
 	},
 }
 
-// breakdownSummary is the part of the JSON of the Run Summary about the
-// Breakdown.
-type breakdownSummary struct {
-	Mode    string           `json:"mode"`
-	Tickets []int            `json:"tickets"`
-	Resumes int              `json:"resumes"`
-	Exits   []map[string]any `json:"exits"`
-}
-
-func breakdownSummaryOf(t *testing.T, env *preflightEnv) breakdownSummary {
-	t.Helper()
-	summaries := runSummaries(env)
-	require.Len(t, summaries, 1, "one Run Summary comment")
-	_, rest, ok := strings.Cut(summaries[0], "```json\n")
-	require.True(t, ok)
-	block, _, ok := strings.Cut(rest, "\n```")
-	require.True(t, ok)
-	var data breakdownSummary
-	require.NoError(t, json.Unmarshal([]byte(block), &data))
-	return data
-}
-
 // newPublicationEnv is the world of a publication test: once the Breakdown is
 // published, the Run goes on to its first ticket, whose Implementer returns
 // blocked, so the Run stops right after the publication.
@@ -157,10 +135,10 @@ func TestPublication_PublishesTheBreakdown(t *testing.T) {
 	}, writesWith(env.github.published(), "create sub-issue", "dependency"),
 		"creates the tickets in the order of the file, then the dependencies")
 
-	summary := breakdownSummaryOf(t, env)
+	summary := summaryOf(t, env)
 	require.Equal(t, "breakdown", summary.Mode)
 	require.Equal(t, []int{101, 102, 103}, summary.Tickets)
-	require.Equal(t, []map[string]any{exit("implementation", "blocked")}, summary.Exits)
+	require.Equal(t, []driver.RunExit{exit("implementation", "blocked")}, summary.Exits)
 	require.Contains(t, runSummaries(env)[0], "**Breakdown** del issue #42, con 3 tickets", "readable block")
 }
 
@@ -216,7 +194,7 @@ func TestPublication_CutHalfWayWithoutTheLocalBreakdown(t *testing.T) {
 	for _, c := range env.github.comments() {
 		require.NotContains(t, c, "factory:breakdown-published", "does not mark the Breakdown as published")
 	}
-	require.Equal(t, []map[string]any{exit("publication", "error"), exit("publication", "error")}, breakdownSummaryOf(t, env).Exits)
+	require.Equal(t, []driver.RunExit{exit("publication", "error"), exit("publication", "error")}, summaryOf(t, env).Exits)
 
 	// With the local Breakdown back, the Resume completes the publication.
 	writeTickets(t, env, breakdownTickets)
@@ -307,10 +285,10 @@ func TestPublication_ResumeCompletesAPublicationCutHalfWay(t *testing.T) {
 				got[n] = p
 			}
 			require.Equal(t, wantBreakdown, got, "completes the publication without duplicating sub-issues")
-			summary := breakdownSummaryOf(t, env)
+			summary := summaryOf(t, env)
 			require.Equal(t, 1, summary.Resumes)
 			require.Equal(t, "breakdown", summary.Mode)
-			require.Equal(t, []map[string]any{exit("publication", "error"), exit("implementation", "blocked")}, summary.Exits)
+			require.Equal(t, []driver.RunExit{exit("publication", "error"), exit("implementation", "blocked")}, summary.Exits)
 		})
 	}
 }
@@ -444,7 +422,7 @@ func TestPublication_AfterPublishing(t *testing.T) {
 			require.Equal(t, before, writesWith(env.github.published(), "create", "dependency", "labels"),
 				"GitHub rules: publishes nothing more")
 			require.Equal(t, tt.want, publishedBreakdown(t, env))
-			summary := breakdownSummaryOf(t, env)
+			summary := summaryOf(t, env)
 			require.Equal(t, "breakdown", summary.Mode)
 			require.Equal(t, tt.wantTickets, summary.Tickets)
 			require.Equal(t, 1, summary.Resumes)

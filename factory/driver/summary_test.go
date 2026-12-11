@@ -1,0 +1,339 @@
+package driver_test
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/godoylucase/event-handlers/factory/driver"
+)
+
+// summaryWorld is a Run Summary loaded on a fake GitHub with the issue of the
+// tests, with its log.
+type summaryWorld struct {
+	github *fakeGitHub
+	log    *syncBuffer
+	// claimed is the count of Resumes the Run Summary gave to claim.
+	claimed int
+	summary *driver.Summary
+}
+
+// syncBuffer is a buffer safe for the writes of the log from several
+// goroutines.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// newSummaryWorld loads the Run Summary of a Direct Run of the issue of the
+// tests from gh, whose Driver claims the Resume resume, or the count it gets
+// if resume is negative.
+func newSummaryWorld(t *testing.T, gh *fakeGitHub, mode string, tickets []int, resume int) *summaryWorld {
+	t.Helper()
+	w := &summaryWorld{github: gh, log: &syncBuffer{}}
+	w.summary = driver.LoadSummary(t.Context(), gh, slog.New(slog.NewTextHandler(w.log, nil)), mode, issueNumber, tickets,
+		func(resumes int) int {
+			w.claimed = resumes
+			if resume < 0 {
+				return resumes
+			}
+			return resume
+		})
+	return w
+}
+
+// githubWithIssue is a fake GitHub with the issue of the tests.
+func githubWithIssue() *fakeGitHub {
+	gh := newFakeGitHub()
+	gh.addIssue(driver.Issue{Number: issueNumber})
+	return gh
+}
+
+// published publishes the Run Summary of w and reads it back from the issue
+// with driver.ParseRunSummary.
+func (w *summaryWorld) published(t *testing.T) driver.RunSummary {
+	t.Helper()
+	w.summary.Publish(t.Context())
+	body, ok, err := w.github.FindComment(t.Context(), issueNumber, driver.SummaryMarker)
+	require.NoError(t, err)
+	require.True(t, ok, "publishes the Run Summary comment")
+	s, err := driver.ParseRunSummary(body)
+	require.NoError(t, err)
+	return s
+}
+
+func TestSummary_AStartWithoutAPreviousRunSummaryStartsEmpty(t *testing.T) {
+	t.Parallel()
+	w := newSummaryWorld(t, githubWithIssue(), "breakdown", []int{101, 102}, -1)
+
+	got := w.published(t)
+
+	require.Equal(t, 0, w.claimed)
+	require.Equal(t, "breakdown", got.Mode)
+	require.Equal(t, issueNumber, got.Issue)
+	require.Equal(t, []int{101, 102}, got.Tickets)
+	require.Empty(t, got.Attempts)
+	require.Equal(t, map[string]int{"standards": 0, "spec": 0}, got.Findings)
+	require.Equal(t, 0, got.Resumes)
+	require.Empty(t, got.Exits)
+	require.Nil(t, got.WallClockSeconds)
+	require.Empty(t, got.Warnings)
+	require.False(t, got.StartedAt.IsZero())
+}
+
+func TestSummary_CountsTheAttemptsThatEndedBlockedOrWithOpenQuestions(t *testing.T) {
+	t.Parallel()
+	w := newSummaryWorld(t, githubWithIssue(), "direct", []int{issueNumber}, 0)
+	attempts := []driver.RunAttempt{
+		{Stage: driver.StageImplementation, Attempt: 1, Role: driver.RoleImplementer, Outcome: "failed", Cause: "gate", Target: "factory-gate"},
+		{Stage: driver.StageImplementation, Attempt: 2, Role: driver.RoleImplementer, Outcome: "open_question"},
+		{Stage: driver.StageImplementation, Ticket: 101, Attempt: 1, Role: driver.RoleImplementer, Outcome: "open_question"},
+		{Stage: driver.StageReview, Attempt: 1, Role: driver.RoleReviewer, Outcome: "blocked"},
+		{Stage: driver.StagePR, Resume: 1, Attempt: 1, Role: driver.RolePRWriter, Outcome: "ok"},
+	}
+	for _, a := range attempts {
+		w.summary.AttemptEnded(a)
+	}
+
+	got := w.published(t)
+
+	require.Equal(t, attempts, got.Attempts, "every Attempt, in order")
+	require.Equal(t, 2, got.OpenQuestions)
+	require.Equal(t, 1, got.Blocked)
+}
+
+func TestSummary_TokensThatTheRuntimeDidNotReportAreNullWithAWarning(t *testing.T) {
+	t.Parallel()
+	w := newSummaryWorld(t, githubWithIssue(), "direct", []int{issueNumber}, 2)
+	w.summary.TokensSpent(driver.RoleImplementer, "claude", "opus", 2, 1, cachedTokens(10, 20, 30, 4))
+	w.summary.TokensSpent(driver.RoleImplementer, "claude", "opus", 2, 2, cachedTokens(1, 2, 3, 5))
+	w.summary.TokensSpent(driver.RoleReviewer, "claude", "opus", 2, 1, cachedTokens(7, 0, 0, 3))
+	w.summary.TokensSpent(driver.RoleReviewer, "claude", "opus", 2, 2, nil)
+
+	got := w.published(t)
+
+	require.Equal(t, []driver.RunTokens{
+		{Role: driver.RoleImplementer, Runtime: "claude", Model: "opus", TokenCounts: driver.TokenCounts{
+			UncachedInput: new(11), CacheWrite: new(22), CacheRead: new(33), Output: new(9),
+		}},
+		{Role: driver.RoleReviewer, Runtime: "claude", Model: "opus"},
+	}, got.Tokens, "each count adds up on its own; nil tokens leave every count of the Role in null")
+	warning := "el runtime claude no informó los tokens del Attempt 2 del Resume 2 del reviewer: sus tokens quedan en null"
+	require.Equal(t, []string{warning}, got.Warnings)
+	require.Contains(t, logLineOf(t, w.log.String(), warning), "level=WARN")
+}
+
+func TestSummary_RecordsTheFindingsByAxisAndOneByOne(t *testing.T) {
+	t.Parallel()
+	w := newSummaryWorld(t, githubWithIssue(), "direct", []int{issueNumber}, 0)
+	w.summary.Reviewed(1,
+		driver.ReviewerFinding{Axis: "standards", File: "a.go", Line: new(3), Summary: "nombre", Suggestion: "renombralo"},
+		driver.ReviewerFinding{Axis: "spec", File: "b.go", Summary: "falta un test", Suggestion: "agregalo"},
+		driver.ReviewerFinding{Axis: "spec", File: "c.go", Summary: "otro", Suggestion: "x"},
+	)
+	w.summary.CorrectionStarted()
+
+	got := w.published(t)
+
+	require.Equal(t, map[string]int{"standards": 1, "spec": 2}, got.Findings)
+	require.Equal(t, []driver.RunFinding{
+		{Resume: 1, Axis: "standards", File: "a.go", Line: new(3), Summary: "nombre"},
+		{Resume: 1, Axis: "spec", File: "b.go", Summary: "falta un test"},
+		{Resume: 1, Axis: "spec", File: "c.go", Summary: "otro"},
+	}, got.ReviewFindings, "without the suggestion")
+	require.Equal(t, 1, got.CorrectionRounds)
+}
+
+func TestSummary_RecordsTheQuestionsAndThePublishedTickets(t *testing.T) {
+	t.Parallel()
+	w := newSummaryWorld(t, githubWithIssue(), "breakdown", []int{}, 0)
+	w.summary.TicketAsked(102, "¿Qué devuelve?", "¿Y sin issue?")
+	w.summary.TicketsPublished(101, 102)
+
+	got := w.published(t)
+
+	require.Equal(t, []driver.RunQuestions{{Ticket: 102, Questions: []string{"¿Qué devuelve?", "¿Y sin issue?"}}}, got.Questions)
+	require.Equal(t, []int{101, 102}, got.Tickets)
+}
+
+func TestSummary_AWarningGoesToTheRunSummaryAndToTheLog(t *testing.T) {
+	t.Parallel()
+	w := newSummaryWorld(t, githubWithIssue(), "direct", []int{issueNumber}, 0)
+
+	w.summary.Warn("no se pudo escribir el transcript")
+
+	require.Equal(t, []string{"no se pudo escribir el transcript"}, w.published(t).Warnings)
+	require.Contains(t, logLineOf(t, w.log.String(), "no se pudo escribir el transcript"), "level=WARN")
+}
+
+func TestSummary_TheExitWithThePullRequestReadyRecordsTheWallClock(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := newSummaryWorld(t, githubWithIssue(), "direct", []int{issueNumber}, 0)
+		time.Sleep(90 * time.Second)
+
+		w.summary.Exited(nil)
+
+		got := w.published(t)
+		require.Equal(t, []driver.RunExit{{Stage: driver.StagePR, Cause: "pr_ready"}}, got.Exits)
+		require.NotNil(t, got.WallClockSeconds)
+		require.Equal(t, int64(90), *got.WallClockSeconds)
+	})
+}
+
+func TestSummary_TheExitWithAnErrorRecordsItsStageAndItsCause(t *testing.T) {
+	t.Parallel()
+	w := newSummaryWorld(t, githubWithIssue(), "direct", []int{issueNumber}, 0)
+
+	w.summary.Exited(driver.StopErr(driver.StageReview, driver.ExitBlocked))
+	w.summary.Exited(driver.GateStopErr(driver.StageImplementation, "factory-gate"))
+	w.summary.Exited(errors.New("otra cosa"))
+
+	got := w.published(t)
+	require.Equal(t, []driver.RunExit{
+		{Stage: driver.StageReview, Cause: driver.ExitBlocked},
+		{Stage: driver.StageImplementation, Cause: driver.ExitCause(driver.CauseGate), Target: "factory-gate"},
+		{Cause: driver.ExitError},
+	}, got.Exits)
+	require.Nil(t, got.WallClockSeconds)
+}
+
+func TestSummary_AccumulatesThePreviousRunSummary(t *testing.T) {
+	t.Parallel()
+	gh := githubWithIssue()
+	first := newSummaryWorld(t, gh, "direct", []int{issueNumber}, 0)
+	first.summary.AttemptEnded(driver.RunAttempt{Stage: driver.StageImplementation, Attempt: 1, Role: driver.RoleImplementer, Outcome: "blocked"})
+	first.summary.TokensSpent(driver.RoleImplementer, "claude", "opus", 0, 1, cachedTokens(1, 2, 3, 4))
+	first.summary.Reviewed(0, driver.ReviewerFinding{Axis: "spec", File: "a.go", Summary: "s"})
+	first.summary.Exited(driver.StopErr(driver.StageImplementation, "blocked"))
+	before := first.published(t)
+
+	second := newSummaryWorld(t, gh, "breakdown", []int{101}, -1)
+	second.summary.AttemptEnded(driver.RunAttempt{Stage: driver.StageImplementation, Resume: 1, Attempt: 1, Role: driver.RoleImplementer, Outcome: "ok"})
+	second.summary.TokensSpent(driver.RoleImplementer, "claude", "opus", 1, 1, cachedTokens(10, 20, 30, 40))
+	got := second.published(t)
+
+	require.Equal(t, 1, second.claimed, "the Resumes of the previous Run Summary plus one")
+	require.Equal(t, 1, got.Resumes)
+	require.Equal(t, "breakdown", got.Mode, "the mode of this start")
+	require.Equal(t, []int{101}, got.Tickets, "the tickets of this start")
+	require.True(t, got.StartedAt.Equal(before.StartedAt), "keeps the first start")
+	require.Equal(t, append(before.Attempts, driver.RunAttempt{
+		Stage: driver.StageImplementation, Resume: 1, Attempt: 1, Role: driver.RoleImplementer, Outcome: "ok",
+	}), got.Attempts)
+	require.Equal(t, 1, got.Blocked)
+	require.Equal(t, []driver.RunTokens{{Role: driver.RoleImplementer, Runtime: "claude", Model: "opus", TokenCounts: driver.TokenCounts{
+		UncachedInput: new(11), CacheWrite: new(22), CacheRead: new(33), Output: new(44),
+	}}}, got.Tokens)
+	require.Equal(t, before.ReviewFindings, got.ReviewFindings)
+	require.Equal(t, before.Findings, got.Findings)
+	require.Equal(t, before.Exits, got.Exits)
+	require.Empty(t, got.Warnings)
+}
+
+func TestSummary_RecordsTheResumeTheDriverClaims(t *testing.T) {
+	t.Parallel()
+	gh := githubWithIssue()
+	newSummaryWorld(t, gh, "direct", []int{issueNumber}, 0).published(t)
+
+	w := newSummaryWorld(t, gh, "direct", []int{issueNumber}, 4)
+
+	require.Equal(t, 1, w.claimed)
+	require.Equal(t, 4, w.published(t).Resumes, "the folders of attempts/ decide the Resume, not the Run Summary")
+}
+
+func TestSummary_StartsOverWithAWarningIfThePreviousOneCannotBeRead(t *testing.T) {
+	t.Parallel()
+	gh := githubWithIssue()
+	require.NoError(t, gh.UpsertComment(t.Context(), issueNumber, driver.SummaryMarker, driver.SummaryMarker+"\nroto, sin JSON"))
+
+	w := newSummaryWorld(t, gh, "direct", []int{issueNumber}, 3)
+	got := w.published(t)
+
+	require.Equal(t, 0, w.claimed, "starts over")
+	require.Equal(t, 3, got.Resumes, "the Resume the Driver claims")
+	require.Empty(t, got.Attempts)
+	require.Len(t, got.Warnings, 1)
+	require.Contains(t, got.Warnings[0], "no se pudo leer el Run Summary anterior (no tiene el bloque JSON)")
+	require.Contains(t, logLineOf(t, w.log.String(), "Run Summary anterior"), "level=WARN")
+}
+
+func TestSummary_ConcurrentEventsLoseNone(t *testing.T) {
+	t.Parallel()
+	w := newSummaryWorld(t, githubWithIssue(), "breakdown", []int{}, 0)
+	const n = 50
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			outcome := driver.OutcomeBlocked
+			if i%2 == 1 {
+				outcome = driver.OutcomeOpenQuestion
+			}
+			w.summary.AttemptEnded(driver.RunAttempt{Stage: driver.StageImplementation, Ticket: 100 + i, Attempt: 1, Role: driver.RoleImplementer, Outcome: outcome})
+			w.summary.TokensSpent(driver.RoleImplementer, "claude", "opus", 0, 1, cachedTokens(1, 1, 1, 1))
+			w.summary.Reviewed(0, driver.ReviewerFinding{Axis: "spec", File: "a.go", Summary: "s"})
+			w.summary.CorrectionStarted()
+			w.summary.TicketAsked(100+i, "¿?")
+			w.summary.Warn(fmt.Sprintf("aviso %d", i))
+			w.summary.TicketsPublished(100 + i)
+			w.summary.Exited(driver.StopErr(driver.StageImplementation, driver.ExitBlocked))
+			w.summary.Publish(t.Context())
+		})
+	}
+	wg.Wait()
+
+	got := w.published(t)
+
+	require.Len(t, got.Attempts, n)
+	require.Equal(t, n/2, got.Blocked)
+	require.Equal(t, n/2, got.OpenQuestions)
+	require.Len(t, got.Exits, n)
+	require.Len(t, got.Tickets, 1, "the tickets of one of the events, whole")
+	require.GreaterOrEqual(t, got.Tickets[0], 100)
+	require.Equal(t, []driver.RunTokens{{Role: driver.RoleImplementer, Runtime: "claude", Model: "opus", TokenCounts: driver.TokenCounts{
+		UncachedInput: new(n), CacheWrite: new(n), CacheRead: new(n), Output: new(n),
+	}}}, got.Tokens)
+	require.Equal(t, n, got.Findings["spec"])
+	require.Len(t, got.ReviewFindings, n)
+	require.Equal(t, n, got.CorrectionRounds)
+	require.Len(t, got.Questions, n)
+	require.Len(t, got.Warnings, n)
+}
+
+// logLineOf returns the line of log that contains every piece.
+func logLineOf(t *testing.T, log string, pieces ...string) string {
+	t.Helper()
+	for line := range strings.Lines(log) {
+		match := true
+		for _, p := range pieces {
+			if !strings.Contains(line, p) {
+				match = false
+			}
+		}
+		if match {
+			return line
+		}
+	}
+	require.Failf(t, "no line of the log has the pieces", "%v in:\n%s", pieces, log)
+	return ""
+}

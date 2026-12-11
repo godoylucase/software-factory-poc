@@ -1,0 +1,145 @@
+<!-- factory:run-summary -->
+## Run Summary
+
+**Breakdown** del issue #7, con 2 tickets publicados: #101, #102.
+
+### Attempts
+
+| Resume | Stage | Ticket | Attempt | Role | Resultado | Causa |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 | implementation | #101 | 1 | implementer | failed | gate (`make factory-gate`) |
+| 0 | implementation | #102 | 1 | implementer | open_question |  |
+| 1 | review | #7 | 1 | reviewer | ok |  |
+
+Reports con `open_question`: 1. Reports con `blocked`: 0.
+
+### Preguntas abiertas
+
+- #102: ¿Qué devuelve? ¿Y sin issue?
+
+Findings: 1 de Standards y 1 de Spec. Rondas de corrección: 1.
+
+Resumes: 1. Salidas: `gate` (`make factory-gate`) en implementation, `pr_ready` en pr.
+
+Tiempo de reloj hasta el PR listo: 1h2m5s.
+
+### Tokens
+
+| Role | Runtime | Modelo | Nuevos | Escritura de cache | Lectura de cache | Salida |
+| --- | --- | --- | --- | --- | --- | --- |
+| implementer | claude | opus | 100 | 10 | 1000 | 50 |
+| reviewer | claude | opus | null | null | null | null |
+
+### Avisos
+
+- un aviso
+
+<details><summary>JSON</summary>
+
+```json
+{
+  "mode": "breakdown",
+  "issue": 7,
+  "tickets": [
+    101,
+    102
+  ],
+  "attempts": [
+    {
+      "stage": "implementation",
+      "resume": 0,
+      "ticket": 101,
+      "attempt": 1,
+      "role": "implementer",
+      "outcome": "failed",
+      "cause": "gate",
+      "target": "factory-gate"
+    },
+    {
+      "stage": "implementation",
+      "resume": 0,
+      "ticket": 102,
+      "attempt": 1,
+      "role": "implementer",
+      "outcome": "open_question"
+    },
+    {
+      "stage": "review",
+      "resume": 1,
+      "attempt": 1,
+      "role": "reviewer",
+      "outcome": "ok"
+    }
+  ],
+  "open_questions": 1,
+  "blocked": 0,
+  "questions": [
+    {
+      "ticket": 102,
+      "questions": [
+        "¿Qué devuelve?",
+        "¿Y sin issue?"
+      ]
+    }
+  ],
+  "findings": {
+    "spec": 1,
+    "standards": 1
+  },
+  "review_findings": [
+    {
+      "resume": 1,
+      "axis": "standards",
+      "file": "a.go",
+      "line": 3,
+      "summary": "nombre"
+    },
+    {
+      "resume": 1,
+      "axis": "spec",
+      "file": "b.go",
+      "summary": "falta un test"
+    }
+  ],
+  "correction_rounds": 1,
+  "tokens": [
+    {
+      "role": "implementer",
+      "runtime": "claude",
+      "model": "opus",
+      "uncached_input": 100,
+      "cache_write": 10,
+      "cache_read": 1000,
+      "output": 50
+    },
+    {
+      "role": "reviewer",
+      "runtime": "claude",
+      "model": "opus",
+      "uncached_input": null,
+      "cache_write": null,
+      "cache_read": null,
+      "output": null
+    }
+  ],
+  "resumes": 1,
+  "exits": [
+    {
+      "stage": "implementation",
+      "cause": "gate",
+      "target": "factory-gate"
+    },
+    {
+      "stage": "pr",
+      "cause": "pr_ready"
+    }
+  ],
+  "started_at": "2026-12-01T10:00:00Z",
+  "wall_clock_seconds": 3725,
+  "warnings": [
+    "un aviso"
+  ]
+}
+```
+
+</details>

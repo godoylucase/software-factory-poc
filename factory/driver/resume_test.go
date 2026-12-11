@@ -1,8 +1,6 @@
 package driver_test
 
 import (
-	"encoding/json"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,38 +15,16 @@ import (
 	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
-// resumeSummary is the part of the JSON of the Run Summary about the Resumes.
-type resumeSummary struct {
-	Attempts         []map[string]any `json:"attempts"`
-	Resumes          int              `json:"resumes"`
-	Exits            []map[string]any `json:"exits"`
-	StartedAt        time.Time        `json:"started_at"`
-	WallClockSeconds *int64           `json:"wall_clock_seconds"`
-}
-
-func resumeSummaryOf(t *testing.T, env *preflightEnv) resumeSummary {
-	t.Helper()
-	summaries := runSummaries(env)
-	require.Len(t, summaries, 1, "one Run Summary comment")
-	_, rest, ok := strings.Cut(summaries[0], "```json\n")
-	require.True(t, ok)
-	block, _, ok := strings.Cut(rest, "\n```")
-	require.True(t, ok)
-	var data resumeSummary
-	require.NoError(t, json.Unmarshal([]byte(block), &data))
-	return data
-}
-
 // exit is the record of an exit of the Run in stage with cause.
-func exit(stage, cause string) map[string]any {
-	return map[string]any{"stage": stage, "cause": cause}
+func exit(stage string, cause driver.ExitCause) driver.RunExit {
+	return driver.RunExit{Stage: driver.Stage(stage), Cause: cause}
 }
 
 // gateExit is the record of an exit from stage because the Gate, make
 // factory-gate, failed.
-func gateExit(stage string) map[string]any {
+func gateExit(stage string) driver.RunExit {
 	e := exit(stage, "gate")
-	e["target"] = "factory-gate"
+	e.Target = "factory-gate"
 	return e
 }
 
@@ -92,7 +68,7 @@ func TestResume_Scenarios(t *testing.T) {
 		// first scripts the first invocation, which stops at the cut.
 		first func(rt *fakeRuntime)
 		// firstExit is the exit of the first invocation.
-		firstExit map[string]any
+		firstExit driver.RunExit
 		// between is what the HumanEngineer does before the Resume.
 		between func(t *testing.T, env *preflightEnv)
 		// second scripts the Resume.
@@ -199,7 +175,7 @@ func TestResume_Scenarios(t *testing.T) {
 				env := newPreflightEnv(t)
 				tt.first(env.runtime)
 				require.Error(t, driver.Run(t.Context(), env.opts), "the first invocation stops at the cut")
-				firstAttempts := resumeSummaryOf(t, env).Attempts
+				firstAttempts := summaryOf(t, env).Attempts
 				if tt.between != nil {
 					tt.between(t, env)
 				}
@@ -221,9 +197,9 @@ func TestResume_Scenarios(t *testing.T) {
 				require.False(t, pr.Draft)
 				require.Equal(t, 1, strings.Count(strings.Join(env.github.published(), "\n"), "create draft PR"), "one pull request")
 
-				summary := resumeSummaryOf(t, env)
+				summary := summaryOf(t, env)
 				require.Equal(t, 1, summary.Resumes)
-				require.Equal(t, []map[string]any{tt.firstExit, exit("pr", "pr_ready")}, summary.Exits)
+				require.Equal(t, []driver.RunExit{tt.firstExit, exit("pr", "pr_ready")}, summary.Exits)
 				require.Equal(t, firstAttempts, summary.Attempts[:len(firstAttempts)], "keeps the Attempts of the first invocation")
 				require.Len(t, summary.Attempts, len(firstAttempts)+len(tt.wantRoles), "adds the Attempts of the Resume")
 				require.Contains(t, runSummaries(env)[0], "Resumes: 1.", "readable block")
@@ -281,9 +257,9 @@ func TestResume_RecreatesTheWorktreeFromTheBranch(t *testing.T) {
 	err := driver.Run(t.Context(), env.opts)
 
 	require.NoError(t, err)
-	require.Equal(t, []map[string]any{withResume(reviewedBy("reviewer", 1, "ok"), 1)},
-		slices.DeleteFunc(resumeSummaryOf(t, env).Attempts, func(a map[string]any) bool {
-			return a["role"] != "reviewer" || a["outcome"] == "blocked"
+	require.Equal(t, []driver.RunAttempt{withResume(reviewedBy("reviewer", 1, "ok"), 1)},
+		slices.DeleteFunc(summaryOf(t, env).Attempts, func(a driver.RunAttempt) bool {
+			return a.Role != driver.RoleReviewer || a.Outcome == "blocked"
 		}), "the Reviewer finds a clean worktree: the untracked file is gone")
 	require.Len(t, rt.received(driver.RoleReviewer), 1)
 	require.NotContains(t, runGit(t, env.repo.remote, "log", "--format=%s", runBranch), "commit local",
@@ -297,7 +273,7 @@ func TestResume_RunSummaryMeasuresTheWallClockFromTheFirstStart(t *testing.T) {
 		env.runtime.script(driver.RoleImplementer, fakeAttempt{edits: featureEdits, report: openQuestionReport})
 		start := time.Now()
 		require.Error(t, driver.Run(t.Context(), env.opts))
-		first := resumeSummaryOf(t, env)
+		first := summaryOf(t, env)
 		require.Nil(t, first.WallClockSeconds, "null until the pull request is ready")
 		require.True(t, first.StartedAt.Equal(start), "the first start")
 		require.Contains(t, runSummaries(env)[0], "Tiempo de reloj hasta el PR listo: todavía no")
@@ -307,7 +283,7 @@ func TestResume_RunSummaryMeasuresTheWallClockFromTheFirstStart(t *testing.T) {
 		freshRuntime(env).script(driver.RoleImplementer, implementationDone)
 		require.NoError(t, driver.Run(t.Context(), env.opts))
 
-		summary := resumeSummaryOf(t, env)
+		summary := summaryOf(t, env)
 		require.True(t, summary.StartedAt.Equal(start), "keeps the first start")
 		require.NotNil(t, summary.WallClockSeconds)
 		require.Equal(t, int64(2*60*60), *summary.WallClockSeconds, "from the first start to the pull request ready")
@@ -324,11 +300,11 @@ func TestResume_RunSummaryStartsOverIfThePreviousOneCannotBeRead(t *testing.T) {
 	err := driver.Run(t.Context(), env.opts)
 
 	require.NoError(t, err, "the measurement is never a Gate")
-	summary := runSummaryJSON(t, env)
+	summary := summaryOf(t, env)
 	require.True(t, slices.ContainsFunc(summary.Warnings, func(w string) bool {
 		return strings.Contains(w, "Run Summary anterior")
 	}), "warns: %v", summary.Warnings)
-	require.Equal(t, 0, resumeSummaryOf(t, env).Resumes)
+	require.Equal(t, 0, summary.Resumes)
 }
 
 func TestResume_ReadsARunSummaryWithoutTheSplitOfTheInput(t *testing.T) {
@@ -342,12 +318,12 @@ func TestResume_ReadsARunSummaryWithoutTheSplitOfTheInput(t *testing.T) {
 
 	require.NoError(t, driver.Run(t.Context(), env.opts), "the measurement is never a Gate")
 
-	summary := runSummaryJSON(t, env)
-	require.Equal(t, implementerTokens(nil, nil, nil, float64(208)), summary.Tokens[0],
+	summary := summaryOf(t, env)
+	require.Equal(t, implementerTokens(nil, nil, nil, new(208)), summary.Tokens[0],
 		"the three kinds of input in null, the output kept and added up")
 	require.Contains(t, summary.Warnings,
 		"el Run Summary anterior no separaba el cache: los tokens de entrada de este Run quedan incompletos, en null")
-	require.Equal(t, 1, resumeSummaryOf(t, env).Resumes, "accumulates the previous Run Summary")
+	require.Equal(t, 1, summary.Resumes, "accumulates the previous Run Summary")
 }
 
 // TestResume_TheOpenQuestionsOfThePRDoNotDependOnTheRunSummary resumes a
@@ -433,11 +409,11 @@ func TestResume_KeepsTheAuditOfEveryInvocation(t *testing.T) {
 		unreadable bool
 		// wantFirst are the Attempts of the first invocation the Resume keeps
 		// in the Run Summary.
-		wantFirst []map[string]any
+		wantFirst []driver.RunAttempt
 	}{
 		{
 			name: "with the previous Run Summary",
-			wantFirst: []map[string]any{
+			wantFirst: []driver.RunAttempt{
 				withResume(failedGate(1), 0), withResume(failedGate(2), 0), withResume(failedGate(3), 0),
 			},
 		},
@@ -480,14 +456,14 @@ func TestResume_KeepsTheAuditOfEveryInvocation(t *testing.T) {
 			require.Contains(t, second, auditPath(t, filepath.Join(ws.GateDir(prGate(1)), "factory-gate.log")),
 				"the final Gate of the Resume goes to the folder of the Resume")
 
-			summary := runSummaryJSON(t, env)
+			summary := summaryOf(t, env)
 			require.Equal(t, append(tt.wantFirst,
 				withResume(attemptWith(1, "ok"), 1),
 				withResume(reviewedBy("reviewer", 1, "ok"), 1),
 				withResume(prWritten, 1),
 			), summary.Attempts, "the Run Summary tells the Attempts of each invocation apart")
 			require.Contains(t, runSummaries(env)[0], "| 1 | implementation | #42 | 1 | implementer | ok |")
-			require.Equal(t, 1, resumeSummaryOf(t, env).Resumes)
+			require.Equal(t, 1, summary.Resumes)
 			require.Contains(t, summary.Warnings,
 				"el runtime claude no informó los tokens del Attempt 1 del Resume 1 del reviewer: sus tokens quedan en null",
 				"the warning says the Resume of the Attempt of the Resume")
@@ -505,10 +481,9 @@ func TestResume_KeepsTheAuditOfEveryInvocation(t *testing.T) {
 }
 
 // withResume is record with the number of the Resume of its invocation.
-func withResume(record map[string]any, resume int) map[string]any {
-	out := maps.Clone(record)
-	out["resume"] = float64(resume)
-	return out
+func withResume(record driver.RunAttempt, resume int) driver.RunAttempt {
+	record.Resume = resume
+	return record
 }
 
 func TestResume_PointsToTheAuditOfItsInvocation(t *testing.T) {
@@ -542,7 +517,7 @@ func TestResume_ReadsARunSummaryWithoutTheResumeOfItsAttempts(t *testing.T) {
 
 	require.NoError(t, driver.Run(t.Context(), env.opts))
 
-	summary := resumeSummaryOf(t, env)
+	summary := summaryOf(t, env)
 	require.Equal(t, 1, summary.Resumes, "accumulates the previous Run Summary")
 	require.Len(t, summary.Attempts, 6)
 	require.Equal(t, withResume(attemptWith(1, "ok"), 1), summary.Attempts[3])

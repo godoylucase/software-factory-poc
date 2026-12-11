@@ -48,53 +48,19 @@ func (r *run) readLedger(ctx context.Context) (Ledger, error) {
 	return ReadLedger(ctx, r.repoDir, r.cfg.baseRef(), r.issue.Number, r.base)
 }
 
-// loadSummary sets the Run Summary of this start, from previousSummary, and
-// the Resume of this invocation with claimAudit. The warning of a previous
-// Run Summary that cannot be read goes through measure, like every other
-// warning of the Run Summary.
-func (r *run) loadSummary(ctx context.Context, fresh *runSummary) {
-	s, warning := r.previousSummary(ctx, fresh)
-	r.claimAudit(s)
-	r.summary = s
-	if warning != "" {
-		r.measure(func(s *runSummary) { s.Warnings = append(s.Warnings, warning) })
-	}
+// loadSummary sets the Run Summary of this start of the Run in mode, with
+// tickets, and the Resume of this invocation with claimAudit.
+func (r *run) loadSummary(ctx context.Context, mode string, tickets []int) {
+	r.summary = loadSummary(ctx, r.github, r.log.Logger, mode, r.issue.Number, tickets, r.claimAudit)
 }
 
-// previousSummary returns the previous Run Summary of the issue with one
-// more Resume, or fresh if there is none. It reads the previous comment only
-// to accumulate the measurement; if it cannot, it starts over from fresh and
-// returns the warning, because the measurement is never a Gate: only the
-// Resume follows the folders of attempts/ (see claimAudit). The mode and the
-// tickets are the ones of fresh. A previous Run Summary that did not split the
-// input reads with its input in null, with the warning.
-func (r *run) previousSummary(ctx context.Context, fresh *runSummary) (*runSummary, string) {
-	body, ok, err := r.github.FindComment(ctx, r.issue.Number, SummaryMarker)
-	if err == nil && !ok {
-		return fresh, ""
-	}
-	var prev *runSummary
-	if err == nil {
-		prev, err = parseSummary(body)
-	}
-	if err != nil {
-		return fresh, fmt.Sprintf("no se pudo leer el Run Summary anterior (%v): la medición arranca de cero, "+
-			"salvo el número de Resume, que sigue al de las carpetas de attempts/", err)
-	}
-	prev.Resumes++
-	prev.Mode, prev.Tickets = fresh.Mode, fresh.Tickets
-	if prev.unsplitTokens() {
-		return prev, "el Run Summary anterior no separaba el cache: los tokens de entrada de este Run quedan incompletos, en null"
-	}
-	return prev, ""
-}
-
-// claimAudit sets the Resume of this invocation: the Resumes of s, or the
-// first one after it whose audit folder does not exist yet, so an invocation
-// never writes over the audit of another one even when the previous Run
-// Summary could not be read. It only looks at which folders exist, never at
-// what they hold, and the Resumes of s follow it.
-func (r *run) claimAudit(s *runSummary) {
-	resume := firstFree(s.Resumes, r.ws.ResumeDir)
-	r.resume, s.Resumes = resume, resume
+// claimAudit sets and returns the Resume of this invocation: resumes, the
+// Resumes of the Run Summary, or the first one after it whose audit folder
+// does not exist yet, so an invocation never writes over the audit of another
+// one even when the previous Run Summary could not be read. It only looks at
+// which folders exist, never at what they hold, and the Run Summary follows
+// it.
+func (r *run) claimAudit(resumes int) int {
+	r.resume = firstFree(resumes, r.ws.ResumeDir)
+	return r.resume
 }

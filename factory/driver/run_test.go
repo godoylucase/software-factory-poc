@@ -61,32 +61,15 @@ func runSummaries(env *preflightEnv) []string {
 	return out
 }
 
-// summaryJSON is the JSON embedded in the Run Summary comment.
-type summaryJSON struct {
-	Mode     string           `json:"mode"`
-	Tickets  []int            `json:"tickets"`
-	Attempts []map[string]any `json:"attempts"`
-	// OpenQuestions and Blocked count the Reports with open_question and
-	// with blocked.
-	OpenQuestions int              `json:"open_questions"`
-	Blocked       int              `json:"blocked"`
-	Tokens        []map[string]any `json:"tokens"`
-	Exits         []map[string]any `json:"exits"`
-	Warnings      []string         `json:"warnings"`
-}
-
-// runSummaryJSON decodes the JSON embedded in the only Run Summary comment.
-func runSummaryJSON(t *testing.T, env *preflightEnv) summaryJSON {
+// summaryOf reads the only Run Summary comment of the issue with
+// driver.ParseRunSummary.
+func summaryOf(t *testing.T, env *preflightEnv) driver.RunSummary {
 	t.Helper()
 	summaries := runSummaries(env)
 	require.Len(t, summaries, 1, "one Run Summary comment")
-	_, rest, ok := strings.Cut(summaries[0], "```json\n")
-	require.True(t, ok, "the Run Summary embeds a JSON block:\n%s", summaries[0])
-	block, _, ok := strings.Cut(rest, "\n```")
-	require.True(t, ok)
-	var data summaryJSON
-	require.NoError(t, json.Unmarshal([]byte(block), &data))
-	return data
+	s, err := driver.ParseRunSummary(summaries[0])
+	require.NoError(t, err, "the Run Summary embeds its JSON:\n%s", summaries[0])
+	return s
 }
 
 func TestRun_DoneWithTheGateGreenOpensADraftPullRequest(t *testing.T) {
@@ -180,15 +163,15 @@ func TestRun_RunSummary(t *testing.T) {
 	require.Equal(t, "upsert comment #42", writes[0], "creates the Run Summary right after the preflight, before the pull request")
 	summary := runSummaries(env)[0]
 	require.Contains(t, summary, "Direct Run", "readable block")
-	data := runSummaryJSON(t, env)
+	data := summaryOf(t, env)
 	require.Equal(t, "direct", data.Mode)
 	require.Equal(t, []int{42}, data.Tickets)
-	require.Equal(t, []map[string]any{
-		{"stage": "implementation", "resume": float64(0), "attempt": float64(1), "role": "implementer", "outcome": "ok"},
-		{"stage": "review", "resume": float64(0), "attempt": float64(1), "role": "reviewer", "outcome": "ok"},
+	require.Equal(t, []driver.RunAttempt{
+		{Stage: driver.StageImplementation, Attempt: 1, Role: driver.RoleImplementer, Outcome: "ok"},
+		{Stage: driver.StageReview, Attempt: 1, Role: driver.RoleReviewer, Outcome: "ok"},
 		prWritten,
 	}, data.Attempts)
-	require.Equal(t, implementerTokens(float64(200), float64(300), float64(700), float64(340)), data.Tokens[0],
+	require.Equal(t, implementerTokens(new(200), new(300), new(700), new(340)), data.Tokens[0],
 		"the input split in uncached, cache write and cache read, with no total")
 }
 
@@ -203,8 +186,8 @@ func TestRun_RunSummaryTableSplitsTheInputTokens(t *testing.T) {
 	err := driver.Run(t.Context(), env.opts)
 
 	require.NoError(t, err)
-	data := runSummaryJSON(t, env)
-	require.Equal(t, implementerTokens(float64(11), float64(22), float64(33), float64(9)), data.Tokens[0],
+	data := summaryOf(t, env)
+	require.Equal(t, implementerTokens(new(11), new(22), new(33), new(9)), data.Tokens[0],
 		"two Attempts of the same Role add up each field on its own")
 	summary := runSummaries(env)[0]
 	require.Contains(t, summary,
@@ -225,8 +208,8 @@ func TestRun_RunSummaryRecordsTheCacheAsNullWhenTheRuntimeDoesNotReportIt(t *tes
 	err := driver.Run(t.Context(), env.opts)
 
 	require.NoError(t, err)
-	data := runSummaryJSON(t, env)
-	require.Equal(t, implementerTokens(float64(50), nil, nil, float64(6)), data.Tokens[0],
+	data := summaryOf(t, env)
+	require.Equal(t, implementerTokens(new(50), nil, nil, new(6)), data.Tokens[0],
 		"the whole input as uncached and the cache in null")
 	require.Equal(t, []string{
 		"el runtime claude no informó el cache del Attempt 1 del Resume 0 del implementer: su escritura y su lectura de cache quedan en null",
@@ -243,7 +226,7 @@ func TestRun_RunSummaryRecordsNullWhenTheRuntimeReportsNoTokens(t *testing.T) {
 	err := driver.Run(t.Context(), env.opts)
 
 	require.NoError(t, err)
-	data := runSummaryJSON(t, env)
+	data := summaryOf(t, env)
 	require.Len(t, data.Tokens, 3)
 	require.Equal(t, implementerTokens(nil, nil, nil, nil), data.Tokens[0], "null, not left out")
 	require.Len(t, data.Warnings, 1)
@@ -259,15 +242,15 @@ func TestRun_RunSummaryRecordsAFailureOfTheRuntime(t *testing.T) {
 		attempts []fakeAttempt
 		// wantInvocations is the count of invocations of the Implementer.
 		wantInvocations int
-		wantAttempts    []map[string]any
-		wantTokens      map[string]any
+		wantAttempts    []driver.RunAttempt
+		wantTokens      driver.RunTokens
 	}{
 		{
 			name:            "that every Attempt would repeat stops the Run in the first one",
 			attempts:        []fakeAttempt{stoppingRuntimeError, {edits: featureEdits, report: doneReport}},
 			wantInvocations: 1,
-			wantAttempts:    []map[string]any{failedAttempt(1, "runtime")},
-			wantTokens:      implementerTokens(float64(1), float64(3), float64(7), float64(4)),
+			wantAttempts:    []driver.RunAttempt{failedAttempt(1, "runtime")},
+			wantTokens:      implementerTokens(new(1), new(3), new(7), new(4)),
 		},
 		{
 			name: "that might not repeat uses up the Attempts",
@@ -277,8 +260,8 @@ func TestRun_RunSummaryRecordsAFailureOfTheRuntime(t *testing.T) {
 				{err: &driver.RetryableError{Err: errors.New("API Error: 529 Overloaded")}, tokens: cachedTokens(3, 4, 5, 3)},
 			},
 			wantInvocations: 3,
-			wantAttempts:    []map[string]any{failedAttempt(1, "runtime"), failedAttempt(2, "runtime"), failedAttempt(3, "runtime")},
-			wantTokens:      implementerTokens(float64(6), float64(9), float64(12), float64(6)),
+			wantAttempts:    []driver.RunAttempt{failedAttempt(1, "runtime"), failedAttempt(2, "runtime"), failedAttempt(3, "runtime")},
+			wantTokens:      implementerTokens(new(6), new(9), new(12), new(6)),
 		},
 	}
 	for _, tt := range tests {
@@ -292,9 +275,9 @@ func TestRun_RunSummaryRecordsAFailureOfTheRuntime(t *testing.T) {
 			require.Error(t, err)
 			require.ErrorContains(t, err, "`runtime`")
 			require.Len(t, env.runtime.received(driver.RoleImplementer), tt.wantInvocations, "invocations of the Implementer")
-			data := runSummaryJSON(t, env)
+			data := summaryOf(t, env)
 			require.Equal(t, tt.wantAttempts, data.Attempts)
-			require.Equal(t, []map[string]any{{"stage": "implementation", "cause": "runtime"}}, data.Exits)
+			require.Equal(t, []driver.RunExit{exit("implementation", "runtime")}, data.Exits)
 			require.Equal(t, tt.wantTokens, data.Tokens[0], "the tokens of an Attempt that failed in the runtime count")
 		})
 	}
@@ -418,7 +401,7 @@ func TestRun_ATranscriptThatCannotBeWrittenDoesNotChangeTheAttempt(t *testing.T)
 
 	require.NoError(t, err)
 	require.False(t, runPullRequest(t, env).Draft, "the Run still reaches the pull request ready")
-	data := runSummaryJSON(t, env)
+	data := summaryOf(t, env)
 	require.Contains(t, data.Attempts, reviewedBy("reviewer", 1, "ok"), "the Attempt of the Reviewer ends as it would with its transcript")
 	var warnings []string
 	for _, w := range data.Warnings {

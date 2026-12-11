@@ -1,7 +1,6 @@
 package driver_test
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -33,56 +32,32 @@ var ticketQuestion = fakeAttempt{edits: map[string]string{"q.go": "package q\n"}
 
 // ticketAttempt is the record of the first Attempt of the Implementer of
 // ticket with outcome.
-func ticketAttempt(ticket int, outcome string) map[string]any {
+func ticketAttempt(ticket int, outcome driver.Outcome) driver.RunAttempt {
 	a := attemptWith(1, outcome)
-	a["ticket"] = float64(ticket)
+	a.Ticket = ticket
 	return a
 }
 
 // ticketFailed is the record of the first Attempt of the Implementer of
 // ticket, failed by cause.
-func ticketFailed(ticket int, cause string) map[string]any {
+func ticketFailed(ticket int, cause driver.FailureCause) driver.RunAttempt {
 	a := failedAttempt(1, cause)
-	a["ticket"] = float64(ticket)
+	a.Ticket = ticket
 	return a
 }
 
 // ticketGateRed is the record of Attempt n of the Implementer of ticket with
 // the Gate red on test-integration.
-func ticketGateRed(ticket, n int) map[string]any {
+func ticketGateRed(ticket, n int) driver.RunAttempt {
 	a := failedGate(n)
-	a["ticket"] = float64(ticket)
+	a.Ticket = ticket
 	return a
-}
-
-// ticketsSummary is the part of the JSON of the Run Summary about the
-// tickets.
-type ticketsSummary struct {
-	Mode      string           `json:"mode"`
-	Tickets   []int            `json:"tickets"`
-	Attempts  []map[string]any `json:"attempts"`
-	Questions []map[string]any `json:"questions"`
-	Resumes   int              `json:"resumes"`
-	Exits     []map[string]any `json:"exits"`
-}
-
-func ticketsSummaryOf(t *testing.T, env *preflightEnv) ticketsSummary {
-	t.Helper()
-	summaries := runSummaries(env)
-	require.Len(t, summaries, 1, "one Run Summary comment")
-	_, rest, ok := strings.Cut(summaries[0], "```json\n")
-	require.True(t, ok)
-	block, _, ok := strings.Cut(rest, "\n```")
-	require.True(t, ok)
-	var data ticketsSummary
-	require.NoError(t, json.Unmarshal([]byte(block), &data))
-	return data
 }
 
 // question is the record of the open question of openQuestionReport for
 // ticket.
-func question(ticket int) map[string]any {
-	return map[string]any{"ticket": float64(ticket), "questions": []any{"¿Qué devuelve Run sin issue?"}}
+func question(ticket int) driver.RunQuestions {
+	return driver.RunQuestions{Ticket: ticket, Questions: []string{"¿Qué devuelve Run sin issue?"}}
 }
 
 // integrationCommits returns the commits of the integration branch in the
@@ -170,7 +145,7 @@ func TestBreakdown_Scenarios(t *testing.T) {
 		impl    []fakeAttempt
 		// wantErr is empty for exit code 0, the pull request ready.
 		wantErr  []string
-		wantExit map[string]any
+		wantExit driver.RunExit
 		// ids are the ids of the tickets by number; integrated are the
 		// tickets on the integration branch, in order.
 		ids        map[int]string
@@ -179,8 +154,8 @@ func TestBreakdown_Scenarios(t *testing.T) {
 		wantLabels map[int][]string
 		wantPR     *wantPR
 		// wantAttempts are the Attempts of the Implementer of the tickets.
-		wantAttempts  []map[string]any
-		wantQuestions []map[string]any
+		wantAttempts  []driver.RunAttempt
+		wantQuestions []driver.RunQuestions
 		// wantWorktree is the ticket whose worktree is left to audit; 0 if
 		// none.
 		wantWorktree int
@@ -195,7 +170,7 @@ func TestBreakdown_Scenarios(t *testing.T) {
 			reviewed:   true,
 			wantLabels: map[int][]string{101: ready, 102: ready, 103: ready},
 			wantPR:     &wantPR{closes: []int{101, 102, 103, 42}},
-			wantAttempts: []map[string]any{
+			wantAttempts: []driver.RunAttempt{
 				ticketAttempt(101, "ok"), ticketAttempt(102, "ok"), ticketAttempt(103, "ok"),
 			},
 		},
@@ -209,7 +184,7 @@ func TestBreakdown_Scenarios(t *testing.T) {
 			reviewed:   true,
 			wantLabels: map[int][]string{101: ready, 102: ready, 103: ready},
 			wantPR:     &wantPR{closes: []int{101, 102, 103, 42}},
-			wantAttempts: []map[string]any{
+			wantAttempts: []driver.RunAttempt{
 				ticketAttempt(101, "ok"), ticketAttempt(102, "ok"), ticketAttempt(103, "ok"),
 			},
 		},
@@ -223,10 +198,10 @@ func TestBreakdown_Scenarios(t *testing.T) {
 			integrated: []int{101},
 			wantLabels: map[int][]string{101: ready, 102: needsInfo, 103: ready},
 			wantPR:     &wantPR{draft: true, closes: []int{101}, notCloses: []int{42, 102, 103}, questions: []int{102}},
-			wantAttempts: []map[string]any{
+			wantAttempts: []driver.RunAttempt{
 				ticketAttempt(101, "ok"), ticketAttempt(102, "open_question"),
 			},
-			wantQuestions: []map[string]any{question(102)},
+			wantQuestions: []driver.RunQuestions{question(102)},
 		},
 		{
 			name: "open_question skips the ticket and its dependents, also transitively, and integrates the rest",
@@ -239,10 +214,10 @@ func TestBreakdown_Scenarios(t *testing.T) {
 			integrated: []int{101, 103},
 			wantLabels: map[int][]string{101: ready, 102: needsInfo, 103: ready, 104: ready, 105: ready},
 			wantPR:     &wantPR{draft: true, closes: []int{101, 103}, notCloses: []int{42, 102, 104, 105}, questions: []int{102}},
-			wantAttempts: []map[string]any{
+			wantAttempts: []driver.RunAttempt{
 				ticketAttempt(101, "ok"), ticketAttempt(102, "open_question"), ticketAttempt(103, "ok"),
 			},
-			wantQuestions: []map[string]any{question(102)},
+			wantQuestions: []driver.RunQuestions{question(102)},
 		},
 		{
 			name:       "Gate exhausted stops the Run and leaves the worktree to audit",
@@ -254,7 +229,7 @@ func TestBreakdown_Scenarios(t *testing.T) {
 			integrated: []int{101},
 			wantLabels: map[int][]string{101: ready, 102: ready, 103: ready},
 			wantPR:     &wantPR{draft: true, closes: []int{101}, notCloses: []int{42, 102, 103}},
-			wantAttempts: []map[string]any{
+			wantAttempts: []driver.RunAttempt{
 				ticketAttempt(101, "ok"), ticketGateRed(102, 1), ticketGateRed(102, 2), ticketGateRed(102, 3),
 			},
 			wantWorktree: 102,
@@ -272,7 +247,7 @@ func TestBreakdown_Scenarios(t *testing.T) {
 			wantExit:     exit("implementation", "runtime"),
 			ids:          map[int]string{101: "a", 102: "b"},
 			wantLabels:   map[int][]string{101: ready, 102: ready},
-			wantAttempts: []map[string]any{ticketFailed(101, "runtime")},
+			wantAttempts: []driver.RunAttempt{ticketFailed(101, "runtime")},
 			wantWorktree: 101,
 		},
 		{
@@ -283,7 +258,7 @@ func TestBreakdown_Scenarios(t *testing.T) {
 			wantExit:     exit("implementation", "blocked"),
 			ids:          map[int]string{101: "a", 102: "b"},
 			wantLabels:   map[int][]string{101: ready, 102: ready},
-			wantAttempts: []map[string]any{ticketAttempt(101, "blocked")},
+			wantAttempts: []driver.RunAttempt{ticketAttempt(101, "blocked")},
 			wantWorktree: 101,
 		},
 	}
@@ -346,15 +321,15 @@ func TestBreakdown_Scenarios(t *testing.T) {
 					require.NotContains(t, branches(t, env.repo.dir), workspace.TicketBranch(n))
 				}
 
-				summary := ticketsSummaryOf(t, env)
+				summary := summaryOf(t, env)
 				require.Equal(t, "breakdown", summary.Mode)
-				require.Equal(t, []map[string]any{tt.wantExit}, summary.Exits)
-				var ticketAttempts []map[string]any
+				require.Equal(t, []driver.RunExit{tt.wantExit}, summary.Exits)
+				var ticketAttempts []driver.RunAttempt
 				for _, a := range summary.Attempts {
-					if a["stage"] == "implementation" {
+					if a.Stage == driver.StageImplementation {
 						ticketAttempts = append(ticketAttempts, a)
 					} else {
-						require.NotContains(t, a, "ticket", "the review and the PR are of the issue")
+						require.Zero(t, a.Ticket, "the review and the PR are of the issue")
 					}
 				}
 				require.Equal(t, tt.wantAttempts, ticketAttempts, "records the ticket of each Attempt")
@@ -539,7 +514,7 @@ func TestResume_Breakdown(t *testing.T) {
 		name      string
 		tickets   string
 		first     func(rt *fakeRuntime)
-		firstExit map[string]any
+		firstExit driver.RunExit
 		between   func(t *testing.T, env *preflightEnv)
 		second    func(rt *fakeRuntime)
 		// wantTickets are the tickets the Implementer of the Resume gets,
@@ -554,7 +529,7 @@ func TestResume_Breakdown(t *testing.T) {
 		// otherwise the Resume stops with secondExit, the pull request in
 		// draft, if there is one, and without review.
 		wantErr    []string
-		secondExit map[string]any
+		secondExit driver.RunExit
 	}{
 		{
 			name:    "with tickets done and others pending",
@@ -659,7 +634,7 @@ func TestResume_Breakdown(t *testing.T) {
 				writeTickets(t, env, tt.tickets)
 				tt.first(env.runtime)
 				require.Error(t, driver.Run(t.Context(), env.opts), "the first invocation stops at the cut")
-				firstAttempts := ticketsSummaryOf(t, env).Attempts
+				firstAttempts := summaryOf(t, env).Attempts
 				if tt.between != nil {
 					tt.between(t, env)
 				}
@@ -706,13 +681,13 @@ func TestResume_Breakdown(t *testing.T) {
 					require.Equal(t, 1, strings.Count(strings.Join(env.github.published(), "\n"), "create draft PR"), "one pull request")
 				}
 
-				summary := ticketsSummaryOf(t, env)
+				summary := summaryOf(t, env)
 				require.Equal(t, 1, summary.Resumes)
 				secondExit := exit("pr", "pr_ready")
 				if !done {
 					secondExit = tt.secondExit
 				}
-				require.Equal(t, []map[string]any{tt.firstExit, secondExit}, summary.Exits)
+				require.Equal(t, []driver.RunExit{tt.firstExit, secondExit}, summary.Exits)
 				require.Equal(t, firstAttempts, summary.Attempts[:len(firstAttempts)], "keeps the Attempts of the first invocation")
 			})
 		})

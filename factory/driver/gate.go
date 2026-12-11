@@ -53,9 +53,9 @@ func (r *run) gate(ctx context.Context, attrs []any, dir, logDir string) (*gateF
 	case err != nil:
 		end = append(end, slog.String("outcome", "error"), slog.String("error", err.Error()))
 	case failure != nil:
-		end = append(end, slog.String("outcome", string(outcomeFailed)), slog.String("target", failure.target))
+		end = append(end, slog.String("outcome", string(OutcomeFailed)), slog.String("target", failure.target))
 	default:
-		end = append(end, slog.String("outcome", string(outcomeOK)))
+		end = append(end, slog.String("outcome", string(OutcomeOK)))
 	}
 	r.log.InfoContext(ctx, MsgGateEnds, end...)
 	return failure, err

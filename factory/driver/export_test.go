@@ -1,5 +1,63 @@
 package driver
 
+import (
+	"context"
+	"log/slog"
+)
+
+// Summary is the Run Summary of a start of a Run, for the external tests of
+// its events.
+type Summary = summary
+
+// ReviewerFinding is a Finding of the Report of the Reviewer.
+type ReviewerFinding = finding
+
+// LoadSummary is the Run Summary of this start of the Run of issue in mode,
+// direct or breakdown, with tickets: see loadSummary.
+func LoadSummary(ctx context.Context, gh GitHub, log *slog.Logger, mode string, issue int, tickets []int, claim func(resumes int) int) *Summary {
+	return loadSummary(ctx, gh, log, mode, issue, tickets, claim)
+}
+
+// AttemptEnded is the event of the end of Attempt a.
+func (s *summary) AttemptEnded(a RunAttempt) { s.attemptEnded(a) }
+
+// TokensSpent is the event of the tokens of an Attempt.
+func (s *summary) TokensSpent(role Role, runtime RuntimeName, model string, resume, attempt int, tokens *Tokens) {
+	s.tokensSpent(role, runtime, model, resume, attempt, tokens)
+}
+
+// Reviewed is the event of the review of the Resume resume with findings.
+func (s *summary) Reviewed(resume int, findings ...ReviewerFinding) { s.reviewed(resume, findings) }
+
+// CorrectionStarted is the event of a round of correction.
+func (s *summary) CorrectionStarted() { s.correctionStarted() }
+
+// TicketAsked is the event of the open questions of ticket.
+func (s *summary) TicketAsked(ticket int, questions ...string) { s.ticketAsked(ticket, questions) }
+
+// Warn is the event of a warning.
+func (s *summary) Warn(warning string) { s.warn(warning) }
+
+// TicketsPublished is the event of the published tickets.
+func (s *summary) TicketsPublished(tickets ...int) { s.ticketsPublished(tickets) }
+
+// Exited is the event of the exit of the Run with err.
+func (s *summary) Exited(err error) { s.exited(err) }
+
+// Publish publishes the Run Summary on the issue.
+func (s *summary) Publish(ctx context.Context) { s.publish(ctx) }
+
+// StopErr is the error of a Run that stops in stage with cause.
+func StopErr(stage Stage, cause ExitCause) error {
+	return withCause(cause, stageErr(stage, "frena"))
+}
+
+// GateStopErr is the error of a Run that stops in stage because the make
+// target target of its Gate failed.
+func GateStopErr(stage Stage, target string) error {
+	return withGateTarget(target, stageErr(stage, "frena"))
+}
+
 // Worktrees is the module of worktrees of a Run, for the external tests that
 // run it on the real git repos of gitrepo_test.go.
 type Worktrees = worktrees

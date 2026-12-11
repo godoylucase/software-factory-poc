@@ -155,7 +155,7 @@ func TestRun_LogsEachWarningOfTheRunSummary(t *testing.T) {
 
 	require.NoError(t, err)
 	// The fake runtime reports no tokens: the Run Summary warns once per Role.
-	warnings := runSummaryJSON(t, env).Warnings
+	warnings := summaryOf(t, env).Warnings
 	require.Len(t, warnings, 3)
 	log := driverLog(t, env)
 	for _, w := range warnings {

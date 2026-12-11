@@ -80,11 +80,10 @@ func (k *implementerAttempt) recreate(ctx context.Context) (string, error) {
 // ask comments the open questions of Attempt a on the ticket, or on the
 // issue in a Direct Run, and returns the error that stops it.
 func (k *implementerAttempt) ask(ctx context.Context, a attempt) (attemptResult, error) {
-	k.r.measure(func(s *runSummary) { s.OpenQuestions++ })
 	if k.ticket != nil {
-		return endedWith(outcomeOpenQuestion), k.r.askTicketQuestions(ctx, k.stage, *k.ticket, a.n, *k.rep)
+		return endedWith(OutcomeOpenQuestion), k.r.askTicketQuestions(ctx, k.stage, *k.ticket, a.n, *k.rep)
 	}
-	return endedWith(outcomeOpenQuestion), k.r.askOpenQuestions(ctx, k.stage, a.n, *k.rep)
+	return endedWith(OutcomeOpenQuestion), k.r.askOpenQuestions(ctx, k.stage, a.n, *k.rep)
 }
 
 // runGate runs the Gate of the ticket on the worktree of Attempt a, which
@@ -97,7 +96,7 @@ func (k *implementerAttempt) runGate(ctx context.Context, a attempt) (attemptRes
 	if gate != nil {
 		return a.fail(fault{kind: faultGate, gate: gate}), nil
 	}
-	return endedWith(outcomeOK), nil
+	return endedWith(OutcomeOK), nil
 }
 
 // publishImplementation commits the work of the Implementer, pushes the branch
@@ -157,7 +156,7 @@ func (r *run) askOpenQuestions(ctx context.Context, stage Stage, n int, report i
 	if err := r.askQuestions(ctx, stage, n, r.issue.Number, intro, report); err != nil {
 		return err
 	}
-	return withCause(exitOpenQuestion, stopErr(stage, n,
+	return withCause(ExitOpenQuestion, stopErr(stage, n,
 		fmt.Sprintf("el Implementer devolvió `open_question`: %s", oneLine(report.Summary)),
 		fmt.Sprintf("contestá la pregunta comentada en el issue #%d, que pasó a %s, volvé a ponerle %s y corré `make factory ISSUE=%d` para retomar el Run",
 			r.issue.Number, needsInfoLabel, readyLabel, r.issue.Number)))

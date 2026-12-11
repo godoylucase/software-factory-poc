@@ -1,7 +1,6 @@
 package driver_test
 
 import (
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -36,29 +35,12 @@ func findingsCommentWith(state string) string {
 	return findingsMarkerOf("0") + "\n## Findings del Reviewer\n\nEstado: " + state + "\n\n" + findingsList
 }
 
-// reviewFindingsOf decodes the review_findings of the JSON of the only Run
-// Summary.
-func reviewFindingsOf(t *testing.T, env *preflightEnv) []map[string]any {
-	t.Helper()
-	summaries := runSummaries(env)
-	require.Len(t, summaries, 1)
-	_, rest, ok := strings.Cut(summaries[0], "```json\n")
-	require.True(t, ok)
-	block, _, ok := strings.Cut(rest, "\n```")
-	require.True(t, ok)
-	var data struct {
-		ReviewFindings []map[string]any `json:"review_findings"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(block), &data))
-	return data.ReviewFindings
-}
-
 // findingsWarnings are the warnings of the only Run Summary about the
 // Findings.
 func findingsWarnings(t *testing.T, env *preflightEnv) []string {
 	t.Helper()
 	var out []string
-	for _, w := range runSummaryJSON(t, env).Warnings {
+	for _, w := range summaryOf(t, env).Warnings {
 		if strings.Contains(w, "Findings") {
 			out = append(out, w)
 		}
@@ -67,10 +49,10 @@ func findingsWarnings(t *testing.T, env *preflightEnv) []string {
 }
 
 // recordedFindings are the review_findings of findingsReport in resume.
-func recordedFindings(resume float64) []map[string]any {
-	return []map[string]any{
-		{"resume": resume, "axis": "standards", "file": "feature.go", "line": float64(1), "summary": "Falta el comentario del paquete."},
-		{"resume": resume, "axis": "spec", "file": "feature_test.go", "summary": "El reintento no tiene un test que falle si falta."},
+func recordedFindings(resume int) []driver.RunFinding {
+	return []driver.RunFinding{
+		{Resume: resume, Axis: "standards", File: "feature.go", Line: new(1), Summary: "Falta el comentario del paquete."},
+		{Resume: resume, Axis: "spec", File: "feature_test.go", Summary: "El reintento no tiene un test que falle si falta."},
 	}
 }
 
@@ -94,7 +76,7 @@ func TestFindings_ArePublishedOnThePullRequestBeforeTheCorrectionAndMarkedCorrec
 	commit := strings.TrimSpace(runGit(t, env.repo.remote, "rev-parse", "--short", runBranch))
 	require.Equal(t, []string{findingsCommentWith("corregidos en " + commit + ". Corrige los Findings.")},
 		env.github.pullRequestComments(pr.Number), "the same comment, updated")
-	require.Equal(t, recordedFindings(0), reviewFindingsOf(t, env))
+	require.Equal(t, recordedFindings(0), summaryOf(t, env).ReviewFindings)
 	require.Contains(t, runSummaries(env)[0], "Findings: 1 de Standards y 1 de Spec.", "the readable block does not change")
 	require.Empty(t, findingsWarnings(t, env))
 }
@@ -107,7 +89,7 @@ func TestFindings_WithoutFindingsThereIsNoComment(t *testing.T) {
 	require.NoError(t, driver.Run(t.Context(), env.opts))
 
 	require.Empty(t, env.github.pullRequestComments(runPullRequest(t, env).Number))
-	require.Equal(t, []map[string]any{}, reviewFindingsOf(t, env))
+	require.Equal(t, []driver.RunFinding{}, summaryOf(t, env).ReviewFindings)
 }
 
 func TestFindings_ACorrectionThatStopsLeavesThemUncorrectedWithTheCause(t *testing.T) {
@@ -210,10 +192,10 @@ func TestFindings_AResumeThatRepeatsTheReviewAddsItsOwnComment(t *testing.T) {
 	require.True(t, strings.HasSuffix(comments[1], "### Spec\n\n1. `fix.go:3`: Falta un caso.\n   Sugerencia: Agregalo.\n"), comments[1])
 	require.NotContains(t, comments[1], "### Standards", "an axis without Findings has no title")
 
-	want := append(recordedFindings(0), map[string]any{
-		"resume": float64(1), "axis": "spec", "file": "fix.go", "line": float64(3), "summary": "Falta un caso.",
+	want := append(recordedFindings(0), driver.RunFinding{
+		Resume: 1, Axis: "spec", File: "fix.go", Line: new(3), Summary: "Falta un caso.",
 	})
-	require.Equal(t, want, reviewFindingsOf(t, env), "accumulates between Resumes")
+	require.Equal(t, want, summaryOf(t, env).ReviewFindings, "accumulates between Resumes")
 }
 
 func TestFindings_ARunSummaryWithoutThemReadsAsNone(t *testing.T) {
@@ -230,8 +212,8 @@ func TestFindings_ARunSummaryWithoutThemReadsAsNone(t *testing.T) {
 
 	require.NoError(t, driver.Run(t.Context(), env.opts))
 
-	require.Equal(t, recordedFindings(1), reviewFindingsOf(t, env))
-	summary := runSummaryJSON(t, env)
+	require.Equal(t, recordedFindings(1), summaryOf(t, env).ReviewFindings)
+	summary := summaryOf(t, env)
 	for _, w := range summary.Warnings {
 		require.NotContains(t, w, "Run Summary anterior", "reads the previous Run Summary without warnings")
 	}
@@ -295,7 +277,7 @@ func TestFindings_ThatCannotBePublishedWarnAndTheRunGoesOn(t *testing.T) {
 				require.Contains(t, w, tt.wantWarn)
 				require.Contains(t, env.out.String(), w, "the warning is also on the log")
 			}
-			require.NotEmpty(t, reviewFindingsOf(t, env), "the Run Summary records the Findings anyway")
+			require.NotEmpty(t, summaryOf(t, env).ReviewFindings, "the Run Summary records the Findings anyway")
 		})
 	}
 }
@@ -313,5 +295,5 @@ func TestFindings_ARunWithABreakdownPublishesThemOnItsPullRequest(t *testing.T) 
 	commit := strings.TrimSpace(runGit(t, env.repo.remote, "rev-parse", "--short", runBranch))
 	require.Equal(t, []string{findingsCommentWith("corregidos en " + commit + ". Corrige los Findings.")},
 		env.github.pullRequestComments(pr.Number))
-	require.Equal(t, recordedFindings(0), reviewFindingsOf(t, env))
+	require.Equal(t, recordedFindings(0), summaryOf(t, env).ReviewFindings)
 }

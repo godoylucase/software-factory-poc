@@ -67,19 +67,17 @@ var fixesGate = fakeAttempt{edits: map[string]string{"Makefile": scriptedMakefil
 
 // integrationAttempt is the record of Attempt n of the Implementer of #101,
 // ticket a, in the integration with outcome and, if it failed, cause.
-func integrationAttempt(n int, outcome, cause string) map[string]any {
-	a := map[string]any{"stage": "integration", "ticket": float64(101), "resume": float64(0), "attempt": float64(n), "role": "implementer", "outcome": outcome}
-	if cause != "" {
-		a["cause"] = cause
+func integrationAttempt(n int, outcome driver.Outcome, cause driver.FailureCause) driver.RunAttempt {
+	return driver.RunAttempt{
+		Stage: driver.StageIntegration, Ticket: 101, Attempt: n, Role: driver.RoleImplementer, Outcome: outcome, Cause: cause,
 	}
-	return a
 }
 
 // integrationGateRed is the record of Attempt n of the Implementer of #101
 // in the integration with the Gate red on check.
-func integrationGateRed(n int) map[string]any {
+func integrationGateRed(n int) driver.RunAttempt {
 	a := integrationAttempt(n, "failed", "gate")
-	a["target"] = "factory-gate"
+	a.Target = "factory-gate"
 	return a
 }
 
@@ -182,14 +180,14 @@ type scenario struct {
 	wantStarted []int
 	// wantPeak is the most Attempts that are ever in flight at once.
 	wantPeak int
-	wantExit map[string]any
+	wantExit driver.RunExit
 	// wantCommits are the subjects of the commits of the tickets, and order
 	// is the order in which the tickets reached the integration branch.
 	wantCommits []string
 	order       []int
 	// wantAttempts are the Attempts of the Implementer in the
 	// implementation and the integration, in order.
-	wantAttempts []map[string]any
+	wantAttempts []driver.RunAttempt
 	// wantTickets are the tickets the Implementer got, once per invocation.
 	wantTickets []int
 	// wantShared is shared.go at the top of the integration branch; empty if
@@ -250,11 +248,11 @@ func (sc scenario) check(t *testing.T, env *preflightEnv, reviewed bool) {
 	requireFastForward(t, env, heads, sc.order, reviewed)
 	require.Equal(t, sc.wantShared, sharedOnBranch(t, env))
 
-	summary := ticketsSummaryOf(t, env)
-	require.Equal(t, []map[string]any{sc.wantExit}, summary.Exits)
-	var attempts []map[string]any
+	summary := summaryOf(t, env)
+	require.Equal(t, []driver.RunExit{sc.wantExit}, summary.Exits)
+	var attempts []driver.RunAttempt
 	for _, a := range summary.Attempts {
-		if a["stage"] == "implementation" || a["stage"] == "integration" {
+		if a.Stage == driver.StageImplementation || a.Stage == driver.StageIntegration {
 			attempts = append(attempts, a)
 		}
 	}
@@ -279,7 +277,7 @@ func TestParallel_Scenarios(t *testing.T) {
 			wantExit:     exit("pr", "pr_ready"),
 			wantCommits:  []string{"Refs #101: Ticket a", integrate(101), "Refs #102: Ticket b"},
 			order:        []int{102, 101},
-			wantAttempts: []map[string]any{ticketAttempt(102, "ok"), ticketAttempt(101, "ok")},
+			wantAttempts: []driver.RunAttempt{ticketAttempt(102, "ok"), ticketAttempt(101, "ok")},
 			wantTickets:  []int{101, 102},
 		},
 		{
@@ -297,7 +295,7 @@ func TestParallel_Scenarios(t *testing.T) {
 			wantExit:    exit("pr", "pr_ready"),
 			wantCommits: []string{"Refs #101: Ticket a", integrate(101), "Refs #102: Ticket b"},
 			order:       []int{102, 101},
-			wantAttempts: []map[string]any{
+			wantAttempts: []driver.RunAttempt{
 				ticketAttempt(102, "ok"), ticketAttempt(101, "ok"), integrationAttempt(1, "ok", ""),
 			},
 			wantTickets: []int{101, 102, 101},
@@ -318,7 +316,7 @@ func TestParallel_Scenarios(t *testing.T) {
 			wantExit:    exit("pr", "pr_ready"),
 			wantCommits: []string{"Refs #101: Ticket a", integrate(101), "Refs #102: Ticket b"},
 			order:       []int{102, 101},
-			wantAttempts: []map[string]any{
+			wantAttempts: []driver.RunAttempt{
 				ticketAttempt(102, "ok"), ticketAttempt(101, "ok"), integrationAttempt(1, "ok", ""),
 			},
 			wantTickets: []int{101, 102, 101},
@@ -343,7 +341,7 @@ func TestParallel_Scenarios(t *testing.T) {
 			wantExit:    exit("pr", "pr_ready"),
 			wantCommits: []string{"Refs #101: Ticket a", integrate(101), "Refs #102: Ticket b"},
 			order:       []int{102, 101},
-			wantAttempts: []map[string]any{
+			wantAttempts: []driver.RunAttempt{
 				ticketAttempt(102, "ok"), ticketAttempt(101, "ok"),
 				integrationAttempt(1, "failed", "side_effect"), integrationAttempt(2, "ok", ""),
 			},
@@ -369,7 +367,7 @@ func TestParallel_Scenarios(t *testing.T) {
 			wantExit:    exit("pr", "pr_ready"),
 			wantCommits: []string{"Refs #101: Ticket a", integrate(101), "Refs #102: Ticket b"},
 			order:       []int{102, 101},
-			wantAttempts: []map[string]any{
+			wantAttempts: []driver.RunAttempt{
 				ticketAttempt(102, "ok"), ticketAttempt(101, "ok"),
 				integrationAttempt(1, "failed", "side_effect"), integrationAttempt(2, "ok", ""),
 			},
@@ -393,7 +391,7 @@ func TestParallel_Scenarios(t *testing.T) {
 				"Refs #101: Ticket a", "Refs #101: corrige el ticket después de integrar " + runBranch, integrate(101), "Refs #102: Ticket b",
 			},
 			order: []int{102, 101},
-			wantAttempts: []map[string]any{
+			wantAttempts: []driver.RunAttempt{
 				ticketAttempt(102, "ok"), ticketAttempt(101, "ok"),
 				integrationGateRed(1), integrationAttempt(2, "ok", ""),
 			},
@@ -420,7 +418,7 @@ func TestParallel_Scenarios(t *testing.T) {
 				"Refs #101: Ticket a", "Refs #101: corrige el ticket después de integrar " + runBranch, integrate(101), "Refs #102: Ticket b",
 			},
 			order: []int{102, 101},
-			wantAttempts: []map[string]any{
+			wantAttempts: []driver.RunAttempt{
 				ticketAttempt(102, "ok"), ticketAttempt(101, "ok"),
 				integrationGateRed(1), integrationAttempt(2, "ok", ""),
 			},
@@ -443,7 +441,7 @@ func TestParallel_Scenarios(t *testing.T) {
 				"Refs #104: Ticket d", integrate(104),
 			},
 			order: []int{101, 102, 103, 104},
-			wantAttempts: []map[string]any{
+			wantAttempts: []driver.RunAttempt{
 				ticketAttempt(101, "ok"), ticketAttempt(102, "ok"), ticketAttempt(103, "ok"), ticketAttempt(104, "ok"),
 			},
 			wantTickets: []int{101, 102, 103, 104},
@@ -495,7 +493,7 @@ func TestParallel_Stops(t *testing.T) {
 				wantExit:    exit("integration", "conflict"),
 				wantCommits: []string{"Refs #102: Ticket b"},
 				order:       []int{102},
-				wantAttempts: []map[string]any{
+				wantAttempts: []driver.RunAttempt{
 					ticketAttempt(102, "ok"), ticketAttempt(101, "ok"),
 					integrationAttempt(1, "failed", "conflict"), integrationAttempt(2, "failed", "conflict"),
 				},
@@ -520,7 +518,7 @@ func TestParallel_Stops(t *testing.T) {
 				wantExit:    gateExit("integration"),
 				wantCommits: []string{"Refs #102: Ticket b"},
 				order:       []int{102},
-				wantAttempts: []map[string]any{
+				wantAttempts: []driver.RunAttempt{
 					ticketAttempt(102, "ok"), ticketAttempt(101, "ok"), integrationGateRed(1), integrationGateRed(2),
 				},
 				wantTickets: []int{101, 102, 101, 101},
@@ -542,7 +540,7 @@ func TestParallel_Stops(t *testing.T) {
 				wantExit:    gateExit("implementation"),
 				wantCommits: []string{"Refs #102: Ticket b"},
 				order:       []int{102},
-				wantAttempts: []map[string]any{
+				wantAttempts: []driver.RunAttempt{
 					ticketGateRed(101, 1), ticketGateRed(101, 2), ticketGateRed(101, 3), ticketAttempt(102, "ok"),
 				},
 				wantTickets: []int{101, 101, 101, 102},
@@ -564,7 +562,7 @@ func TestParallel_Stops(t *testing.T) {
 				wantExit:     exit("implementation", "blocked"),
 				wantCommits:  []string{"Refs #101: Ticket a"},
 				order:        []int{101},
-				wantAttempts: []map[string]any{ticketAttempt(102, "blocked"), ticketAttempt(101, "ok")},
+				wantAttempts: []driver.RunAttempt{ticketAttempt(102, "blocked"), ticketAttempt(101, "ok")},
 				wantTickets:  []int{101, 102},
 			},
 			wantErr: []string{"`blocked`", "ticket-102"},
@@ -590,7 +588,7 @@ func TestParallel_Stops(t *testing.T) {
 				wantExit:    exit("integration", "conflict"),
 				wantCommits: []string{"Refs #102: Ticket b", "Refs #103: Ticket c"},
 				order:       []int{102, 103},
-				wantAttempts: []map[string]any{
+				wantAttempts: []driver.RunAttempt{
 					ticketAttempt(102, "ok"), ticketAttempt(101, "ok"),
 					integrationAttempt(1, "failed", "conflict"), integrationAttempt(2, "failed", "conflict"),
 					ticketAttempt(103, "ok"),
@@ -618,7 +616,7 @@ func TestParallel_Stops(t *testing.T) {
 				wantExit:    exit("integration", "blocked"),
 				wantCommits: []string{"Refs #102: Ticket b", "Refs #103: Ticket c"},
 				order:       []int{102, 103},
-				wantAttempts: []map[string]any{
+				wantAttempts: []driver.RunAttempt{
 					ticketAttempt(102, "ok"), ticketAttempt(101, "ok"), integrationAttempt(1, "blocked", ""), ticketAttempt(103, "ok"),
 				},
 				wantTickets: []int{101, 102, 103, 101},
@@ -641,7 +639,7 @@ func TestParallel_Stops(t *testing.T) {
 				wantStarted: []int{101, 102},
 				wantPeak:    2,
 				wantExit:    gateExit("implementation"),
-				wantAttempts: []map[string]any{
+				wantAttempts: []driver.RunAttempt{
 					ticketGateRed(101, 1), ticketGateRed(101, 2), ticketGateRed(101, 3), ticketAttempt(102, "blocked"),
 				},
 				wantTickets: []int{101, 101, 101, 102},
@@ -700,9 +698,9 @@ func TestParallel_AnOpenQuestionInTheIntegrationIsAskedWithItsStage(t *testing.T
 		require.Contains(t, comments[0], "Stage integration, Attempt 1", "the Stage of the Attempt that asked")
 		require.Contains(t, comments[0], "¿Qué devuelve Run sin issue?")
 		require.Equal(t, []string{"needs-info"}, labelsOf(t, env)[101])
-		summary := ticketsSummaryOf(t, env)
+		summary := summaryOf(t, env)
 		require.Contains(t, summary.Attempts, integrationAttempt(1, "open_question", ""), "records the Attempt in the integration")
-		require.Equal(t, []map[string]any{question(101)}, summary.Questions)
+		require.Equal(t, []driver.RunQuestions{question(101)}, summary.Questions)
 		commits, _ := ticketCommits(t, env)
 		require.Equal(t, []string{"Refs #102: Ticket b"}, commits)
 	})

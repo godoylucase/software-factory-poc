@@ -208,6 +208,48 @@ func TestHandler_TakesTheFindingsFromTheRunSummaryWithoutTheReportOfTheReviewer(
 	require.Contains(t, timeline(t, body), "0 | review | Implementer | #42 | 1 | en curso | — | sin datos | sin datos")
 }
 
+func TestHandler_ReadsTheFindingsOfTheRunSummaryOnlyWhenItRecordsThem(t *testing.T) {
+	t.Parallel()
+	reviewerOK := `"attempts":[{"stage":"review","resume":0,"attempt":1,"role":"reviewer","outcome":"ok"}]`
+	tests := map[string]struct {
+		summary     string
+		wantHandoff string
+	}{
+		"a Run Summary of a previous Driver, without review_findings": {
+			summary:     `{"mode":"direct","issue":42,"started_at":"2026-12-09T10:00:00Z",` + reviewerOK + `}`,
+			wantHandoff: "0 | Reviewer → sin datos → Implementer",
+		},
+		"a Run Summary with the Findings of another Resume only": {
+			summary: `{"mode":"direct","issue":42,"started_at":"2026-12-09T10:00:00Z","review_findings":[
+			  {"resume":1,"axis":"spec","file":"d.go","summary":"de otro Resume"}]}`,
+			wantHandoff: "0 | Reviewer → 0 Findings → Implementer",
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			repo := newRepo(t)
+			writeConfig(t, repo, validConfig)
+			writeLog(t, repo, 42, t0,
+				preflightOK,
+				began("review", "reviewer", 42, 1, 0),
+				ended("review", "reviewer", 42, 1, 0, "ok", ""),
+				began("review", "implementer", 42, 1, 0),
+			)
+			holdLock(t, repo, 42)
+			gh := newFakeGitHub()
+			gh.issue(driver.Issue{Number: 42, Labels: ready})
+			gh.comment(42, runSummary(tt.summary))
+			srv := newServerWith(t, repo, gh)
+
+			_, body := get(t, srv, "/issues/42", nil)
+
+			require.Contains(t, timeline(t, body), tt.wantHandoff)
+			require.Empty(t, findings(t, body))
+		})
+	}
+}
+
 func TestHandler_ShowsTheTimeAndTheTokensOfTheRunFromTheRunSummary(t *testing.T) {
 	t.Parallel()
 
@@ -276,6 +318,23 @@ func TestHandler_ShowsTheTotalOfTheRunAsUnknownWithoutTheRunSummary(t *testing.T
 	repo := newRepo(t)
 	writeAudit(t, repo, 42, inAttempt(t, implementation(1, 0), workspace.BriefFile), "el Brief")
 	srv := newServer(t, repo)
+
+	_, body := get(t, srv, "/issues/42", nil)
+
+	require.Equal(t, [2]string{"sin datos", "sin datos"}, runTotal(t, body))
+}
+
+func TestHandler_ShowsARunSummaryWithoutModeAsUnknown(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	writeConfig(t, repo, validConfig)
+	writeAudit(t, repo, 42, inAttempt(t, implementation(1, 0), workspace.BriefFile), "el Brief")
+	gh := newFakeGitHub()
+	gh.issue(driver.Issue{Number: 42, Labels: ready})
+	// A Run Summary written by hand, without mode: the Driver cannot read it.
+	gh.comment(42, runSummary(`{"issue":42,"started_at":"2026-12-09T10:00:00Z","wall_clock_seconds":59,"tokens":[
+	  {"role":"implementer","runtime":"claude","model":"m","uncached_input":7,"cache_write":1,"cache_read":2,"output":3}]}`))
+	srv := newServerWith(t, repo, gh)
 
 	_, body := get(t, srv, "/issues/42", nil)
 

@@ -186,9 +186,9 @@ func TestFault_TheFailureSectionOfARound(t *testing.T) {
 
 func TestFault_TheCauseOfAFailedAttemptIsItsType(t *testing.T) {
 	t.Parallel()
-	for kind, cause := range map[faultKind]failureCause{
-		faultGate: causeGate, faultConflict: causeConflict, faultSchema: causeSchema,
-		faultSideEffect: causeSideEffect, faultTimeout: causeTimeout, faultRuntime: causeRuntime,
+	for kind, cause := range map[faultKind]FailureCause{
+		faultGate: CauseGate, faultConflict: CauseConflict, faultSchema: CauseSchema,
+		faultSideEffect: CauseSideEffect, faultTimeout: CauseTimeout, faultRuntime: CauseRuntime,
 	} {
 		require.Equal(t, cause, fault{kind: kind}.cause())
 	}

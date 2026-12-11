@@ -65,22 +65,21 @@ func TestRun_EndToEnd(t *testing.T) {
 		require.Equal(t, []string{"ready-for-agent"}, issue.Labels)
 		require.Len(t, env.github.comments(), 1)
 
-		summary := runSummaryJSON(t, env)
-		require.Equal(t, []map[string]any{
+		summary := summaryOf(t, env)
+		require.Equal(t, []driver.RunAttempt{
 			failedGate(1), attemptWith(2, "ok"),
 			reviewedBy("reviewer", 1, "ok"), reviewedBy("implementer", 1, "ok"),
 			prWritten,
 		}, summary.Attempts)
 		require.Empty(t, summary.Warnings)
-		require.Equal(t, implementerTokens(float64(6), float64(24), float64(200), float64(23)),
+		require.Equal(t, implementerTokens(new(6), new(24), new(200), new(23)),
 			summary.Tokens[0], "the tokens of every Attempt of the Implementer")
 		require.Len(t, summary.Tokens, 3)
-		require.Equal(t, map[string]int{"standards": 1, "spec": 1}, reviewSummaryOf(t, env).Findings)
-		resume := resumeSummaryOf(t, env)
-		require.Equal(t, 0, resume.Resumes)
-		require.Equal(t, []map[string]any{exit("pr", "pr_ready")}, resume.Exits)
-		require.True(t, resume.StartedAt.Equal(start))
-		require.NotNil(t, resume.WallClockSeconds)
-		require.Equal(t, int64(0), *resume.WallClockSeconds, "no time passes on the fake clock")
+		require.Equal(t, map[string]int{"standards": 1, "spec": 1}, summary.Findings)
+		require.Equal(t, 0, summary.Resumes)
+		require.Equal(t, []driver.RunExit{exit("pr", "pr_ready")}, summary.Exits)
+		require.True(t, summary.StartedAt.Equal(start))
+		require.NotNil(t, summary.WallClockSeconds)
+		require.Equal(t, int64(0), *summary.WallClockSeconds, "no time passes on the fake clock")
 	})
 }

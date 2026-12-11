@@ -14,34 +14,34 @@ import (
 	"github.com/godoylucase/event-handlers/factory/workspace"
 )
 
-// attemptOutcome is how an Attempt ended, as the Run Summary records it.
-type attemptOutcome string
+// Outcome is how an Attempt ended, as the Run Summary records it.
+type Outcome string
 
 // The outcomes of an Attempt.
 const (
-	outcomeOK     attemptOutcome = "ok"
-	outcomeFailed attemptOutcome = "failed"
-	// outcomeBlocked and outcomeOpenQuestion are the Attempts whose Report
+	OutcomeOK     Outcome = "ok"
+	OutcomeFailed Outcome = "failed"
+	// OutcomeBlocked and OutcomeOpenQuestion are the Attempts whose Report
 	// came back with blocked or with open_question.
-	outcomeBlocked      attemptOutcome = "blocked"
-	outcomeOpenQuestion attemptOutcome = "open_question"
+	OutcomeBlocked      Outcome = "blocked"
+	OutcomeOpenQuestion Outcome = "open_question"
 )
 
-// failureCause is why an Attempt failed.
-type failureCause string
+// FailureCause is why an Attempt failed, as the Run Summary records it.
+type FailureCause string
 
 // The causes of a failed Attempt.
 const (
-	causeGate       failureCause = "gate"
-	causeSchema     failureCause = "schema"
-	causeTimeout    failureCause = "timeout"
-	causeSideEffect failureCause = "side_effect"
-	// causeRuntime is a runtime that ended without returning the Report,
+	CauseGate       FailureCause = "gate"
+	CauseSchema     FailureCause = "schema"
+	CauseTimeout    FailureCause = "timeout"
+	CauseSideEffect FailureCause = "side_effect"
+	// CauseRuntime is a runtime that ended without returning the Report,
 	// other than a timeout.
-	causeRuntime failureCause = "runtime"
-	// causeConflict is a merge of the integration branch in the branch of a
+	CauseRuntime FailureCause = "runtime"
+	// CauseConflict is a merge of the integration branch in the branch of a
 	// ticket that left paths unresolved or conflict markers.
-	causeConflict failureCause = "conflict"
+	CauseConflict FailureCause = "conflict"
 )
 
 // attemptRound is a series of Attempts of a Role within a Stage: the
@@ -88,13 +88,13 @@ type attemptKind interface {
 // zero value is an Attempt without outcome, because the Run stopped before
 // it got one.
 type attemptResult struct {
-	outcome attemptOutcome
+	outcome Outcome
 	failure *fault
 }
 
 // endedWith is the result of an Attempt that ended with outcome, without a
 // failure.
-func endedWith(outcome attemptOutcome) attemptResult {
+func endedWith(outcome Outcome) attemptResult {
 	return attemptResult{outcome: outcome}
 }
 
@@ -117,7 +117,7 @@ func (r *run) end(ctx context.Context, round attemptRound, n int, res attemptRes
 		r.log.InfoContext(ctx, MsgAttemptEnds, attrs...)
 		return
 	}
-	rec := attemptRecord{Stage: round.stage, Resume: r.resume, Attempt: n, Role: round.role, Outcome: res.outcome}
+	rec := RunAttempt{Stage: round.stage, Resume: r.resume, Attempt: n, Role: round.role, Outcome: res.outcome}
 	if round.ticket != nil {
 		rec.Ticket = round.ticket.Number
 	}
@@ -129,7 +129,7 @@ func (r *run) end(ctx context.Context, round attemptRound, n int, res attemptRes
 			attrs = append(attrs, slog.String("target", f.target()))
 		}
 	}
-	r.measure(func(s *runSummary) { s.Attempts = append(s.Attempts, rec) })
+	r.summary.attemptEnded(rec)
 	r.log.InfoContext(ctx, MsgAttemptEnds, attrs...)
 }
 
@@ -166,25 +166,12 @@ func (r *run) ticketOf(round attemptRound) int {
 	return r.issue.Number
 }
 
-// measure applies f to the Run Summary and logs, with level warn, each
-// warning f adds to it. The tickets of a Breakdown run in parallel, so every
-// change of the Run Summary while they run goes through it.
-func (r *run) measure(f func(s *runSummary)) {
-	r.summaryMu.Lock()
-	defer r.summaryMu.Unlock()
-	before := len(r.summary.Warnings)
-	f(r.summary)
-	for _, w := range r.summary.Warnings[before:] {
-		r.log.Warn(w)
-	}
-}
-
 // fail is the result of Attempt a, failed with f. The Falla comes from a and
 // carries its Report, if there was one.
 func (a attempt) fail(f fault) attemptResult {
 	f.origin, f.attempt, f.role = originAttempt, a.n, a.round.role
 	f.report = a.invoked.report
-	return attemptResult{outcome: outcomeFailed, failure: &f}
+	return attemptResult{outcome: OutcomeFailed, failure: &f}
 }
 
 // runAttempts runs the Attempts of round, within the Attempts of the config
@@ -286,8 +273,7 @@ func (r *run) classify(ctx context.Context, a attempt, schema []byte) (attemptRe
 		return attemptResult{}, attemptErr(stage, n, "el Report no se pudo leer: %v", err)
 	}
 	if env.Status == statusBlocked {
-		r.measure(func(s *runSummary) { s.Blocked++ })
-		return endedWith(outcomeBlocked), r.blocked(stage, role, n, env.BlockedReason, a.worktree)
+		return endedWith(OutcomeBlocked), r.blocked(stage, role, n, env.BlockedReason, a.worktree)
 	}
 	return a.round.kind.settle(ctx, a)
 }
@@ -326,7 +312,7 @@ func (k *readOnlyAttempt) check(ctx context.Context, a attempt) (*fault, error) 
 }
 
 func (k *readOnlyAttempt) settle(context.Context, attempt) (attemptResult, error) {
-	return endedWith(outcomeOK), nil
+	return endedWith(OutcomeOK), nil
 }
 
 // recreate recreates the worktree of the Run from start.
@@ -340,12 +326,12 @@ func (r *run) exhausted(stage Stage, role Role, maxAttempts int, failed *fault, 
 	if failed == nil {
 		failed = &fault{}
 	}
-	err := withCause(exitCause(failed.cause()), stopErr(stage, maxAttempts,
+	err := withCause(ExitCause(failed.cause()), stopErr(stage, maxAttempts,
 		fmt.Sprintf("se agotaron los %d Attempts del %s; el último falló por `%s`: %s", maxAttempts, role.title(), failed.cause(), failed.detail()),
 		fmt.Sprintf("revisá el worktree %s, que queda para auditar, y la auditoría de cada Attempt en %s; "+
 			"destrabá la causa y volvé a correr `make factory ISSUE=%d` para retomar el Run",
 			worktree, r.attemptsDir(), r.issue.Number)))
-	if failed.cause() == causeGate {
+	if failed.cause() == CauseGate {
 		return withGateTarget(failed.target(), err)
 	}
 	return err
@@ -355,7 +341,7 @@ func (r *run) exhausted(stage Stage, role Role, maxAttempts int, failed *fault, 
 // because the runtime failed without the Report in a way every Attempt would
 // repeat, as detail says.
 func (r *run) runtimeFailed(stage Stage, n int, detail, worktree string) error {
-	return withCause(exitCause(causeRuntime), stopErr(stage, n,
+	return withCause(ExitCause(CauseRuntime), stopErr(stage, n,
 		fmt.Sprintf("falla `runtime`, que otro Attempt repetiría: %s", detail),
 		fmt.Sprintf("revisá la config del Driver (el ejecutable, el modelo y el effort del runtime %s) y el adapter del runtime, "+
 			"que no llegó a devolver el Report (el worktree %s queda para auditar); corregí la causa y volvé a correr "+
@@ -365,7 +351,7 @@ func (r *run) runtimeFailed(stage Stage, n int, detail, worktree string) error {
 // blocked is the error of a Run that stops because role returned blocked in
 // Attempt n of stage.
 func (r *run) blocked(stage Stage, role Role, n int, reason, worktree string) error {
-	return withCause(exitBlocked, stopErr(stage, n,
+	return withCause(ExitBlocked, stopErr(stage, n,
 		fmt.Sprintf("el %s devolvió `blocked`: %s", role.title(), reason),
 		fmt.Sprintf("resolvé lo que lo trabó (el worktree %s queda para auditar) y volvé a correr `make factory ISSUE=%d` para retomar el Run",
 			worktree, r.issue.Number)))
@@ -420,16 +406,15 @@ func (r *run) invoke(ctx context.Context, round attemptRound, n int, dir, worktr
 	timedOut := errors.Is(attemptCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
 	cancel()
 	if err := tr.close(); err != nil {
-		warning := fmt.Sprintf("no se pudo escribir el transcript del Attempt %d del Resume %d del %s (%v): el Attempt sigue igual",
-			n, r.resume, role, err)
-		r.measure(func(s *runSummary) { s.Warnings = append(s.Warnings, warning) })
+		r.summary.warn(fmt.Sprintf("no se pudo escribir el transcript del Attempt %d del Resume %d del %s (%v): el Attempt sigue igual",
+			n, r.resume, role, err))
 	}
 	if ctx.Err() != nil {
 		return invoked{}, stopErr(stage, n,
 			fmt.Sprintf("se canceló el Run mientras corría el %s: %v", role.title(), ctx.Err()),
 			fmt.Sprintf("volvé a correr `make factory ISSUE=%d` para retomar el Run", r.issue.Number))
 	}
-	r.measure(func(s *runSummary) { s.addTokens(role, r.runtimeName, settings.Model, r.resume, n, res.Tokens) })
+	r.summary.tokensSpent(role, r.runtimeName, settings.Model, r.resume, n, res.Tokens)
 	tokens, err := json.Marshal(res.Tokens)
 	if err != nil {
 		return invoked{}, err

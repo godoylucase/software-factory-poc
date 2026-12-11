@@ -78,21 +78,21 @@ func gateFailure(attempt int) []string {
 }
 
 // failedAttempt is the record of a failed Attempt of the Implementer.
-func failedAttempt(n int, cause string) map[string]any {
-	return map[string]any{"stage": "implementation", "resume": float64(0), "attempt": float64(n), "role": "implementer", "outcome": "failed", "cause": cause}
+func failedAttempt(n int, cause driver.FailureCause) driver.RunAttempt {
+	return driver.RunAttempt{Stage: driver.StageImplementation, Attempt: n, Role: driver.RoleImplementer, Outcome: "failed", Cause: cause}
 }
 
 // failedGate is the record of an Attempt of the Implementer with the Gate red
 // on test-integration: the Run Summary names factory-gate.
-func failedGate(n int) map[string]any {
+func failedGate(n int) driver.RunAttempt {
 	a := failedAttempt(n, "gate")
-	a["target"] = "factory-gate"
+	a.Target = "factory-gate"
 	return a
 }
 
 // attemptWith is the record of an Attempt of the Implementer with outcome.
-func attemptWith(n int, outcome string) map[string]any {
-	return map[string]any{"stage": "implementation", "resume": float64(0), "attempt": float64(n), "role": "implementer", "outcome": outcome}
+func attemptWith(n int, outcome driver.Outcome) driver.RunAttempt {
+	return driver.RunAttempt{Stage: driver.StageImplementation, Attempt: n, Role: driver.RoleImplementer, Outcome: outcome}
 }
 
 // TestRun_AttemptsOfTheImplementer is the table of scenarios of the Attempts
@@ -115,7 +115,7 @@ func TestRun_AttemptsOfTheImplementer(t *testing.T) {
 		// wantFailures are pieces of the Falla section of the Brief of each
 		// Attempt, from the first; their count is the count of Attempts.
 		wantFailures [][]string
-		wantAttempts []map[string]any
+		wantAttempts []driver.RunAttempt
 		// wantOpenQuestions and wantBlocked are the counts of the Run Summary.
 		wantOpenQuestions, wantBlocked int
 		wantLabels                     []string
@@ -133,7 +133,7 @@ func TestRun_AttemptsOfTheImplementer(t *testing.T) {
 			attempts:     []fakeAttempt{gateRed, fixGateRed},
 			wantFiles:    "feature.go",
 			wantFailures: [][]string{{"Ninguna"}, gateFailure(1)},
-			wantAttempts: []map[string]any{failedGate(1), attemptWith(2, "ok")},
+			wantAttempts: []driver.RunAttempt{failedGate(1), attemptWith(2, "ok")},
 		},
 		{
 			name:           "Gate exhausted",
@@ -141,7 +141,7 @@ func TestRun_AttemptsOfTheImplementer(t *testing.T) {
 			withPR:         true,
 			wantErr:        []string{"Stage implementation, Attempt 3", "se agotaron los 3 Attempts", "`gate`", "make factory-gate", "Qué hacer", "make factory ISSUE=42"},
 			wantFailures:   [][]string{{"Ninguna"}, gateFailure(1), gateFailure(2)},
-			wantAttempts:   []map[string]any{failedGate(1), failedGate(2), failedGate(3)},
+			wantAttempts:   []driver.RunAttempt{failedGate(1), failedGate(2), failedGate(3)},
 			wantInWorktree: "fail-test-integration",
 		},
 		{
@@ -149,7 +149,7 @@ func TestRun_AttemptsOfTheImplementer(t *testing.T) {
 			attempts:     []fakeAttempt{outOfSchema, {edits: featureEdits, report: doneReport}},
 			wantFiles:    "feature.go",
 			wantFailures: [][]string{{"Ninguna"}, {"`schema`", previousReport, `{"status": "done"}`}},
-			wantAttempts: []map[string]any{failedAttempt(1, "schema"), attemptWith(2, "ok")},
+			wantAttempts: []driver.RunAttempt{failedAttempt(1, "schema"), attemptWith(2, "ok")},
 		},
 		{
 			name: "Report out of schema in the last Attempt",
@@ -158,7 +158,7 @@ func TestRun_AttemptsOfTheImplementer(t *testing.T) {
 			},
 			wantErr:        []string{"Stage implementation, Attempt 3", "se agotaron", "`schema`", "Qué hacer"},
 			wantFailures:   [][]string{{"Ninguna"}, {"`schema`"}, {"`schema`"}},
-			wantAttempts:   []map[string]any{failedAttempt(1, "schema"), failedAttempt(2, "schema"), failedAttempt(3, "schema")},
+			wantAttempts:   []driver.RunAttempt{failedAttempt(1, "schema"), failedAttempt(2, "schema"), failedAttempt(3, "schema")},
 			wantInWorktree: "feature.go",
 		},
 		{
@@ -166,14 +166,14 @@ func TestRun_AttemptsOfTheImplementer(t *testing.T) {
 			attempts:     []fakeAttempt{retryableRuntimeError, {report: doneReport}},
 			wantFiles:    "feature.go",
 			wantFailures: [][]string{{"Ninguna"}, {"`runtime`", "error_max_turns"}},
-			wantAttempts: []map[string]any{failedAttempt(1, "runtime"), attemptWith(2, "ok")},
+			wantAttempts: []driver.RunAttempt{failedAttempt(1, "runtime"), attemptWith(2, "ok")},
 		},
 		{
 			name:           "error of the runtime in the last Attempt",
 			attempts:       []fakeAttempt{retryableRuntimeError, retryableRuntimeError, retryableRuntimeError},
 			wantErr:        []string{"Stage implementation, Attempt 3", "se agotaron", "`runtime`", "error_max_turns", "Qué hacer"},
 			wantFailures:   [][]string{{"Ninguna"}, {"`runtime`"}, {"`runtime`"}},
-			wantAttempts:   []map[string]any{failedAttempt(1, "runtime"), failedAttempt(2, "runtime"), failedAttempt(3, "runtime")},
+			wantAttempts:   []driver.RunAttempt{failedAttempt(1, "runtime"), failedAttempt(2, "runtime"), failedAttempt(3, "runtime")},
 			wantInWorktree: "feature.go",
 		},
 		{
@@ -181,7 +181,7 @@ func TestRun_AttemptsOfTheImplementer(t *testing.T) {
 			attempts:       []fakeAttempt{stoppingRuntimeError, {report: doneReport}},
 			wantErr:        []string{"Stage implementation, Attempt 1", "`runtime`", "--json-schema is not a valid JSON Schema", "config del Driver", "adapter", "Qué hacer", "make factory ISSUE=42"},
 			wantFailures:   [][]string{{"Ninguna"}},
-			wantAttempts:   []map[string]any{failedAttempt(1, "runtime")},
+			wantAttempts:   []driver.RunAttempt{failedAttempt(1, "runtime")},
 			wantInWorktree: "feature.go",
 		},
 		{
@@ -190,21 +190,21 @@ func TestRun_AttemptsOfTheImplementer(t *testing.T) {
 			wantFiles:    "feature.go",
 			wantFailures: [][]string{{"Ninguna"}, {"`timeout`", "45m0s"}},
 			noReport:     true,
-			wantAttempts: []map[string]any{failedAttempt(1, "timeout"), attemptWith(2, "ok")},
+			wantAttempts: []driver.RunAttempt{failedAttempt(1, "timeout"), attemptWith(2, "ok")},
 		},
 		{
 			name:         "timeout in the last Attempt",
 			attempts:     []fakeAttempt{{timeout: true}, {timeout: true}, {timeout: true}},
 			wantErr:      []string{"Stage implementation, Attempt 3", "se agotaron", "`timeout`", "45m0s", "Qué hacer"},
 			wantFailures: [][]string{{"Ninguna"}, {"`timeout`"}, {"`timeout`"}},
-			wantAttempts: []map[string]any{failedAttempt(1, "timeout"), failedAttempt(2, "timeout"), failedAttempt(3, "timeout")},
+			wantAttempts: []driver.RunAttempt{failedAttempt(1, "timeout"), failedAttempt(2, "timeout"), failedAttempt(3, "timeout")},
 		},
 		{
 			name:         "commit of the agent and then done from a recreated worktree",
 			attempts:     []fakeAttempt{sideEffectCommit, {edits: otherEdits, report: doneReport}},
 			wantFiles:    "other.go",
 			wantFailures: [][]string{{"Ninguna"}, {"`side_effect`", "HEAD", "recreó", previousReport, `"summary": "Agrega feature.go con su test."`}},
-			wantAttempts: []map[string]any{failedAttempt(1, "side_effect"), attemptWith(2, "ok")},
+			wantAttempts: []driver.RunAttempt{failedAttempt(1, "side_effect"), attemptWith(2, "ok")},
 		},
 		{
 			name: "checkout of the agent and then done from a recreated worktree",
@@ -214,14 +214,14 @@ func TestRun_AttemptsOfTheImplementer(t *testing.T) {
 			},
 			wantFiles:    "other.go",
 			wantFailures: [][]string{{"Ninguna"}, {"`side_effect`", "la rama", "recreó"}},
-			wantAttempts: []map[string]any{failedAttempt(1, "side_effect"), attemptWith(2, "ok")},
+			wantAttempts: []driver.RunAttempt{failedAttempt(1, "side_effect"), attemptWith(2, "ok")},
 		},
 		{
 			name:           "side effect in the last Attempt",
 			attempts:       []fakeAttempt{sideEffectCommit, sideEffectCommit, sideEffectCommit},
 			wantErr:        []string{"Stage implementation, Attempt 3", "se agotaron", "`side_effect`", "Qué hacer"},
 			wantFailures:   [][]string{{"Ninguna"}, {"`side_effect`"}, {"`side_effect`"}},
-			wantAttempts:   []map[string]any{failedAttempt(1, "side_effect"), failedAttempt(2, "side_effect"), failedAttempt(3, "side_effect")},
+			wantAttempts:   []driver.RunAttempt{failedAttempt(1, "side_effect"), failedAttempt(2, "side_effect"), failedAttempt(3, "side_effect")},
 			wantInWorktree: "agent.go",
 		},
 		{
@@ -229,7 +229,7 @@ func TestRun_AttemptsOfTheImplementer(t *testing.T) {
 			attempts:       []fakeAttempt{{edits: featureEdits, report: blockedReport}},
 			wantErr:        []string{"Stage implementation, Attempt 1", "`blocked`", "make check no encuentra golangci-lint", "Qué hacer", "make factory ISSUE=42"},
 			wantFailures:   [][]string{{"Ninguna"}},
-			wantAttempts:   []map[string]any{attemptWith(1, "blocked")},
+			wantAttempts:   []driver.RunAttempt{attemptWith(1, "blocked")},
 			wantBlocked:    1,
 			wantInWorktree: "feature.go",
 		},
@@ -239,7 +239,7 @@ func TestRun_AttemptsOfTheImplementer(t *testing.T) {
 			withPR:            true,
 			wantErr:           []string{"Stage implementation, Attempt 2", "`open_question`", "Qué hacer", "needs-info", "ready-for-agent", "make factory ISSUE=42"},
 			wantFailures:      [][]string{{"Ninguna"}, gateFailure(1)},
-			wantAttempts:      []map[string]any{failedGate(1), attemptWith(2, "open_question")},
+			wantAttempts:      []driver.RunAttempt{failedGate(1), attemptWith(2, "open_question")},
 			wantOpenQuestions: 1,
 			wantLabels:        []string{"needs-info"},
 			wantComment:       "¿Qué devuelve Run sin issue?",
@@ -274,7 +274,7 @@ func TestRun_AttemptsOfTheImplementer(t *testing.T) {
 				if tt.noReport {
 					require.NotContains(t, section(t, invs[1].Brief, "Falla"), previousReport, "there was no previous Report")
 				}
-				summary := runSummaryJSON(t, env)
+				summary := summaryOf(t, env)
 				wantAttempts := tt.wantAttempts
 				if tt.wantErr == nil {
 					wantAttempts = append(wantAttempts, reviewedBy("reviewer", 1, "ok"), prWritten)

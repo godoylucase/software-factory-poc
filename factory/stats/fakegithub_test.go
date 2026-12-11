@@ -114,12 +114,12 @@ var errGitHubDown = errors.New("gh: no hay conexión")
 
 // summary is a Run Summary started at startedAt, with resumes Resumes and the
 // exits of causes.
-func summary(startedAt time.Time, resumes int, causes ...string) driver.RunSummary {
+func summary(startedAt time.Time, resumes int, causes ...driver.ExitCause) driver.RunSummary {
 	exits := make([]driver.RunExit, 0, len(causes))
 	for _, c := range causes {
 		exits = append(exits, driver.RunExit{Stage: driver.StageImplementation, Cause: c})
 	}
-	return driver.RunSummary{Issue: 1, StartedAt: startedAt, Resumes: resumes, Exits: exits}
+	return driver.RunSummary{Mode: "direct", Issue: 1, StartedAt: startedAt, Resumes: resumes, Exits: exits}
 }
 
 // tokens is a row of tokens of a Run Summary: a nil count is null.
@@ -145,7 +145,7 @@ func oldSummary() string {
 // pull request ready and spent rows.
 func summaryWithTokens(rows ...driver.RunTokens) driver.RunSummary {
 	return driver.RunSummary{
-		Issue: 1, StartedAt: day,
+		Mode: "direct", Issue: 1, StartedAt: day,
 		Exits:  []driver.RunExit{{Stage: driver.StagePR, Cause: "pr_ready"}},
 		Tokens: rows,
 	}

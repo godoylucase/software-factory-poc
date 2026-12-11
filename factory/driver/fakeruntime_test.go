@@ -21,12 +21,12 @@ func cachedTokens(uncached, cacheWrite, cacheRead, output int) *driver.Tokens {
 	return &driver.Tokens{UncachedInput: uncached, CacheWrite: &cacheWrite, CacheRead: &cacheRead, Output: output}
 }
 
-// implementerTokens is the row of tokens of the Implementer in the JSON of
-// the Run Summary, with the model of the default config; nil counts are null.
-func implementerTokens(uncached, cacheWrite, cacheRead, output any) map[string]any {
-	return map[string]any{
-		"role": "implementer", "runtime": "claude", "model": "claude-opus-5-5",
-		"uncached_input": uncached, "cache_write": cacheWrite, "cache_read": cacheRead, "output": output,
+// implementerTokens is the row of tokens of the Implementer in the Run
+// Summary, with the model of the default config; nil counts are null.
+func implementerTokens(uncached, cacheWrite, cacheRead, output *int) driver.RunTokens {
+	return driver.RunTokens{
+		Role: driver.RoleImplementer, Runtime: "claude", Model: "claude-opus-5-5",
+		TokenCounts: driver.TokenCounts{UncachedInput: uncached, CacheWrite: cacheWrite, CacheRead: cacheRead, Output: output},
 	}
 }
 

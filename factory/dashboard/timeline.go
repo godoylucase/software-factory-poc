@@ -95,28 +95,7 @@ type Finding struct {
 	Summary string
 }
 
-// summaryData are the fields of the JSON of the Run Summary the timeline
-// reads.
-type summaryData struct {
-	Attempts []struct {
-		Stage   string `json:"stage"`
-		Resume  int    `json:"resume"`
-		Ticket  int    `json:"ticket"`
-		Attempt int    `json:"attempt"`
-		Role    string `json:"role"`
-		Outcome string `json:"outcome"`
-		Cause   string `json:"cause"`
-	} `json:"attempts"`
-	ReviewFindings []struct {
-		Resume int `json:"resume"`
-		findingData
-	} `json:"review_findings"`
-	Tokens           []driver.TokenCounts `json:"tokens"`
-	WallClockSeconds *int64               `json:"wall_clock_seconds"`
-}
-
-// findingData is a Finding as the Report of the Reviewer and the Run Summary
-// write it.
+// findingData is a Finding as the Report of the Reviewer writes it.
 type findingData struct {
 	Axis    string `json:"axis"`
 	File    string `json:"file"`
@@ -125,29 +104,16 @@ type findingData struct {
 }
 
 func (f findingData) finding() Finding {
-	where := f.File
-	if f.Line != nil {
-		where += ":" + strconv.Itoa(*f.Line)
-	}
-	return Finding{Axis: f.Axis, Where: where, Summary: f.Summary}
+	return newFinding(f.Axis, f.File, f.Line, f.Summary)
 }
 
-// parseRunSummary reads the JSON embedded in body, the comment of the Run
-// Summary; nil if it cannot.
-func parseRunSummary(body string) *summaryData {
-	_, rest, ok := strings.Cut(body, "```json\n")
-	if !ok {
-		return nil
+// newFinding is the Finding of axis in file, at line if known, with summary.
+func newFinding(axis, file string, line *int, summary string) Finding {
+	where := file
+	if line != nil {
+		where += ":" + strconv.Itoa(*line)
 	}
-	block, _, ok := strings.Cut(rest, "\n```")
-	if !ok {
-		return nil
-	}
-	var s summaryData
-	if json.Unmarshal([]byte(block), &s) != nil {
-		return nil
-	}
-	return &s
+	return Finding{Axis: axis, Where: where, Summary: summary}
 }
 
 // attemptKey names an Attempt of a Run.
@@ -177,7 +143,7 @@ type attemptRow struct {
 // buildTimeline is the timeline of the Run of issue, from the folder of its
 // Resumes attempts (empty if it has none), the lines of its log, the Run
 // Summary (nil if unknown), and whether its Driver is alive.
-func buildTimeline(attempts string, issue int, lines []logLine, summary *summaryData, alive bool) Timeline {
+func buildTimeline(attempts string, issue int, lines []logLine, summary *driver.RunSummary, alive bool) Timeline {
 	rows := map[attemptKey]*attemptRow{}
 	row := func(k attemptKey) *attemptRow {
 		r, ok := rows[k]
@@ -216,9 +182,9 @@ func buildTimeline(attempts string, issue int, lines []logLine, summary *summary
 	if summary != nil {
 		for _, a := range summary.Attempts {
 			ticket := cmp.Or(a.Ticket, issue)
-			r, ok := rows[attemptKey{resume: a.Resume, stage: a.Stage, role: a.Role, ticket: ticket, attempt: a.Attempt}]
+			r, ok := rows[attemptKey{resume: a.Resume, stage: string(a.Stage), role: string(a.Role), ticket: ticket, attempt: a.Attempt}]
 			if ok && !r.hasData {
-				r.outcome, r.cause, r.hasData = a.Outcome, a.Cause, true
+				r.outcome, r.cause, r.hasData = string(a.Outcome), string(a.Cause), true
 			}
 		}
 	}
@@ -329,7 +295,7 @@ func roleRank(r string) int {
 
 // steps are the rows of a Resume: its Attempts in order, each one after the
 // pass between agents it receives, if any.
-func steps(attempts []*attemptRow, summary *summaryData, alive bool) []TimelineStep {
+func steps(attempts []*attemptRow, summary *driver.RunSummary, alive bool) []TimelineStep {
 	byKey := make(map[attemptKey]*attemptRow, len(attempts))
 	for _, r := range attempts {
 		byKey[r.key] = r
@@ -484,7 +450,7 @@ func briefChanges(brief string) ([]string, bool) {
 // findingsHandoff is the pass of the Findings of reviewer, the Attempt of the
 // Reviewer, to the Implementer: from its Report or, if it cannot read it,
 // from the Run Summary.
-func findingsHandoff(reviewer *attemptRow, summary *summaryData) *Handoff {
+func findingsHandoff(reviewer *attemptRow, summary *driver.RunSummary) *Handoff {
 	h := &Handoff{
 		Key:   fmt.Sprintf("findings-%d", reviewer.key.resume),
 		From:  roleTitle(reviewer.key.role),
@@ -493,19 +459,30 @@ func findingsHandoff(reviewer *attemptRow, summary *summaryData) *Handoff {
 		Empty: "sin Findings",
 	}
 	found, ok := reportFindings(reviewer.dir)
-	if !ok && summary != nil && summary.ReviewFindings != nil {
-		found, ok = []Finding{}, true
-		for _, f := range summary.ReviewFindings {
-			if f.Resume == reviewer.key.resume {
-				found = append(found, f.finding())
-			}
-		}
+	if !ok {
+		found, ok = summaryFindings(summary, reviewer.key.resume)
 	}
 	if ok {
 		h.Findings = found
 		h.What = fmt.Sprintf("%d Findings", len(found))
 	}
 	return h
+}
+
+// summaryFindings are the Findings of the review of the Resume resume in the
+// Run Summary; false if unknown: without the Run Summary, or with one of a
+// previous Driver, which did not record them.
+func summaryFindings(summary *driver.RunSummary, resume int) ([]Finding, bool) {
+	if summary == nil || summary.ReviewFindingsUnknown {
+		return nil, false
+	}
+	found := []Finding{}
+	for _, f := range summary.ReviewFindings {
+		if f.Resume == resume {
+			found = append(found, newFinding(f.Axis, f.File, f.Line, f.Summary))
+		}
+	}
+	return found, true
 }
 
 // reportFindings are the Findings of the Report of the Reviewer in dir.
@@ -610,7 +587,7 @@ func readTokens(dir string) *driver.TokenCounts {
 // one has them, followed by «hasta ahora» while one runs. Otherwise, as an
 // old folder may not have them, they are the sum of the Run Summary. Either
 // way, a count is unknown when some Attempt or Role does not know it.
-func runTokens(rows map[attemptKey]*attemptRow, summary *summaryData, alive bool) string {
+func runTokens(rows map[attemptKey]*attemptRow, summary *driver.RunSummary, alive bool) string {
 	sum := zeroTokens()
 	complete, running := false, false
 	for _, r := range rows {
@@ -640,13 +617,13 @@ func runTokens(rows map[attemptKey]*attemptRow, summary *summaryData, alive bool
 // summaryTokens are the tokens of the Run Summary, the sum of every Role:
 // unknown without it or without Roles, and each count unknown when some Role
 // has it in null.
-func summaryTokens(summary *summaryData) string {
+func summaryTokens(summary *driver.RunSummary) string {
 	if summary == nil || len(summary.Tokens) == 0 {
 		return unknown
 	}
 	sum := zeroTokens()
 	for _, t := range summary.Tokens {
-		sum = sum.Add(t)
+		sum = sum.Add(t.TokenCounts)
 	}
 	return showTokens(sum)
 }
@@ -654,7 +631,7 @@ func summaryTokens(summary *summaryData) string {
 // runTime is the time of the Run: the wall clock of the Run Summary once
 // its pull request is ready or, until then, from the first line of the log
 // to the last one.
-func runTime(lines []logLine, summary *summaryData) string {
+func runTime(lines []logLine, summary *driver.RunSummary) string {
 	if summary != nil && summary.WallClockSeconds != nil {
 		return formatDuration(time.Duration(*summary.WallClockSeconds) * time.Second)
 	}

@@ -263,7 +263,7 @@ func resumes(s driver.RunSummary) []intervention {
 	for k := 1; k <= s.Resumes; k++ {
 		kind := kindUnrecorded
 		if k-1 < len(s.Exits) && s.Exits[k-1].Cause != "" {
-			kind = s.Exits[k-1].Cause
+			kind = string(s.Exits[k-1].Cause)
 		}
 		out = append(out, intervention{what: fmt.Sprintf("Resume %d (%s)", k, kind), kind: kind})
 	}
