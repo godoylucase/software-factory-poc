@@ -40,7 +40,8 @@ func (c *Client) CheckAuth(ctx context.Context) error {
 }
 
 // issueQuery reads an issue with its labels, its state and the issues that
-// block it, with their state. It asks for an issue or a pull request so gh
+// block it, with their state and their repo: a blocker may be of another
+// repo, and its number alone would name an issue of this one. It asks for an issue or a pull request so gh
 // answers a number that does not exist with notFound.
 const issueQuery = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
@@ -51,7 +52,7 @@ const issueQuery = `query($owner: String!, $name: String!, $number: Int!) {
         body
         state
         labels(first: 100) { nodes { name } }
-        blockedBy(first: 100) { nodes { number state } }
+        blockedBy(first: 100) { nodes { number state repository { nameWithOwner } } }
       }
     }
   }
@@ -79,8 +80,11 @@ func (c *Client) Issue(ctx context.Context, number int) (driver.Issue, error) {
 		} `json:"labels"`
 		BlockedBy struct {
 			Nodes []struct {
-				Number int    `json:"number"`
-				State  string `json:"state"`
+				Number     int    `json:"number"`
+				State      string `json:"state"`
+				Repository struct {
+					NameWithOwner string `json:"nameWithOwner"`
+				} `json:"repository"`
 			} `json:"nodes"`
 		} `json:"blockedBy"`
 	}
@@ -95,7 +99,9 @@ func (c *Client) Issue(ctx context.Context, number int) (driver.Issue, error) {
 		issue.Labels = append(issue.Labels, l.Name)
 	}
 	for _, b := range raw.BlockedBy.Nodes {
-		issue.BlockedBy = append(issue.BlockedBy, driver.Blocker{Number: b.Number, State: strings.ToLower(b.State)})
+		issue.BlockedBy = append(issue.BlockedBy, driver.Blocker{
+			Repo: b.Repository.NameWithOwner, Number: b.Number, State: strings.ToLower(b.State),
+		})
 	}
 	return issue, nil
 }

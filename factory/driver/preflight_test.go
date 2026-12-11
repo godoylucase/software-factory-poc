@@ -185,6 +185,40 @@ func TestPreflight_RejectsTheIssue(t *testing.T) {
 			wantMsg: []string{"el issue #42 está bloqueado por #41 (abierto), #39 (abierto)"},
 		},
 		{
+			name: "blocked by an open issue of another repo",
+			arrange: func(_ *testing.T, env *preflightEnv) {
+				env.github.blockIssueFrom("other/elsewhere", 41, driver.StateOpen)
+			},
+			wantMsg: []string{"el issue #42 está bloqueado por other/elsewhere#41 (abierto). Cerrá los bloqueantes"},
+		},
+		{
+			name: "blocked by an open issue of its own repo and one of another repo",
+			arrange: func(_ *testing.T, env *preflightEnv) {
+				env.github.blockIssue(40)
+				env.github.blockIssueFrom("other/elsewhere", 39, driver.StateOpen)
+			},
+			wantMsg: []string{"el issue #42 está bloqueado por #40 (abierto), other/elsewhere#39 (abierto)."},
+		},
+		{
+			// The blocker counts by its own state, not by the state of the
+			// issue of the repo of the Run with its number.
+			name: "blocked by an open issue of another repo with the number of a closed issue of its own repo",
+			arrange: func(_ *testing.T, env *preflightEnv) {
+				env.github.addIssue(driver.Issue{Number: 41})
+				env.github.closeIssue(41)
+				env.github.blockIssueFrom("other/elsewhere", 41, driver.StateOpen)
+			},
+			wantMsg: []string{"bloqueado por other/elsewhere#41 (abierto)."},
+		},
+		{
+			// GitHub does not tell owner and repo apart by case.
+			name: "blocked by an open issue of its own repo named in another case",
+			arrange: func(_ *testing.T, env *preflightEnv) {
+				env.github.blockIssueFrom("Owner/Repo", 41, driver.StateOpen)
+			},
+			wantMsg: []string{"bloqueado por #41 (abierto)."},
+		},
+		{
 			// The check runs before the Testing Decisions and the Breakdown.
 			name: "blocked by an open issue and without the Testing Decisions section",
 			arrange: func(t *testing.T, env *preflightEnv) {
@@ -536,6 +570,21 @@ func TestPreflight_Passes(t *testing.T) {
 			arrange: func(_ *testing.T, env *preflightEnv) {
 				env.github.blockIssue(41)
 				env.github.closeIssue(41)
+			},
+		},
+		{
+			name: "blocked only by a closed issue of another repo",
+			arrange: func(_ *testing.T, env *preflightEnv) {
+				env.github.blockIssueFrom("other/elsewhere", 41, driver.StateClosed)
+			},
+		},
+		{
+			// The blocker counts by its own state, not by the state of the
+			// issue of the repo of the Run with its number.
+			name: "blocked only by a closed issue of another repo with the number of an open issue of its own repo",
+			arrange: func(_ *testing.T, env *preflightEnv) {
+				env.github.addIssue(driver.Issue{Number: 41})
+				env.github.blockIssueFrom("other/elsewhere", 41, driver.StateClosed)
 			},
 		},
 		{

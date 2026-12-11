@@ -42,18 +42,22 @@ func TestClient_Issue(t *testing.T) {
 	f := newFakeGH(t)
 	f.respond(t, 1, `{"number":42,"title":"Algo","body":"## Testing Decisions\n",`+
 		`"labels":{"nodes":[{"name":"ready-for-agent"},{"name":"bug"}]},"state":"OPEN",`+
-		`"blockedBy":{"nodes":[{"number":41,"state":"OPEN"},{"number":40,"state":"CLOSED"}]}}`)
+		`"blockedBy":{"nodes":[{"number":41,"state":"OPEN","repository":{"nameWithOwner":"owner/repo"}},`+
+		`{"number":40,"state":"CLOSED","repository":{"nameWithOwner":"owner/repo"}}]}}`)
 
 	issue, err := newClient(f).Issue(t.Context(), 42)
 
 	require.NoError(t, err)
 	require.Equal(t, driver.Issue{
-		Number:    42,
-		Title:     "Algo",
-		Body:      "## Testing Decisions\n",
-		Labels:    []string{"ready-for-agent", "bug"},
-		State:     driver.StateOpen,
-		BlockedBy: []driver.Blocker{{Number: 41, State: driver.StateOpen}, {Number: 40, State: driver.StateClosed}},
+		Number: 42,
+		Title:  "Algo",
+		Body:   "## Testing Decisions\n",
+		Labels: []string{"ready-for-agent", "bug"},
+		State:  driver.StateOpen,
+		BlockedBy: []driver.Blocker{
+			{Repo: "owner/repo", Number: 41, State: driver.StateOpen},
+			{Repo: "owner/repo", Number: 40, State: driver.StateClosed},
+		},
 	}, issue)
 	calls := f.calls(t)
 	require.Len(t, calls, 1)
@@ -61,10 +65,29 @@ func TestClient_Issue(t *testing.T) {
 	require.Equal(t, []string{"api", "graphql", "-F", "owner=owner", "-F", "name=repo", "-F", "number=42"}, args[:8])
 	require.Equal(t, "-f", args[8])
 	require.True(t, strings.HasPrefix(args[9], "query="), args[9])
-	for _, field := range []string{"issueOrPullRequest", "title", "body", "state", "labels", "blockedBy", "number state"} {
+	for _, field := range []string{"issueOrPullRequest", "title", "body", "state", "labels", "blockedBy", "number state repository { nameWithOwner }"} {
 		require.Contains(t, args[9], field)
 	}
 	require.Equal(t, []string{"--jq", ".data.repository.issueOrPullRequest"}, args[10:])
+}
+
+// A blocker of another repo comes with its repo and its own state, in the
+// same query: the number alone would name an issue of the repo of the Run.
+func TestClient_Issue_BlockedByAnIssueOfAnotherRepo(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.respond(t, 1, `{"number":42,"title":"Algo","body":"","labels":{"nodes":[]},"state":"OPEN",`+
+		`"blockedBy":{"nodes":[{"number":41,"state":"OPEN","repository":{"nameWithOwner":"other/elsewhere"}},`+
+		`{"number":41,"state":"CLOSED","repository":{"nameWithOwner":"owner/repo"}}]}}`)
+
+	issue, err := newClient(f).Issue(t.Context(), 42)
+
+	require.NoError(t, err)
+	require.Equal(t, []driver.Blocker{
+		{Repo: "other/elsewhere", Number: 41, State: driver.StateOpen},
+		{Repo: "owner/repo", Number: 41, State: driver.StateClosed},
+	}, issue.BlockedBy)
+	require.Len(t, f.calls(t), 1)
 }
 
 // GitHub reads a blocker closed as not planned as closed, like one closed as
@@ -73,12 +96,12 @@ func TestClient_Issue_BlockedByAnIssueClosedAsNotPlanned(t *testing.T) {
 	t.Parallel()
 	f := newFakeGH(t)
 	f.respond(t, 1, `{"number":42,"title":"Algo","body":"","labels":{"nodes":[]},"state":"OPEN",`+
-		`"blockedBy":{"nodes":[{"number":41,"state":"CLOSED","stateReason":"NOT_PLANNED"}]}}`)
+		`"blockedBy":{"nodes":[{"number":41,"state":"CLOSED","stateReason":"NOT_PLANNED","repository":{"nameWithOwner":"owner/repo"}}]}}`)
 
 	issue, err := newClient(f).Issue(t.Context(), 42)
 
 	require.NoError(t, err)
-	require.Equal(t, []driver.Blocker{{Number: 41, State: driver.StateClosed}}, issue.BlockedBy)
+	require.Equal(t, []driver.Blocker{{Repo: "owner/repo", Number: 41, State: driver.StateClosed}}, issue.BlockedBy)
 }
 
 func TestClient_Issue_NotBlocked(t *testing.T) {

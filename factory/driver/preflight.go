@@ -79,7 +79,7 @@ func preflight(ctx context.Context, opts Options, log *runLog) (runSetup, error)
 	if !slices.Contains(issue.Labels, readyLabel) {
 		return runSetup{}, preflightErr("el issue #%d no tiene la etiqueta %s: triagealo antes de correr la factory", issue.Number, readyLabel)
 	}
-	if err := checkBlockers(issue); err != nil {
+	if err := checkBlockers(issue, cfg.GitHub.Repo); err != nil {
 		return runSetup{}, err
 	}
 	if !testingDecisions.MatchString(issue.Body) {
@@ -106,13 +106,20 @@ func preflight(ctx context.Context, opts Options, log *runLog) (runSetup, error)
 
 // checkBlockers rejects an issue blocked by an issue that is not closed,
 // whatever the reason a closed one was closed for: the Run would build on a
-// base without the change it depends on. It names every such blocker.
-func checkBlockers(issue Issue) error {
+// base without the change it depends on. A blocker of another repo counts
+// the same. It names every such blocker: as #n if it is of repo, the repo of
+// the Run, and as owner/name#n if not.
+func checkBlockers(issue Issue, repo string) error {
 	var open []string
 	for _, b := range issue.BlockedBy {
-		if b.State != StateClosed {
-			open = append(open, fmt.Sprintf("#%d (abierto)", b.Number))
+		if b.State == StateClosed {
+			continue
 		}
+		ref := fmt.Sprintf("#%d", b.Number)
+		if b.Repo != "" && !strings.EqualFold(b.Repo, repo) {
+			ref = b.Repo + ref
+		}
+		open = append(open, ref+" (abierto)")
 	}
 	if len(open) == 0 {
 		return nil

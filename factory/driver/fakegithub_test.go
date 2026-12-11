@@ -58,7 +58,13 @@ type fakeIssue struct {
 	parent    int
 	state     string
 	blockedBy []int
+	// blockedByElsewhere are the blockers from other repos, which the fake
+	// does not store as issues.
+	blockedByElsewhere []driver.Blocker
 }
+
+// fakeRepo is the repo of the issues of the fake: the one of validConfig.
+const fakeRepo = "owner/repo"
 
 func newFakeGitHub() *fakeGitHub {
 	return &fakeGitHub{
@@ -130,6 +136,15 @@ func (g *fakeGitHub) blockIssue(blockers ...int) {
 		}
 		g.issues[number].blockedBy = append(g.issues[number].blockedBy, b)
 	}
+}
+
+// blockIssueFrom makes the issue of the Run blocked by the issue number of
+// repo, another repo, in state, as a person would on GitHub.
+func (g *fakeGitHub) blockIssueFrom(repo string, number int, state string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	is := g.issues[issueNumber]
+	is.blockedByElsewhere = append(is.blockedByElsewhere, driver.Blocker{Repo: repo, Number: number, State: state})
 }
 
 // closeIssue closes the issue number, as a person would on GitHub.
@@ -228,9 +243,10 @@ func (g *fakeGitHub) Issue(_ context.Context, number int) (driver.Issue, error) 
 	out.BlockedBy = nil
 	for _, b := range is.blockedBy {
 		if blocker, ok := g.issues[b]; ok {
-			out.BlockedBy = append(out.BlockedBy, driver.Blocker{Number: b, State: blocker.state})
+			out.BlockedBy = append(out.BlockedBy, driver.Blocker{Repo: fakeRepo, Number: b, State: blocker.state})
 		}
 	}
+	out.BlockedBy = append(out.BlockedBy, is.blockedByElsewhere...)
 	return out, nil
 }
 

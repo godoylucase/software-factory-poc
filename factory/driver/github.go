@@ -64,8 +64,10 @@ type Issue struct {
 	BlockedBy []Blocker
 }
 
-// Blocker is an issue that blocks another one.
+// Blocker is an issue that blocks another one, in its repo or in any other.
 type Blocker struct {
+	// Repo is the repo of the blocker, as owner/name.
+	Repo   string
 	Number int
 	// State is StateOpen or StateClosed, whatever the reason it was closed
 	// for.
