@@ -2,7 +2,7 @@
 
 En la factory v1, un modelo orquesta el **Run** siguiendo las reglas en prosa de `implement-spec` y de `AGENTS.md`. El inventario de la corrida ([#65](https://github.com/godoylucase/event-handlers/issues/65)) mostró que casi todos los pasos son deterministas, aunque los ejecuta un modelo leyendo prosa, y que en esos pasos cayeron todas las fallas registradas (#28, #44, #54, #55). Decidimos que en la v2 todo lo determinista pase a código: un **Driver** en Go maneja el **Run** y solo invoca un modelo como **Atomic Agent**, con una sola responsabilidad de inferencia, un **Brief** de entrada y un **Report** de salida. Es el principio «mostly deterministic code, with LLM steps sprinkled in» (Horthy, 12-factor agents): los controles computacionales deciden, y la inferencia queda acotada a lo que ningún código puede resolver.
 
-Las decisiones vienen del mapa «[Mapa: factory v2 con agentes atómicos](https://github.com/godoylucase/event-handlers/issues/64)». Cada una tiene su detalle en el issue que se cita, y el vocabulario está en [`factory/GLOSSARY.md`](../../GLOSSARY.md).
+Las decisiones vienen del mapa «[Mapa: factory v2 con agentes atómicos](https://github.com/godoylucase/software-factory-poc/issues/9)». Cada una tiene su detalle en el issue que se cita, y el vocabulario está en [`factory/GLOSSARY.md`](../../GLOSSARY.md).
 
 ## Decisión
 
