@@ -1,10 +1,114 @@
 # factory
 
-El **Driver** determinista de la software factory v2 ([ADR «Factory v2»](docs/adr/0001-deterministic-driver-and-atomic-agents.md), vocabulario en [`GLOSSARY.md`](GLOSSARY.md); la frontera con el resto del repo, en el [ADR «Frontera de la factory»](docs/adr/0002-factory-boundary.md)). Se desarrolla en su propio repo, `godoylucase/software-factory-poc`, que es también su primer cliente ([ADR «La factory vive en su propio repo»](docs/adr/0005-own-repo-and-self-hosting.md)). Es un módulo Go aparte, con su propio `go.mod`, que no se publica: cada cliente tiene una copia en su `factory/`, con la versión en [`VERSION`](VERSION) (ver [Instalar y actualizar](#instalar-y-actualizar)). Tiene su propio `Makefile` y se verifica sola: quien la cambia lee primero [`AGENTS.md`](AGENTS.md). Lo que un proyecto necesita para usarla está en el [Contrato del cliente](#contrato-del-cliente) ([ADR «Contrato del cliente»](docs/adr/0003-client-contract.md)).
+> **Documentación:** [godoylucase.github.io/software-factory-poc/](https://godoylucase.github.io/software-factory-poc/). Es la guía para usar la factory en un proyecto, de la instalación al primer PR. Este README es el manual completo del **Driver**.
 
-> Estado: el **Driver** corre **Direct Runs** y **Runs** con **Breakdown** de punta a punta, desde el preflight hasta el PR listo para review, invocando a los **Atomic Agents** con `claude -p`. Volver a correr el comando es un **Resume**.
+La software factory lleva un issue `ready-for-agent` hasta un PR listo para review. Un **Driver** determinista, escrito en Go, maneja el **Run** de punta a punta y solo invoca un modelo para lo que ningún código puede resolver: implementar, revisar y escribir el PR. Cada invocación es un **Atomic Agent**, con un **Role**, un **Brief** de entrada y un **Report** de salida que el **Driver** valida contra un schema. Lo que decide si un cambio sirve no es el modelo, sino el **Gate**: el target `factory-gate` del `Makefile` del proyecto.
 
-Un issue sin **Breakdown** local (`.factory/issue-<n>/tickets.json`) y sin sub-issues corre como **Direct Run**: su único ticket es el propio issue. Con alguno de los dos, corre como **Run** con **Breakdown**: el **Driver** publica los tickets como sub-issues, los implementa en paralelo, los integra de a uno en la rama del **Run** y después hace el review y el PR igual que en un **Direct Run**.
+Este directorio es la factory entera: se copia tal cual en `factory/` de cada repo que la usa, su cliente, y no lee nada de afuera ([ADR «Frontera de la factory»](docs/adr/0002-factory-boundary.md)). La versión instalada está en [`VERSION`](VERSION).
+
+- [Cómo funciona](#cómo-funciona)
+- [Empezar](#empezar)
+- [Comandos](#comandos)
+- [Cuando un Run frena](#cuando-un-run-frena)
+- [Qué hay en este directorio](#qué-hay-en-este-directorio)
+- [Referencia](#referencia)
+
+## Cómo funciona
+
+```
+issue ready-for-agent
+        │
+        ▼
+   Preflight ─────────── contrato del cliente y Gate en verde sobre la base
+        │
+        ├── Direct Run ── Implementer ─► Gate ─► commit en factory/issue-<n> ─► PR en draft
+        │
+        └── Breakdown ─── publica los tickets como sub-issues
+                          └─► Implementers en paralelo ─► Gate ─► integración de a uno ─► PR en draft
+        │
+        ▼
+   Review ──── Reviewer ─► Findings en el PR ─► una ronda de correcciones del Implementer ─► Gate
+        │
+        ▼
+   PR ──────── PR Writer ─► Gate final ─► PR listo para review
+```
+
+1. **[Preflight](#preflight).** Antes de crear ramas o invocar un modelo, el **Driver** comprueba el entorno, el issue (la etiqueta `ready-for-agent` y una sección *Testing Decisions*) y, sobre la base del **Run**, el [Contrato del cliente](#contrato-del-cliente) y el **Gate** en verde. Si algo falla, frena sin tocar nada.
+2. **Implementación.** Un issue sin **Breakdown** corre como **Direct Run**: su único ticket es el propio issue. Un issue con **Breakdown** (escrito por `/to-tickets` en `.factory/issue-<n>/tickets.json`) se publica como sub-issues, que se implementan en paralelo y se integran de a uno en la rama del **Run**. Ver [Stage de implementación de un Direct Run](#stage-de-implementación-de-un-direct-run) y [Breakdown](#breakdown).
+3. **[Review](#stage-de-review).** El **Reviewer** revisa el diff contra los estándares del proyecto y contra el issue. El **Driver** publica sus **Findings** en el PR y el **Implementer** los corrige en una sola ronda.
+4. **[PR](#stage-de-pr).** El **PR Writer** escribe el título y el cuerpo, el **Driver** corre el **Gate** final y, en verde, marca el PR listo para review. El merge lo hace una persona.
+
+Después de cada **Attempt** de un **Atomic Agent** corre el **Gate**. Un **Attempt** que falla (**Gate** en rojo, **Report** fuera de schema, timeout, efecto lateral prohibido) se repite hasta agotar los **Attempts** del **Stage**; agotados, el **Run** frena con la causa y qué hacer. El **Driver** no guarda estado propio: lo recalcula desde GitHub y desde sus commits en la rama del **Run**, así que volver a correr el mismo comando es un [**Resume**](#resume) que retoma donde quedó. Lo que pasó en cada **Attempt** queda para auditar en [`.factory/`](#factory), y el [**Dashboard**](#dashboard) lo muestra mientras corre.
+
+El diseño está en el [ADR «Factory v2»](docs/adr/0001-deterministic-driver-and-atomic-agents.md) y el vocabulario, en [`GLOSSARY.md`](GLOSSARY.md).
+
+## Empezar
+
+Hace falta, en la máquina de quien corre el **Run**:
+
+- Go, en la versión que pide [`go.mod`](go.mod), aunque el proyecto use otro lenguaje: el **Driver** corre desde el código fuente.
+- [`gh`](https://cli.github.com/) autenticado contra el repo.
+- [`claude`](https://docs.claude.com/en/docs/claude-code) con el plugin `mattpocock-skills` activo.
+- Una identidad de git (`user.name` y `user.email`).
+
+Para sumar la factory a un repo:
+
+1. **Copiarla.** Desde el repo que tiene la versión que querés llevar, `make -C factory deploy TO=<ruta absoluta del cliente>` instala o actualiza `factory/` en el cliente, sin commitear ([Instalar y actualizar](#instalar-y-actualizar)).
+2. **Crear los archivos del cliente.** En la raíz del cliente, `make -f factory/factory.mk factory-init` crea desde [`templates/`](templates/) lo que falta: `Makefile`, `factory.json`, `AGENTS.md`, `CODING_STANDARDS.md`, `GLOSSARY.md`, `CLAUDE.md`, `.gitignore` y un formulario de issue ([Crear los archivos del cliente](#crear-los-archivos-del-cliente)).
+3. **Completarlos.** Cada `TODO(factory):`, sobre todo qué corre `factory-gate` en el `Makefile` y el repo de GitHub en `factory.json` ([Config](#config)), más las líneas que `factory-init` pidió pegar en archivos que ya existían.
+4. **Comprobar el contrato.** `make factory-doctor` lista cada falla con su arreglo, hasta terminar con `factory-doctor: OK` ([Comprobar el contrato](#comprobar-el-contrato)).
+5. **Commitear en la rama base** y correr el primer **Run** sobre un issue con `ready-for-agent` y una sección *Testing Decisions*:
+
+   ```bash
+   make factory ISSUE=<n>
+   ```
+
+El exit code es 0 solo cuando el PR queda listo para review. Para actualizar la factory después, se repiten los pasos 1 y 4.
+
+## Comandos
+
+Todos se corren desde la raíz del cliente y vienen de [`factory.mk`](factory.mk), que su `Makefile` incluye.
+
+| Comando | Qué hace |
+| --- | --- |
+| `make factory ISSUE=<n>` | Corre un **Run** sobre el issue `<n>`, o lo retoma si ya empezó ([Uso](#uso)). |
+| `make factory-dashboard` | Abre el **Dashboard**, una página local que sigue los **Runs** de todos los worktrees. Solo lee ([Dashboard](#dashboard)). |
+| `make factory-stats [SINCE=<AAAA-MM-DD>]` | Cuántos **Runs** terminaron sin **Interventions** y cuántos tokens cuesta cada PR mergeado ([Estadísticas](#estadísticas)). |
+| `make factory-doctor` | Comprueba el contrato del cliente y lista cada falla con su arreglo ([Comprobar el contrato](#comprobar-el-contrato)). |
+| `make factory-init` | Crea los archivos del cliente que faltan, sin tocar los existentes ([Crear los archivos del cliente](#crear-los-archivos-del-cliente)). |
+
+Para cambiar la factory en sí, los targets de calidad (`make check`, `make fmt`, `make test-integration`) están en el [`Makefile`](Makefile) de este directorio, y las convenciones, en [`AGENTS.md`](AGENTS.md).
+
+## Cuando un Run frena
+
+El mensaje dice la causa, el **Stage**, el **Attempt** y qué hacer, y queda también en `.factory/issue-<n>/driver.log`. Los casos más comunes:
+
+- **Pregunta abierta** (`needs-info`): el **Implementer** dejó la pregunta en el issue o en el sub-issue. Contestala, volvé a poner `ready-for-agent` y corré `make factory ISSUE=<n>` otra vez.
+- **El contrato del cliente no se cumple**: `make factory-doctor`, arreglar, llevar el arreglo a la base y volver a correr.
+- **Gate agotado u otra causa**: revisar el worktree y la auditoría en `.factory/issue-<n>/`, destrabar y volver a correr. Lo ya hecho no se repite.
+
+La lista completa está en [Resume](#resume).
+
+## Qué hay en este directorio
+
+| Ruta | Qué es |
+| --- | --- |
+| [`cmd/`](cmd/) | Los programas: `factory` (el **Driver**), `doctor`, `dashboard` y `stats`. |
+| [`driver/`](driver/) | El **Driver**: preflight, **Stages**, **Gate**, **Resume**, **Run Summary** y el schema de `tickets.json`. |
+| [`roles/`](roles/) | Prompt, plantilla del **Brief** y schema del **Report** de cada **Role**: `implementer`, `reviewer` y `pr_writer`. Van embebidos en el binario. |
+| [`claudecli/`](claudecli/), [`ghcli/`](ghcli/) | Los adapters del runtime `claude` y de GitHub (`gh`). |
+| [`dashboard/`](dashboard/), [`stats/`](stats/) | El **Dashboard** y las estadísticas. |
+| [`workspace/`](workspace/workspace.go) | El layout de `.factory/`, ramas y worktrees, compartido por el **Driver** y el **Dashboard**. |
+| [`templates/`](templates/), [`scripts/`](scripts/) | Lo que copia `factory-init` y los scripts de `deploy` e `init`. |
+| [`factory.mk`](factory.mk) | Los targets que el `Makefile` del cliente incluye. |
+| [`docs/`](docs/) | Los ADRs y la [regla de `/to-tickets`](docs/to-tickets.md). |
+| [`GLOSSARY.md`](GLOSSARY.md), [`AGENTS.md`](AGENTS.md), [`CODING_STANDARDS.md`](CODING_STANDARDS.md) | El vocabulario, las convenciones para cambiar la factory y su guía de estilo. |
+
+---
+
+# Referencia
+
+El detalle de cada parte, en el orden en que la recorre un **Run**: cómo se instala y se configura, qué hace cada **Stage**, cómo se retoma y qué deja para auditar.
 
 ## Uso
 
@@ -38,110 +142,6 @@ Los errores anteriores a conocer el issue (argumentos inválidos o el [guard de 
 El log nunca es un **Gate**: si `driver.log` no se puede abrir o escribir, el **Driver** avisa en la terminal, sigue solo con ella y el **Run** da el mismo resultado. El **Driver** nunca lee `driver.log` para decidir.
 
 Mientras corre, el **Driver** además mantiene tomado `.factory/issue-<n>/driver.lock` con `flock`, desde que abre el log hasta que termina, con cualquier salida. El sistema operativo lo suelta si el proceso muere, aunque lo maten con `SIGKILL`. Así, quien mira `.factory/` distingue un **Run** vivo de uno interrumpido: si no puede tomar el bloqueo sin esperar, el **Driver** sigue corriendo; si puede, y el último arranque del log no tiene salida, el **Run** se interrumpió. El bloqueo solo informa, igual que el log: no impide lanzar otro **Driver** y el **Driver** nunca lo lee para decidir. Si no lo puede crear o tomar, por ejemplo porque otro **Driver** del mismo issue ya lo tiene, reintenta durante unos 100 ms y después avisa con nivel `WARN` y el **Run** da el mismo resultado. Un **Run** que arrancó con un **Driver** anterior a este bloqueo no lo tiene hasta su próximo **Resume**. El transcript de cada **Attempt** (`events.jsonl`) y los logs del **Gate** van aparte, en sus carpetas de [`.factory/`](#factory).
-
-## Dashboard
-
-Desde la raíz del repo:
-
-```bash
-make factory-dashboard
-```
-
-Abre el **Dashboard**, una página local con los **Runs** que hay en la `.factory/` de cada worktree del repo, así un **Run** lanzado desde otro worktree también aparece. Es un programa aparte del **Driver** ([`cmd/dashboard`](cmd/dashboard)), con la página (HTML, CSS y JavaScript simples, las fuentes y el monograma) incluida en el binario: corre desde el código fuente con `go run`, sin paso de compilación ni Node. Como los otros targets de [`factory.mk`](factory.mk), necesita Go y, si falta, lo dice. La dirección sale en la terminal, el navegador la abre solo cuando el sistema sabe cómo (`open` en macOS, `xdg-open` en Linux) y `Ctrl+C` lo cierra. No forma parte de `make check`.
-
-Solo mira: no lanza ni frena **Runs**, no cambia etiquetas ni escribe en GitHub, y no escribe en ningún lado, ni siquiera en `.factory/`. Relee `.factory/` cada vez que la página pide la lista, y la página la pide cada dos segundos.
-
-Los worktrees salen de `git worktree list`, sin config: da lo mismo desde cuál se abra. Si `git` no los puede listar, el **Dashboard** lee solo la `.factory/` del checkout. Un worktree sin `.factory/`, o que ya no existe en el disco, no aporta filas y no rompe la lista.
-
-También lee GitHub con `gh`, en el repo y la rama base de `factory.json`, igual que el **Driver** y `factory-doctor`. Lo consulta una vez por minuto, y el botón «Consultar GitHub» lo fuerza en el momento. Si `gh` falla, la lista sigue con lo local y con el último dato que tenía de GitHub, y dice el error y de cuándo es ese dato. Si falta `factory.json` o el **Driver** lo rechazaría, la página muestra solo lo local y sugiere `make factory-doctor`.
-
-Hay una fila por issue con carpeta `issue-<n>` en alguna `.factory/`, con el issue, el estado de su **Run**, el worktree, la hora de la última línea de `driver.log` y su mensaje. Si el issue tiene carpeta en varios worktrees, la fila muestra el que tiene el **Run** en curso o, si no hay ninguno, el de actividad más reciente, con `+<cantidad>` de los otros, que quedan en un selector dentro del detalle. Se suma una fila por cada issue abierto con `ready-for-agent` o `needs-info` que todavía no tiene carpeta, con «sin carpeta» en la columna del worktree, salvo los sub-issues de un **Run** con **Breakdown** de la lista: esos tickets se ven en el detalle de su issue. El estado sale del [bloqueo y del log](#log) y de GitHub:
-
-| Estado | Cuándo |
-| --- | --- |
-| necesita respuesta | el issue, o un ticket abierto de su **Breakdown**, está en `needs-info` y su **Driver** no tiene tomado `driver.lock`. |
-| frenado | la última línea del log es la del **Run** que frenó (`el Run del issue #<n> frenó: …`, nivel `ERROR`). |
-| interrumpido | nadie tiene tomado `driver.lock` y el último arranque del log no tiene salida: su última línea no es la de un freno ni la del PR listo. |
-| en curso | un **Driver** tiene tomado `driver.lock`, diga lo que diga el log o GitHub. |
-| sin datos | falta `driver.log`, está vacío, no se puede leer o ninguna de sus líneas tiene el formato del log, y GitHub no dice nada que lo complete. |
-| listo | el issue está abierto con `ready-for-agent` y no tiene carpeta, o su carpeta está «sin datos». |
-| PR listo | la última línea del log es la del PR listo para review o, si el log no dice nada, GitHub tiene abierto y fuera de borrador el PR de la rama `factory/issue-<n>` contra la rama base. |
-| mergeado | GitHub tiene mergeado el PR de la rama `factory/issue-<n>` contra la rama base, salvo que el **Driver** esté en curso. |
-
-La lista va por urgencia, en el orden de la tabla: primero lo que necesita al HumanEngineer (necesita respuesta, frenado e interrumpido), después lo que corre, lo que espera y al final lo terminado. Dentro de un mismo estado, primero el de actividad más reciente. Una carpeta vieja, o a la que le faltan archivos, aparece con «sin datos» en lo que falte, y una que no se puede leer no rompe la página.
-
-El número de cada fila abre el detalle del issue (`/issues/<n>`), que se relee igual que la lista y consulta GitHub con la misma cadencia y su propio botón. Muestra el worktree (con un selector que abre el detalle en cada uno de los otros, con su estado, si hay varios), si el bloqueo está tomado, el log del último arranque y los tickets del **Run**: los sub-issues del issue en el orden de GitHub, o el propio issue en un **Direct Run**, cada uno con su id local del **Breakdown**, los issues que lo bloquean, los commits `Refs #<t>` con `Factory-Run: <n>` del **Run Ledger** de la rama del **Run** (`origin/factory/issue-<n>`, o la local si no hay remota), desde la rama base de `factory.json`, y su estado:
-
-| Estado | Cuándo |
-| --- | --- |
-| integrado | la rama del **Run** tiene su commit `Refs #<t>` con `Factory-Run: <n>`. En un **Direct Run**, además, el **Run** no está en curso, frenado ni interrumpido: hasta el PR listo, su commit no lo termina. |
-| necesita respuesta | está en `needs-info`. |
-| en curso | el **Driver** tiene tomado el bloqueo y, en el último arranque, el ticket tiene un **Attempt** o un **Gate** empezado y sin terminar, o, en un **Direct Run**, cualquier **Attempt**. Dice quién trabaja: el **Role** del **Atomic Agent** o el **Gate**. |
-| esperando integración | en un **Breakdown**, el **Driver** tiene tomado el bloqueo y el último **Attempt** de implementación del ticket terminó bien. |
-| frenado | nadie tiene tomado el bloqueo y el ticket tuvo un **Attempt** en el último arranque o, en un **Direct Run**, el **Run** frenó o se interrumpió. |
-| bloqueado | uno de los issues que lo bloquean no está integrado ni cerrado. |
-| listo | ninguno de los anteriores. |
-
-Sin GitHub, los tickets de un **Breakdown** no se conocen y el detalle lo dice. Cuando el **Run** necesita al HumanEngineer, el detalle muestra el próximo paso según la causa, con el mismo texto que [Resume](#resume): el link a cada pregunta en `needs-info`; `make factory-doctor` si el preflight frenó por el contrato; y el link al PR si está listo para review. En cualquier otro freno, o en una interrupción, va `make factory ISSUE=<n>` precedido de `cd` al worktree del **Run**, listo para copiar, con el texto de su causa: la falla `runtime` que frena sin reintentar, el ticket sin `ready-for-agent` o bloqueado por un issue de afuera del **Run**, y la publicación cortada se reconocen por el mensaje de la salida del log; el resto tiene el texto del **Gate** agotado.
-
-El detalle también tiene la línea de tiempo del **Run**: cada **Resume** con sus **Attempts** en el orden en que empezaron según el log (los que no tienen líneas van después, por **Stage**, ticket, **Role** y número), cada uno con su **Stage**, su **Role**, su ticket, su resultado y su causa (del log o, si falta, del [**Run Summary**](#run-summary)), su tiempo (del log) y sus tokens (de su `tokens.json`): nuevos, escritura de cache, lectura de cache y salida, como en el [**Run Summary**](#run-summary). Un `tokens.json` de un **Driver** anterior, con toda la entrada en `input`, muestra «sin datos» en los tres de entrada y la salida como está. Los dos **Gates** que corren fuera de un **Attempt**, el que sigue al merge de un ticket y el final antes del PR, tienen su propia fila, sin **Role** ni tokens, con su resultado y, si falló, el target como causa. Los **Attempts** salen de las carpetas de `attempts/resume-<r>/` y de las líneas del log; un dato que falta, o un `tokens.json` en `null`, se muestra como «sin datos». Antes de cada **Attempt** que recibe en su **Brief** lo que devolvió otro **Atomic Agent**, una flecha muestra el pase, y al hacer clic se ve lo que pasó:
-
-- Antes del primer **Attempt** de la ronda de correcciones, el de los **Findings**, por ejemplo «Reviewer → 5 Findings → Implementer», con cada **Finding**, su eje, su archivo y su resumen, del `report.json` del **Reviewer** o, si no se puede leer, del campo `review_findings` del **Run Summary**.
-- Antes del **Attempt** que sigue a uno que falló, el **Report** del que falló, campo por campo, si dejó `report.json`.
-- Antes del primer **Attempt** de la integración de un ticket, por `conflict` o por el **Gate** en rojo, el **Report** de su implementación.
-- Antes del primer **Attempt** del **PR Writer**, los **Behavior Changes** de los commits del **Run**, que vienen de los **Reports** de los **Implementers**, leídos de su `brief.md`.
-
-Lo que no se puede leer se muestra como «sin datos». Arriba va el total del **Run**: el tiempo de reloj del **Run Summary** o, hasta el PR listo, el que va de la primera a la última línea del log, y los tokens. El **Driver** escribe el `tokens.json` de un **Attempt** cuando termina y el **Run Summary** recién al salir, así que el total es la suma de los `tokens.json` de cada **Attempt** terminado, seguida de «hasta ahora» mientras uno corre. Si a alguno le falta, como en una carpeta vieja, es la suma de los tokens de cada **Role** del **Run Summary**. Cada uno de los cuatro números se suma por separado y muestra «sin datos» si a algún **Attempt** o **Role** le falta ese dato, sin tocar los demás. Los números entre varios **Runs** quedan para [`make factory-stats`](#estadísticas).
-
-El «Gate» de la fila de un **Gate** fuera de un **Attempt** abre una página con el log de cada target de su `gate/`. El número de cada **Attempt** con carpeta abre su página (`/issues/<n>/attempts/<r>/<carpeta>`), con cuatro pestañas: el **Brief** (`brief.md`); el **Report** (`report.json`) campo por campo, o tal cual si no es JSON; el **Gate**, con el log de cada target de `gate/`; y el transcript (`events.jsonl`). El transcript muestra el texto del **Atomic Agent** completo, cada herramienta como una línea plegada que se abre con un clic, con lo que recibió y lo que devolvió, y el razonamiento interno del modelo oculto, con un interruptor para verlo. La página lee el transcript por tramos desde donde quedó, así uno de casi 1 MB se abre sin trabarla, y cada dos segundos agrega al final las líneas nuevas: mientras el **Attempt** corre, el transcript se completa solo. Una línea que el runtime todavía está escribiendo espera a la lectura siguiente. Lo que falta en una pestaña se muestra como «sin datos».
-
-Para saber si el **Driver** tiene el bloqueo, el **Dashboard** abre `driver.lock` en solo lectura, sin crearlo, y lo prueba con `flock` sin esperar. Un **Driver** que arranca justo en ese instante lo encuentra tomado y reintenta durante unos 100 ms, así esa prueba no le saca el bloqueo; si sigue tomado, como cuando ya corre otro **Driver**, avisa en el log y sigue sin él. Un **Run** de un **Driver** anterior al bloqueo se ve interrumpido hasta su próximo **Resume**.
-
-El servidor escucha solo en `127.0.0.1`, en un puerto libre, y no tiene contraseña. Rechaza con `403` todo pedido cuyo `Host` no sea el suyo (`127.0.0.1:<puerto>` o `localhost:<puerto>`) o cuyo `Origin`, si lo trae, no sea su propia página, así otro sitio abierto en el navegador no puede leer lo que muestra.
-
-El estilo es el de la marca Soy Lugo en versión consola de developer: solo modo oscuro, filas compactas y la letra de código del sistema operativo para lo técnico. La paleta está copiada del sistema de diseño v0.1 de la marca en [`dashboard/static/dashboard.css`](dashboard/static/dashboard.css), con la nota de dónde sale; Figtree y Bricolage Grotesque van en [`dashboard/static/fonts/`](dashboard/static/fonts) con su licencia OFL. La firma del encabezado, el monograma sl y «factory», vive solo en la plantilla `brand` de [`dashboard/templates/page.html`](dashboard/templates/page.html).
-
-## Estadísticas
-
-Desde la raíz del repo:
-
-```bash
-make factory-stats
-make factory-stats SINCE=2026-12-08
-```
-
-Junta los números de varios **Runs**, que el **Dashboard** muestra de a uno: qué parte de los **Runs** terminados fueron **Autonomous Runs**, qué **Interventions** necesitaron los otros y cuántos tokens cuesta cada PR mergeado. Es un programa aparte del **Driver** ([`cmd/stats`](cmd/stats)) que corre desde el código fuente con `go run`; como los otros targets de [`factory.mk`](factory.mk), necesita Go y, si falta, lo dice. Lee GitHub con `gh`, en el repo de `factory.json`, y git del checkout desde el que corre, y no escribe en ningún lado: ni en GitHub, ni en las ramas o refs de git, ni en `.factory/`. Las **Interventions** se calculan cada vez que se corre. No forma parte de `make check`.
-
-Un **Run** es un issue con un comentario que lleva el marcador del [**Run Summary**](#run-summary) (`<!-- factory:run-summary -->`); si tiene más de uno, vale el primero. Su PR es el de la rama del **Run** (`factory/issue-<n>`), en cualquier estado y contra cualquier base; si hay varios, el más reciente. Cada **Run** queda en uno de tres estados:
-
-| Estado | Cuándo |
-| --- | --- |
-| sin datos | el JSON del **Run Summary** no se puede leer, el **Run Summary** no registra ninguna salida aunque su PR esté mergeado o cerrado, o no se puede leer su PR, sus commits o su issue. |
-| en curso | su PR sigue abierto, o no tiene PR y su issue sigue abierto. |
-| terminado | su PR se mergeó o se cerró sin mergear, o su issue se cerró sin PR. |
-
-Las **Interventions** de un **Run** terminado son:
-
-- **Cada Resume** del **Run Summary**. Su tipo es la causa de la salida que lo precede (`open_question`, `blocked`, `gate`, `schema`, etc.): el **Resume** `k` sigue a la salida `k` del arranque anterior. Si no hay una salida registrada antes, el tipo es «causa sin registrar». Una pregunta abierta y el **Resume** que la sigue son una sola **Intervention**, del tipo `open_question`: tres preguntas con sus tres **Resumes** son tres.
-- **Cada commit propio** de la rama del PR, del tipo «commit propio»: un commit sin el trailer `Factory-Run:` es de alguien que no es el **Driver**. La excepción es traer la base sin conflictos, que no corrige nada de lo que hizo el **Run**. Un merge trae la base si su segundo padre no es uno de los commits del PR, que son los que no están en la base; un merge sin conflictos de otra rama cuenta. Para saber si un merge tuvo conflictos, el comando rehace el merge de sus dos padres con `git merge-tree --write-tree` y compara el árbol con el del commit: si son iguales, el merge no cuenta; si difieren, porque se resolvió un conflicto o se cambió algo más, cuenta. Los commits del PR son los que GitHub lista para el PR, y git los trae de `refs/pull/<n>/head` de `origin`, porque la rama puede estar borrada; ese fetch no escribe ninguna ref, ni siquiera `FETCH_HEAD`. Si el merge no se puede rehacer, porque git no tiene sus commits, cuenta igual: la lista lo marca «sin verificar» y suma un aviso.
-- **El PR cerrado sin mergear**, del tipo «PR cerrado sin mergear».
-- **El issue cerrado sin PR**, del tipo «issue cerrado sin PR».
-
-Un **Run** terminado es un **Autonomous Run** si su PR se mergeó y no tiene ninguna **Intervention**.
-
-El costo por PR mergeado se calcula por runtime y por modelo, con las filas de la tabla de tokens del **Run Summary**. Para cada runtime y modelo suma los tokens de todos los **Runs** que lo usaron, en cualquier estado (también los en curso, los que no se mergearon y los **Attempts** fallidos, porque también se pagan), y divide la suma por la cantidad de esos **Runs** con su PR mergeado, redondeando al token. Los tokens nuevos, la escritura de cache, la lectura de cache y la salida van por separado, como en el **Run Summary**, porque se cobran distinto; no hay USD. Si ningún **Run** de un runtime y modelo tiene su PR mergeado, la fila lo dice en vez de dividir. Un **Run** con algún campo de tokens en `null`, o con un **Run Summary** de antes de que se separara el cache (que solo tiene `input`), queda fuera del costo, en la suma y en la cantidad de PRs, pero sigue contando para el porcentaje. Un **Run** cuyo PR no se puede leer queda sin datos, pero sus tokens suman, como los de un PR que no se mergeó.
-
-Imprime, en este orden:
-
-1. Los **Autonomous Runs** sobre los **Runs** terminados, con el porcentaje. Los **Runs** en curso y sin datos no entran en el porcentaje: van aparte, con su cantidad.
-2. Las **Interventions** de los **Runs** terminados, contadas por tipo, de la más frecuente a la menos.
-3. La tabla del costo por PR mergeado, con una fila por runtime y modelo y la cantidad de PRs mergeados de cada una.
-4. Cada **Run** terminado que no es autónomo, por número de issue, con su PR y cada **Intervention** con su tipo, para elegir qué mirar en la **Retro**.
-5. Los avisos: primero cada **Run** sin datos, con el motivo; después cuántos **Runs** quedaron fuera del costo y cuáles, con el motivo; y al final cada merge sin verificar, con lo que dijo git.
-
-Con `SINCE=<AAAA-MM-DD>` entran solo los **Runs** que empezaron ese día o después, en UTC como el `started_at` del **Run Summary**, así el resultado no depende de la zona horaria de la máquina; sin `SINCE` entran todos. Un **Run Summary** ilegible no dice cuándo empezó, así que entra siempre, como sin datos. Un `SINCE` con otro formato frena con el mensaje de uso, sin consultar GitHub.
-
-La medición nunca frena por un **Run**: un **Run Summary** ilegible, un PR, sus commits o un issue que no se pueden leer, o un merge que no se puede rehacer, suman un aviso y el comando sigue con el resto. Solo falla si no puede listar los comentarios del repo.
 
 ## Instalar y actualizar
 
@@ -272,6 +272,71 @@ No son parte del contrato: el **Driver** termina con el PR listo para review, an
 - **Estrategia de merge:** solo squash, con el título y el cuerpo del PR como mensaje. El título del PR sale en Conventional Commits; los commits intermedios del **Run** (`Refs #<ticket>`) no.
 - **Borrar la rama al mergear,** para que no queden colgadas la rama del **Run** ni las de sus tickets.
 
+## Config
+
+La config del **Driver** es del repo cliente: va versionada en `factory.json`, en su raíz. `make factory` se la pasa con `-config`, y sin ese flag el **Driver** busca `factory.json` en el directorio en el que corre. El **Driver** la carga y valida al arrancar, y una config inválida frena el **Run** con un mensaje que nombra el campo.
+
+La factory trae el template [`templates/factory.json`](templates/factory.json) como punto de partida para un cliente nuevo: `factory-init` lo copia y el cliente completa `github.repo`. Los tests de la factory validan el template completado y nunca leen la config de un cliente.
+
+| Campo | Qué declara |
+| --- | --- |
+| `github.executable`, `github.repo` | El ejecutable de `gh` y el repo (`owner/name`) del adapter real de GitHub. |
+| `github.base_branch` | La rama base del **Run** en `origin`: de ahí sale la rama del **Run**, contra ella se calcula el punto fijo del review y se abre el PR. Si falta, es `main`. |
+| `context_pointers` | Las rutas, relativas a la raíz del repo, que nombra cada **Brief** en este orden, para los tres **Roles**. Tiene que empezar con `AGENTS.md`. Si falta, son `AGENTS.md`, `CODING_STANDARDS.md` y `GLOSSARY.md`. |
+| `runtimes.<runtime>.executable` | El ejecutable de cada runtime. Una ruta sin `/` se busca en el `PATH`. Los tests apuntan acá a un `claude` falso. |
+| `roles.<role>.<runtime>` | `model`, `effort` y `timeout` (duración de Go, como `45m`) de cada **Role** (`implementer`, `reviewer`, `pr_writer`) en cada runtime declarado. |
+| `concurrency.implementers` | Cuántos tickets de un **Breakdown** corren a la vez, contando las correcciones de su integración. Al menos 1; si falta, son 3. La integración tiene un solo carril. |
+| `attempts.<stage>` | **Attempts** de cada **Stage** (`implementation`, `integration`, `review`, `pr`). Si falta, son 2. Al menos 1. Los de `integration` son los del **Implementer** de un ticket para resolver los conflictos del merge de la rama del **Run** o dejar su **Gate** en verde después del merge. |
+| `gate.failure_log_lines` | Cuántas líneas del final del log de `make factory-gate` en rojo viajan en la falla. |
+
+Lo que corre el **Gate** no está en la config: es el target `factory-gate` del `Makefile` del cliente. Una config que todavía tiene `gate.targets` frena con un mensaje que muestra la regla de `factory-gate` que reemplaza a esa lista (por ejemplo, `factory-gate: check test-integration`); se la agrega al `Makefile` y se borra `gate.targets` de la config.
+
+## `FACTORY_RUNTIME`
+
+Elige el runtime de los **Atomic Agents**. Hoy el único válido es `claude`, que también es el valor por defecto: cualquier otro valor frena el preflight. El preflight comprueba que el ejecutable que la config declara para ese runtime exista.
+
+### `claude`
+
+Cada **Attempt** es una invocación headless de `claude -p` (adapter [`claudecli`](claudecli)) en el worktree del **Run**, o en el del ticket para la implementación y la integración de un ticket de un **Run** con **Breakdown**:
+
+- El **Brief** entero, con el prompt del **Role**, va por la entrada estándar.
+- El modelo y el effort del **Role** salen de la config (`--model`, `--effort`), y el schema del **Report** va en `--json-schema`.
+- La salida es un evento JSON por línea (`--output-format stream-json --verbose`): mensajes, tool calls y sus resultados. Cada línea va al [transcript del **Attempt**](#seguir-un-attempt-en-vivo) a medida que llega. El evento `"type": "result"` trae el **Report**, los tokens y el error; no siempre es la última línea (después pueden llegar eventos `system`) y, si llega más de uno, vale el último. El **Report** es el último `structured_output` que haya llegado, aunque esté en un evento `result` anterior: cuando un subagente en segundo plano termina después del **Report**, claude le da al **Role** otro turno, que puede cerrar con un `result` en prosa. Si ningún evento `result` trae `structured_output`, el **Report** es el `result` del último; el **Driver** lo valida contra el schema por su cuenta.
+- Los tokens salen de `modelUsage` del último evento `result`, que trae lo que consumió toda la invocación, por modelo y con los subagentes incluidos. Cada tipo de entrada se suma por separado sobre todos los modelos: los nuevos de `inputTokens`, la escritura de cache de `cacheCreationInputTokens` y la lectura de cache de `cacheReadInputTokens`; los de salida suman `outputTokens`. Los eventos `result` anteriores no se suman: el último ya trae el acumulado. Si `modelUsage` falta o está vacío, salen de `usage`, que no incluye a los subagentes, con la misma regla (`input_tokens`, `cache_creation_input_tokens` y `cache_read_input_tokens`), y si tampoco hay `usage` quedan en `null`. El total se anota bajo el modelo configurado del **Role**, aunque un subagente haya usado otro modelo. Antes los tokens salían siempre de `usage`, así que las cifras de **Runs** anteriores cuentan de menos los **Attempts** con subagentes y no son comparables con las nuevas.
+- Un exit code distinto de cero, una salida sin evento `result` o un evento `result` con `is_error` son una [falla `runtime`](#falla-runtime), distinta de un **Report** fuera de schema. El adapter lee la salida aunque el exit code sea distinto de cero y decide si reintentar:
+
+  | Salida de `claude` | Qué hace el **Driver** |
+  | --- | --- |
+  | Sin un evento `result` legible (incluido un `claude` que no llega a arrancar, un error del adapter antes de lanzarlo o una salida que no es JSON) | Frena sin más **Attempts**, con el stderr de `claude`. |
+  | Evento `result` con error y `api_error_status` 4xx distinto de 408 y 429 (por ejemplo, un modelo que no existe) | Frena sin más **Attempts**, con el `result` del evento. |
+  | Cualquier otro error con evento `result`: 408, 429, 5xx o sin `api_error_status` | Reintenta mientras queden **Attempts**. |
+
+  Si el evento `result` con error trae `modelUsage` o `usage`, sus tokens cuentan igual, con la misma regla; sin evento `result` quedan en `null`.
+- El timeout del **Role** lo aplica el **Driver** con el contexto de la invocación: cuando ese contexto termina (por timeout o porque el **Driver** se interrumpe), el adapter corta `claude` y todo lo que lanzó. `claude` corre en su propio grupo de procesos, pero lanza cada comando de su herramienta Bash en otro grupo, así que cortar solo su grupo dejaría vivos el shell, `make` o los tests. Por eso el corte va en dos pasos:
+  1. Le manda SIGTERM al grupo de `claude`, que así termina sus propios comandos, y le da hasta 5 segundos para salir.
+  2. Cuando `claude` sale, o al vencer ese plazo, manda SIGKILL a su grupo y a cada descendiente que vio mientras `claude` vivía (los busca con `ps`, en macOS y en Linux), estén en el grupo que estén, junto con los descendientes de esos.
+
+  Después espera a que no quede vivo ninguno de esos procesos, pero como mucho 5 segundos más: si alguno sigue vivo al vencer ese plazo, la invocación vuelve igual y no avisa. Así vuelve en unos segundos aunque `claude` ignore la señal. Hay casos que el corte no alcanza, y tampoco los avisa:
+  - Un proceso que se desligó a propósito del árbol de `claude` antes del corte.
+  - Si `ps` falla, el adapter no ve los descendientes y solo corta el grupo de `claude`.
+  - Si `claude` sale por su cuenta justo cuando termina el contexto, el adapter ya no puede buscar sus descendientes y solo corta su grupo.
+
+  Un **Attempt** cortado es un corte aunque `claude` salga con código 0 o alcance a emitir un evento `result`: el error envuelve el del contexto, y el timeout cuenta como **Attempt** fallido con causa `timeout`, no `runtime`.
+- Permisos, como defensa extra (el control es el **Gate** de efectos laterales): nadie pregunta (`--permission-prompts none`); todos los **Roles** pueden usar skills, subagentes, `make` y `git status`, `diff`, `log`, `show` y `merge-base`, y tienen prohibidos commit, checkout, switch, reset, stash, merge, rebase, push y `gh`. El **Implementer** además edita archivos (`acceptEdits`). El **Reviewer** y el **PR Writer** no editan (`dontAsk`, sin `Edit` ni `Write`).
+- La sesión no se guarda (`--no-session-persistence`): el registro de lo que hizo el **Atomic Agent** es el transcript del **Attempt**.
+
+### Seguir un Attempt en vivo
+
+Cada **Attempt** escribe sus eventos (mensajes, tool calls y sus resultados) en `events.jsonl`, en su carpeta de [`.factory/`](#factory), a medida que ocurren. El **Driver** le pasa el destino al runtime: solo él conoce las carpetas de `.factory/`. Para seguir el **Attempt** que corre:
+
+```sh
+tail -f .factory/issue-<n>/attempts/resume-<r>/<attempt>/events.jsonl | jq .
+```
+
+Lo escrito queda en el archivo aunque el **Attempt** falle, se corte por timeout o termine sin evento `result`, así que sirve también para auditarlo después. Si el transcript no se puede crear o escribir, el **Driver** avisa en el **Run Summary** y el **Attempt** da el mismo resultado: el transcript nunca es un **Gate**. Solo el runtime `claude` escribe eventos.
+
+El aviso de un transcript que falla va al **Run Summary** y al [log](#log), una vez por **Attempt** y al terminar ese **Attempt**; no hay aviso en vivo. Quien sigue un **Attempt** en vivo nota la falla porque `events.jsonl` deja de crecer, o no existe; desde la primera escritura que falla, el **Driver** descarta el resto de los eventos de ese **Attempt**.
+
 ## Preflight
 
 Falla cerrado: no crea ramas ni publica nada en GitHub. Antes de leer el issue, carga la config, y frena si es inválida; comprueba que `FACTORY_RUNTIME` sea un runtime de `runtimes` y corre, una sola vez, la mitad del entorno del [Contrato del cliente](#contrato-del-cliente): que `gh` exista y esté autenticado, que el repo tenga las etiquetas `ready-for-agent` y `needs-info`, y que cada runtime de `runtimes` tenga adapter y CLI. Si algo de eso falla, frena con todas las fallas juntas, cada una con su arreglo, bajo «el entorno no cumple el contrato del cliente», el mismo formato y los mismos mensajes de `factory-doctor`. Así, un `gh` sin autenticar sale como «`gh` no está autenticado: …» con el arreglo «corré `gh auth login`», y un CLI que falta, como «el runtime `<x>` no está disponible: no se encuentra su CLI …».
@@ -293,6 +358,29 @@ La base es la rama del **Run** (`origin/factory/issue-<n>`) si ya existe en el r
 2. **El Gate.** El log de `make factory-gate` queda en `.factory/issue-<n>/preflight/<k>/factory-gate.log`.
 
 Un **Run** abierto antes de que el preflight comprobara el contrato puede tener una rama sin los archivos que pide: el **Resume** frena hasta que se lleve la rama base a la rama del **Run**.
+
+## Stage de implementación de un Direct Run
+
+Después del preflight, el **Driver**:
+
+1. Crea o actualiza el **Run Summary** en el issue.
+2. Crea la rama `factory/issue-<n>` desde la base del preflight y su worktree en `.factory/issue-<n>/worktrees/run`.
+3. Arma el **Brief** del **Implementer** con su prompt, plantilla y schema de [`roles/implementer/`](roles/implementer) (embebidos en el binario) y lo invoca por el runtime.
+4. Valida el **Report** contra el schema por su cuenta. Si es `done`, corre el **Gate** del ticket en el worktree.
+5. Con el **Gate** verde, commitea todo el worktree con `Refs #<n>`, el trailer `Factory-Run: <n>` y un `Behavior-Change:` por cada **Behavior Change** (un `done` sin diff queda como commit vacío), pushea la rama y abre el PR en draft con `Closes #<n>`.
+
+Un **Report** fuera de schema, una falla del runtime, un `status` distinto de `done` o un **Gate** en rojo frenan el **Run** sin commitear.
+
+### Falla `runtime`
+
+Un runtime que termina sin devolver el **Report**, sin que haya vencido el timeout del **Role** ni se haya cancelado el **Run**, es un **Attempt** fallido con causa `runtime`, distinta de `schema`, que queda solo para un **Report** que no cumple el schema de su **Role**. Quien decide si reintentar es el adapter del runtime, no el **Driver**:
+
+- Si otro **Attempt** puede devolver el **Report** (un corte transitorio de la API, por ejemplo), el **Driver** reintenta sin espera mientras le queden **Attempts** al **Stage**. Si se agotan, el **Run** sale con causa `runtime`.
+- Si no, porque todos los **Attempts** repetirían la falla (un error de la config o del adapter), el **Run** frena en ese **Attempt**, sin gastar los que quedan, con causa `runtime` y un mensaje que lleva el error del runtime, apunta a la config del **Driver** y al adapter, y dice cómo retomar. En un **Run** con **Breakdown** es un freno de un ticket como cualquier otro.
+
+Los tokens que el runtime informe junto con el error cuentan en el **Run Summary**.
+
+Los commits salen con la identidad de git del checkout (`user.name` y `user.email`).
 
 ## Breakdown
 
@@ -370,29 +458,6 @@ Hasta que lo escribe el **PR Writer**, el **Driver** mantiene el cuerpo del PR e
 - una sección «Preguntas abiertas» que lista cada ticket en `needs-info` sin hacer (`- #<t>`): la pregunta está en el sub-issue, que GitHub enlaza.
 
 En el **Stage** de PR, el cuerpo final es el Summary, la Evidence y el Merge Danger del **PR Writer**, con el resultado del **Gate** final en la Evidence y una línea `Closes` por cada ticket y otra para el issue (ver [Stage de PR](#stage-de-pr)).
-
-## Stage de implementación de un Direct Run
-
-Después del preflight, el **Driver**:
-
-1. Crea o actualiza el **Run Summary** en el issue.
-2. Crea la rama `factory/issue-<n>` desde la base del preflight y su worktree en `.factory/issue-<n>/worktrees/run`.
-3. Arma el **Brief** del **Implementer** con su prompt, plantilla y schema de [`roles/implementer/`](roles/implementer) (embebidos en el binario) y lo invoca por el runtime.
-4. Valida el **Report** contra el schema por su cuenta. Si es `done`, corre el **Gate** del ticket en el worktree.
-5. Con el **Gate** verde, commitea todo el worktree con `Refs #<n>`, el trailer `Factory-Run: <n>` y un `Behavior-Change:` por cada **Behavior Change** (un `done` sin diff queda como commit vacío), pushea la rama y abre el PR en draft con `Closes #<n>`.
-
-Un **Report** fuera de schema, una falla del runtime, un `status` distinto de `done` o un **Gate** en rojo frenan el **Run** sin commitear.
-
-### Falla `runtime`
-
-Un runtime que termina sin devolver el **Report**, sin que haya vencido el timeout del **Role** ni se haya cancelado el **Run**, es un **Attempt** fallido con causa `runtime`, distinta de `schema`, que queda solo para un **Report** que no cumple el schema de su **Role**. Quien decide si reintentar es el adapter del runtime, no el **Driver**:
-
-- Si otro **Attempt** puede devolver el **Report** (un corte transitorio de la API, por ejemplo), el **Driver** reintenta sin espera mientras le queden **Attempts** al **Stage**. Si se agotan, el **Run** sale con causa `runtime`.
-- Si no, porque todos los **Attempts** repetirían la falla (un error de la config o del adapter), el **Run** frena en ese **Attempt**, sin gastar los que quedan, con causa `runtime` y un mensaje que lleva el error del runtime, apunta a la config del **Driver** y al adapter, y dice cómo retomar. En un **Run** con **Breakdown** es un freno de un ticket como cualquier otro.
-
-Los tokens que el runtime informe junto con el error cuentan en el **Run Summary**.
-
-Los commits salen con la identidad de git del checkout (`user.name` y `user.email`).
 
 ## Stage de review
 
@@ -502,71 +567,6 @@ Los tokens de entrada van separados en tres, porque se cobran muy distinto: los 
 
 Se acumula entre **Resumes**: el **Driver** lee el comentario anterior solo para sumarle la medición, nunca para decidir un **Stage**. Si no lo puede leer, avisa y la medición arranca de cero, salvo el número de **Resume**, que sigue al de las carpetas de `attempts/`. Un **Run Summary** de un **Driver** anterior, sin el número de **Resume** de cada **Attempt**, se lee igual y esos **Attempts** quedan con 0; uno sin `review_findings` se lee, sin avisos, como una lista vacía. Uno que sumaba toda la entrada en `input`, sin `uncached_input`, se lee con los tres campos de entrada en `null` y la salida como está, con un aviso que dice que el **Run Summary** anterior no separaba el cache: los tokens de entrada de ese **Run** quedan incompletos y no se reconstruyen desde `.factory/`. Si el runtime no informa los tokens, quedan en `null` con un aviso que dice el **Attempt** y su **Resume**. Si el comentario no se puede publicar, el **Driver** avisa y el **Run** sigue: la medición nunca es un **Gate**. Cada aviso del **Run Summary** sale además en el [log](#log) con nivel `WARN`.
 
-## `FACTORY_RUNTIME`
-
-Elige el runtime de los **Atomic Agents**. Hoy el único válido es `claude`, que también es el valor por defecto: cualquier otro valor frena el preflight. El preflight comprueba que el ejecutable que la config declara para ese runtime exista.
-
-### `claude`
-
-Cada **Attempt** es una invocación headless de `claude -p` (adapter [`claudecli`](claudecli)) en el worktree del **Run**, o en el del ticket para la implementación y la integración de un ticket de un **Run** con **Breakdown**:
-
-- El **Brief** entero, con el prompt del **Role**, va por la entrada estándar.
-- El modelo y el effort del **Role** salen de la config (`--model`, `--effort`), y el schema del **Report** va en `--json-schema`.
-- La salida es un evento JSON por línea (`--output-format stream-json --verbose`): mensajes, tool calls y sus resultados. Cada línea va al [transcript del **Attempt**](#seguir-un-attempt-en-vivo) a medida que llega. El evento `"type": "result"` trae el **Report**, los tokens y el error; no siempre es la última línea (después pueden llegar eventos `system`) y, si llega más de uno, vale el último. El **Report** es el último `structured_output` que haya llegado, aunque esté en un evento `result` anterior: cuando un subagente en segundo plano termina después del **Report**, claude le da al **Role** otro turno, que puede cerrar con un `result` en prosa. Si ningún evento `result` trae `structured_output`, el **Report** es el `result` del último; el **Driver** lo valida contra el schema por su cuenta.
-- Los tokens salen de `modelUsage` del último evento `result`, que trae lo que consumió toda la invocación, por modelo y con los subagentes incluidos. Cada tipo de entrada se suma por separado sobre todos los modelos: los nuevos de `inputTokens`, la escritura de cache de `cacheCreationInputTokens` y la lectura de cache de `cacheReadInputTokens`; los de salida suman `outputTokens`. Los eventos `result` anteriores no se suman: el último ya trae el acumulado. Si `modelUsage` falta o está vacío, salen de `usage`, que no incluye a los subagentes, con la misma regla (`input_tokens`, `cache_creation_input_tokens` y `cache_read_input_tokens`), y si tampoco hay `usage` quedan en `null`. El total se anota bajo el modelo configurado del **Role**, aunque un subagente haya usado otro modelo. Antes los tokens salían siempre de `usage`, así que las cifras de **Runs** anteriores cuentan de menos los **Attempts** con subagentes y no son comparables con las nuevas.
-- Un exit code distinto de cero, una salida sin evento `result` o un evento `result` con `is_error` son una [falla `runtime`](#falla-runtime), distinta de un **Report** fuera de schema. El adapter lee la salida aunque el exit code sea distinto de cero y decide si reintentar:
-
-  | Salida de `claude` | Qué hace el **Driver** |
-  | --- | --- |
-  | Sin un evento `result` legible (incluido un `claude` que no llega a arrancar, un error del adapter antes de lanzarlo o una salida que no es JSON) | Frena sin más **Attempts**, con el stderr de `claude`. |
-  | Evento `result` con error y `api_error_status` 4xx distinto de 408 y 429 (por ejemplo, un modelo que no existe) | Frena sin más **Attempts**, con el `result` del evento. |
-  | Cualquier otro error con evento `result`: 408, 429, 5xx o sin `api_error_status` | Reintenta mientras queden **Attempts**. |
-
-  Si el evento `result` con error trae `modelUsage` o `usage`, sus tokens cuentan igual, con la misma regla; sin evento `result` quedan en `null`.
-- El timeout del **Role** lo aplica el **Driver** con el contexto de la invocación: cuando ese contexto termina (por timeout o porque el **Driver** se interrumpe), el adapter corta `claude` y todo lo que lanzó. `claude` corre en su propio grupo de procesos, pero lanza cada comando de su herramienta Bash en otro grupo, así que cortar solo su grupo dejaría vivos el shell, `make` o los tests. Por eso el corte va en dos pasos:
-  1. Le manda SIGTERM al grupo de `claude`, que así termina sus propios comandos, y le da hasta 5 segundos para salir.
-  2. Cuando `claude` sale, o al vencer ese plazo, manda SIGKILL a su grupo y a cada descendiente que vio mientras `claude` vivía (los busca con `ps`, en macOS y en Linux), estén en el grupo que estén, junto con los descendientes de esos.
-
-  Después espera a que no quede vivo ninguno de esos procesos, pero como mucho 5 segundos más: si alguno sigue vivo al vencer ese plazo, la invocación vuelve igual y no avisa. Así vuelve en unos segundos aunque `claude` ignore la señal. Hay casos que el corte no alcanza, y tampoco los avisa:
-  - Un proceso que se desligó a propósito del árbol de `claude` antes del corte.
-  - Si `ps` falla, el adapter no ve los descendientes y solo corta el grupo de `claude`.
-  - Si `claude` sale por su cuenta justo cuando termina el contexto, el adapter ya no puede buscar sus descendientes y solo corta su grupo.
-
-  Un **Attempt** cortado es un corte aunque `claude` salga con código 0 o alcance a emitir un evento `result`: el error envuelve el del contexto, y el timeout cuenta como **Attempt** fallido con causa `timeout`, no `runtime`.
-- Permisos, como defensa extra (el control es el **Gate** de efectos laterales): nadie pregunta (`--permission-prompts none`); todos los **Roles** pueden usar skills, subagentes, `make` y `git status`, `diff`, `log`, `show` y `merge-base`, y tienen prohibidos commit, checkout, switch, reset, stash, merge, rebase, push y `gh`. El **Implementer** además edita archivos (`acceptEdits`). El **Reviewer** y el **PR Writer** no editan (`dontAsk`, sin `Edit` ni `Write`).
-- La sesión no se guarda (`--no-session-persistence`): el registro de lo que hizo el **Atomic Agent** es el transcript del **Attempt**.
-
-### Seguir un Attempt en vivo
-
-Cada **Attempt** escribe sus eventos (mensajes, tool calls y sus resultados) en `events.jsonl`, en su carpeta de [`.factory/`](#factory), a medida que ocurren. El **Driver** le pasa el destino al runtime: solo él conoce las carpetas de `.factory/`. Para seguir el **Attempt** que corre:
-
-```sh
-tail -f .factory/issue-<n>/attempts/resume-<r>/<attempt>/events.jsonl | jq .
-```
-
-Lo escrito queda en el archivo aunque el **Attempt** falle, se corte por timeout o termine sin evento `result`, así que sirve también para auditarlo después. Si el transcript no se puede crear o escribir, el **Driver** avisa en el **Run Summary** y el **Attempt** da el mismo resultado: el transcript nunca es un **Gate**. Solo el runtime `claude` escribe eventos.
-
-Decisión acordada (#105): el aviso de un transcript que falla va como warning del **Run Summary**, una vez por **Attempt** y al terminar ese **Attempt**; no hay aviso en vivo. Desde el #110 ese warning sale además en el [log](#log), también al terminar el **Attempt**. Quien sigue un **Attempt** en vivo nota la falla porque `events.jsonl` deja de crecer, o no existe; desde la primera escritura que falla, el **Driver** descarta el resto de los eventos de ese **Attempt**.
-
-## Config
-
-La config del **Driver** es del repo cliente: va versionada en `factory.json`, en su raíz. `make factory` se la pasa con `-config`, y sin ese flag el **Driver** busca `factory.json` en el directorio en el que corre. El **Driver** la carga y valida al arrancar, y una config inválida frena el **Run** con un mensaje que nombra el campo.
-
-La factory trae el template [`templates/factory.json`](templates/factory.json) como punto de partida para un cliente nuevo: `factory-init` lo copia y el cliente completa `github.repo`. Los tests de la factory validan el template completado y nunca leen la config de un cliente.
-
-| Campo | Qué declara |
-| --- | --- |
-| `github.executable`, `github.repo` | El ejecutable de `gh` y el repo (`owner/name`) del adapter real de GitHub. |
-| `github.base_branch` | La rama base del **Run** en `origin`: de ahí sale la rama del **Run**, contra ella se calcula el punto fijo del review y se abre el PR. Si falta, es `main`. |
-| `context_pointers` | Las rutas, relativas a la raíz del repo, que nombra cada **Brief** en este orden, para los tres **Roles**. Tiene que empezar con `AGENTS.md`. Si falta, son `AGENTS.md`, `CODING_STANDARDS.md` y `GLOSSARY.md`. |
-| `runtimes.<runtime>.executable` | El ejecutable de cada runtime. Una ruta sin `/` se busca en el `PATH`. Los tests apuntan acá a un `claude` falso. |
-| `roles.<role>.<runtime>` | `model`, `effort` y `timeout` (duración de Go, como `45m`) de cada **Role** (`implementer`, `reviewer`, `pr_writer`) en cada runtime declarado. |
-| `concurrency.implementers` | Cuántos tickets de un **Breakdown** corren a la vez, contando las correcciones de su integración. Al menos 1; si falta, son 3. La integración tiene un solo carril. |
-| `attempts.<stage>` | **Attempts** de cada **Stage** (`implementation`, `integration`, `review`, `pr`). Si falta, son 2. Al menos 1. Los de `integration` son los del **Implementer** de un ticket para resolver los conflictos del merge de la rama del **Run** o dejar su **Gate** en verde después del merge. |
-| `gate.failure_log_lines` | Cuántas líneas del final del log de `make factory-gate` en rojo viajan en la falla. |
-
-Lo que corre el **Gate** no está en la config: es el target `factory-gate` del `Makefile` del cliente. Una config que todavía tiene `gate.targets` frena con un mensaje que muestra la regla de `factory-gate` que reemplaza a esa lista (por ejemplo, `factory-gate: check test-integration`); se la agrega al `Makefile` y se borra `gate.targets` de la config.
-
 ## `.factory/`
 
 Carpeta local, ignorada por git, para auditoría. `tickets.json` es la única entrada que el **Driver** lee de ahí: junto con los sub-issues del issue, decide si corre con **Breakdown** y, mientras la publicación no termine, qué tickets publicar. Todo lo demás lo escribe el **Driver** y nunca lo lee para decidir. Fuera de una publicación cortada, se puede borrar en cualquier momento sin cambiar el resultado de un **Resume**.
@@ -606,3 +606,107 @@ Las rutas de este árbol, las ramas y los worktrees los nombra un solo paquete, 
         ├── pr-pr_writer-<k>/           # cada Attempt del PR Writer (sin Gate)
         └── pr/gate/factory-gate.log    # el Gate final
 ```
+
+## Dashboard
+
+Desde la raíz del repo:
+
+```bash
+make factory-dashboard
+```
+
+Abre el **Dashboard**, una página local con los **Runs** que hay en la `.factory/` de cada worktree del repo, así un **Run** lanzado desde otro worktree también aparece. Es un programa aparte del **Driver** ([`cmd/dashboard`](cmd/dashboard)), con la página (HTML, CSS y JavaScript simples, las fuentes y el monograma) incluida en el binario: corre desde el código fuente con `go run`, sin paso de compilación ni Node. Como los otros targets de [`factory.mk`](factory.mk), necesita Go y, si falta, lo dice. La dirección sale en la terminal, el navegador la abre solo cuando el sistema sabe cómo (`open` en macOS, `xdg-open` en Linux) y `Ctrl+C` lo cierra. No forma parte de `make check`.
+
+Solo mira: no lanza ni frena **Runs**, no cambia etiquetas ni escribe en GitHub, y no escribe en ningún lado, ni siquiera en `.factory/`. Relee `.factory/` cada vez que la página pide la lista, y la página la pide cada dos segundos.
+
+Los worktrees salen de `git worktree list`, sin config: da lo mismo desde cuál se abra. Si `git` no los puede listar, el **Dashboard** lee solo la `.factory/` del checkout. Un worktree sin `.factory/`, o que ya no existe en el disco, no aporta filas y no rompe la lista.
+
+También lee GitHub con `gh`, en el repo y la rama base de `factory.json`, igual que el **Driver** y `factory-doctor`. Lo consulta una vez por minuto, y el botón «Consultar GitHub» lo fuerza en el momento. Si `gh` falla, la lista sigue con lo local y con el último dato que tenía de GitHub, y dice el error y de cuándo es ese dato. Si falta `factory.json` o el **Driver** lo rechazaría, la página muestra solo lo local y sugiere `make factory-doctor`.
+
+Hay una fila por issue con carpeta `issue-<n>` en alguna `.factory/`, con el issue, el estado de su **Run**, el worktree, la hora de la última línea de `driver.log` y su mensaje. Si el issue tiene carpeta en varios worktrees, la fila muestra el que tiene el **Run** en curso o, si no hay ninguno, el de actividad más reciente, con `+<cantidad>` de los otros, que quedan en un selector dentro del detalle. Se suma una fila por cada issue abierto con `ready-for-agent` o `needs-info` que todavía no tiene carpeta, con «sin carpeta» en la columna del worktree, salvo los sub-issues de un **Run** con **Breakdown** de la lista: esos tickets se ven en el detalle de su issue. El estado sale del [bloqueo y del log](#log) y de GitHub:
+
+| Estado | Cuándo |
+| --- | --- |
+| necesita respuesta | el issue, o un ticket abierto de su **Breakdown**, está en `needs-info` y su **Driver** no tiene tomado `driver.lock`. |
+| frenado | la última línea del log es la del **Run** que frenó (`el Run del issue #<n> frenó: …`, nivel `ERROR`). |
+| interrumpido | nadie tiene tomado `driver.lock` y el último arranque del log no tiene salida: su última línea no es la de un freno ni la del PR listo. |
+| en curso | un **Driver** tiene tomado `driver.lock`, diga lo que diga el log o GitHub. |
+| sin datos | falta `driver.log`, está vacío, no se puede leer o ninguna de sus líneas tiene el formato del log, y GitHub no dice nada que lo complete. |
+| listo | el issue está abierto con `ready-for-agent` y no tiene carpeta, o su carpeta está «sin datos». |
+| PR listo | la última línea del log es la del PR listo para review o, si el log no dice nada, GitHub tiene abierto y fuera de borrador el PR de la rama `factory/issue-<n>` contra la rama base. |
+| mergeado | GitHub tiene mergeado el PR de la rama `factory/issue-<n>` contra la rama base, salvo que el **Driver** esté en curso. |
+
+La lista va por urgencia, en el orden de la tabla: primero lo que necesita al HumanEngineer (necesita respuesta, frenado e interrumpido), después lo que corre, lo que espera y al final lo terminado. Dentro de un mismo estado, primero el de actividad más reciente. Una carpeta vieja, o a la que le faltan archivos, aparece con «sin datos» en lo que falte, y una que no se puede leer no rompe la página.
+
+El número de cada fila abre el detalle del issue (`/issues/<n>`), que se relee igual que la lista y consulta GitHub con la misma cadencia y su propio botón. Muestra el worktree (con un selector que abre el detalle en cada uno de los otros, con su estado, si hay varios), si el bloqueo está tomado, el log del último arranque y los tickets del **Run**: los sub-issues del issue en el orden de GitHub, o el propio issue en un **Direct Run**, cada uno con su id local del **Breakdown**, los issues que lo bloquean, los commits `Refs #<t>` con `Factory-Run: <n>` del **Run Ledger** de la rama del **Run** (`origin/factory/issue-<n>`, o la local si no hay remota), desde la rama base de `factory.json`, y su estado:
+
+| Estado | Cuándo |
+| --- | --- |
+| integrado | la rama del **Run** tiene su commit `Refs #<t>` con `Factory-Run: <n>`. En un **Direct Run**, además, el **Run** no está en curso, frenado ni interrumpido: hasta el PR listo, su commit no lo termina. |
+| necesita respuesta | está en `needs-info`. |
+| en curso | el **Driver** tiene tomado el bloqueo y, en el último arranque, el ticket tiene un **Attempt** o un **Gate** empezado y sin terminar, o, en un **Direct Run**, cualquier **Attempt**. Dice quién trabaja: el **Role** del **Atomic Agent** o el **Gate**. |
+| esperando integración | en un **Breakdown**, el **Driver** tiene tomado el bloqueo y el último **Attempt** de implementación del ticket terminó bien. |
+| frenado | nadie tiene tomado el bloqueo y el ticket tuvo un **Attempt** en el último arranque o, en un **Direct Run**, el **Run** frenó o se interrumpió. |
+| bloqueado | uno de los issues que lo bloquean no está integrado ni cerrado. |
+| listo | ninguno de los anteriores. |
+
+Sin GitHub, los tickets de un **Breakdown** no se conocen y el detalle lo dice. Cuando el **Run** necesita al HumanEngineer, el detalle muestra el próximo paso según la causa, con el mismo texto que [Resume](#resume): el link a cada pregunta en `needs-info`; `make factory-doctor` si el preflight frenó por el contrato; y el link al PR si está listo para review. En cualquier otro freno, o en una interrupción, va `make factory ISSUE=<n>` precedido de `cd` al worktree del **Run**, listo para copiar, con el texto de su causa: la falla `runtime` que frena sin reintentar, el ticket sin `ready-for-agent` o bloqueado por un issue de afuera del **Run**, y la publicación cortada se reconocen por el mensaje de la salida del log; el resto tiene el texto del **Gate** agotado.
+
+El detalle también tiene la línea de tiempo del **Run**: cada **Resume** con sus **Attempts** en el orden en que empezaron según el log (los que no tienen líneas van después, por **Stage**, ticket, **Role** y número), cada uno con su **Stage**, su **Role**, su ticket, su resultado y su causa (del log o, si falta, del [**Run Summary**](#run-summary)), su tiempo (del log) y sus tokens (de su `tokens.json`): nuevos, escritura de cache, lectura de cache y salida, como en el [**Run Summary**](#run-summary). Un `tokens.json` de un **Driver** anterior, con toda la entrada en `input`, muestra «sin datos» en los tres de entrada y la salida como está. Los dos **Gates** que corren fuera de un **Attempt**, el que sigue al merge de un ticket y el final antes del PR, tienen su propia fila, sin **Role** ni tokens, con su resultado y, si falló, el target como causa. Los **Attempts** salen de las carpetas de `attempts/resume-<r>/` y de las líneas del log; un dato que falta, o un `tokens.json` en `null`, se muestra como «sin datos». Antes de cada **Attempt** que recibe en su **Brief** lo que devolvió otro **Atomic Agent**, una flecha muestra el pase, y al hacer clic se ve lo que pasó:
+
+- Antes del primer **Attempt** de la ronda de correcciones, el de los **Findings**, por ejemplo «Reviewer → 5 Findings → Implementer», con cada **Finding**, su eje, su archivo y su resumen, del `report.json` del **Reviewer** o, si no se puede leer, del campo `review_findings` del **Run Summary**.
+- Antes del **Attempt** que sigue a uno que falló, el **Report** del que falló, campo por campo, si dejó `report.json`.
+- Antes del primer **Attempt** de la integración de un ticket, por `conflict` o por el **Gate** en rojo, el **Report** de su implementación.
+- Antes del primer **Attempt** del **PR Writer**, los **Behavior Changes** de los commits del **Run**, que vienen de los **Reports** de los **Implementers**, leídos de su `brief.md`.
+
+Lo que no se puede leer se muestra como «sin datos». Arriba va el total del **Run**: el tiempo de reloj del **Run Summary** o, hasta el PR listo, el que va de la primera a la última línea del log, y los tokens. El **Driver** escribe el `tokens.json` de un **Attempt** cuando termina y el **Run Summary** recién al salir, así que el total es la suma de los `tokens.json` de cada **Attempt** terminado, seguida de «hasta ahora» mientras uno corre. Si a alguno le falta, como en una carpeta vieja, es la suma de los tokens de cada **Role** del **Run Summary**. Cada uno de los cuatro números se suma por separado y muestra «sin datos» si a algún **Attempt** o **Role** le falta ese dato, sin tocar los demás. Los números entre varios **Runs** quedan para [`make factory-stats`](#estadísticas).
+
+El «Gate» de la fila de un **Gate** fuera de un **Attempt** abre una página con el log de cada target de su `gate/`. El número de cada **Attempt** con carpeta abre su página (`/issues/<n>/attempts/<r>/<carpeta>`), con cuatro pestañas: el **Brief** (`brief.md`); el **Report** (`report.json`) campo por campo, o tal cual si no es JSON; el **Gate**, con el log de cada target de `gate/`; y el transcript (`events.jsonl`). El transcript muestra el texto del **Atomic Agent** completo, cada herramienta como una línea plegada que se abre con un clic, con lo que recibió y lo que devolvió, y el razonamiento interno del modelo oculto, con un interruptor para verlo. La página lee el transcript por tramos desde donde quedó, así uno de casi 1 MB se abre sin trabarla, y cada dos segundos agrega al final las líneas nuevas: mientras el **Attempt** corre, el transcript se completa solo. Una línea que el runtime todavía está escribiendo espera a la lectura siguiente. Lo que falta en una pestaña se muestra como «sin datos».
+
+Para saber si el **Driver** tiene el bloqueo, el **Dashboard** abre `driver.lock` en solo lectura, sin crearlo, y lo prueba con `flock` sin esperar. Un **Driver** que arranca justo en ese instante lo encuentra tomado y reintenta durante unos 100 ms, así esa prueba no le saca el bloqueo; si sigue tomado, como cuando ya corre otro **Driver**, avisa en el log y sigue sin él. Un **Run** de un **Driver** anterior al bloqueo se ve interrumpido hasta su próximo **Resume**.
+
+El servidor escucha solo en `127.0.0.1`, en un puerto libre, y no tiene contraseña. Rechaza con `403` todo pedido cuyo `Host` no sea el suyo (`127.0.0.1:<puerto>` o `localhost:<puerto>`) o cuyo `Origin`, si lo trae, no sea su propia página, así otro sitio abierto en el navegador no puede leer lo que muestra.
+
+El estilo es el de la marca Soy Lugo en versión consola de developer: solo modo oscuro, filas compactas y la letra de código del sistema operativo para lo técnico. La paleta está copiada del sistema de diseño v0.1 de la marca en [`dashboard/static/dashboard.css`](dashboard/static/dashboard.css), con la nota de dónde sale; Figtree y Bricolage Grotesque van en [`dashboard/static/fonts/`](dashboard/static/fonts) con su licencia OFL. La firma del encabezado, el monograma sl y «factory», vive solo en la plantilla `brand` de [`dashboard/templates/page.html`](dashboard/templates/page.html).
+
+## Estadísticas
+
+Desde la raíz del repo:
+
+```bash
+make factory-stats
+make factory-stats SINCE=2026-12-08
+```
+
+Junta los números de varios **Runs**, que el **Dashboard** muestra de a uno: qué parte de los **Runs** terminados fueron **Autonomous Runs**, qué **Interventions** necesitaron los otros y cuántos tokens cuesta cada PR mergeado. Es un programa aparte del **Driver** ([`cmd/stats`](cmd/stats)) que corre desde el código fuente con `go run`; como los otros targets de [`factory.mk`](factory.mk), necesita Go y, si falta, lo dice. Lee GitHub con `gh`, en el repo de `factory.json`, y git del checkout desde el que corre, y no escribe en ningún lado: ni en GitHub, ni en las ramas o refs de git, ni en `.factory/`. Las **Interventions** se calculan cada vez que se corre. No forma parte de `make check`.
+
+Un **Run** es un issue con un comentario que lleva el marcador del [**Run Summary**](#run-summary) (`<!-- factory:run-summary -->`); si tiene más de uno, vale el primero. Su PR es el de la rama del **Run** (`factory/issue-<n>`), en cualquier estado y contra cualquier base; si hay varios, el más reciente. Cada **Run** queda en uno de tres estados:
+
+| Estado | Cuándo |
+| --- | --- |
+| sin datos | el JSON del **Run Summary** no se puede leer, el **Run Summary** no registra ninguna salida aunque su PR esté mergeado o cerrado, o no se puede leer su PR, sus commits o su issue. |
+| en curso | su PR sigue abierto, o no tiene PR y su issue sigue abierto. |
+| terminado | su PR se mergeó o se cerró sin mergear, o su issue se cerró sin PR. |
+
+Las **Interventions** de un **Run** terminado son:
+
+- **Cada Resume** del **Run Summary**. Su tipo es la causa de la salida que lo precede (`open_question`, `blocked`, `gate`, `schema`, etc.): el **Resume** `k` sigue a la salida `k` del arranque anterior. Si no hay una salida registrada antes, el tipo es «causa sin registrar». Una pregunta abierta y el **Resume** que la sigue son una sola **Intervention**, del tipo `open_question`: tres preguntas con sus tres **Resumes** son tres.
+- **Cada commit propio** de la rama del PR, del tipo «commit propio»: un commit sin el trailer `Factory-Run:` es de alguien que no es el **Driver**. La excepción es traer la base sin conflictos, que no corrige nada de lo que hizo el **Run**. Un merge trae la base si su segundo padre no es uno de los commits del PR, que son los que no están en la base; un merge sin conflictos de otra rama cuenta. Para saber si un merge tuvo conflictos, el comando rehace el merge de sus dos padres con `git merge-tree --write-tree` y compara el árbol con el del commit: si son iguales, el merge no cuenta; si difieren, porque se resolvió un conflicto o se cambió algo más, cuenta. Los commits del PR son los que GitHub lista para el PR, y git los trae de `refs/pull/<n>/head` de `origin`, porque la rama puede estar borrada; ese fetch no escribe ninguna ref, ni siquiera `FETCH_HEAD`. Si el merge no se puede rehacer, porque git no tiene sus commits, cuenta igual: la lista lo marca «sin verificar» y suma un aviso.
+- **El PR cerrado sin mergear**, del tipo «PR cerrado sin mergear».
+- **El issue cerrado sin PR**, del tipo «issue cerrado sin PR».
+
+Un **Run** terminado es un **Autonomous Run** si su PR se mergeó y no tiene ninguna **Intervention**.
+
+El costo por PR mergeado se calcula por runtime y por modelo, con las filas de la tabla de tokens del **Run Summary**. Para cada runtime y modelo suma los tokens de todos los **Runs** que lo usaron, en cualquier estado (también los en curso, los que no se mergearon y los **Attempts** fallidos, porque también se pagan), y divide la suma por la cantidad de esos **Runs** con su PR mergeado, redondeando al token. Los tokens nuevos, la escritura de cache, la lectura de cache y la salida van por separado, como en el **Run Summary**, porque se cobran distinto; no hay USD. Si ningún **Run** de un runtime y modelo tiene su PR mergeado, la fila lo dice en vez de dividir. Un **Run** con algún campo de tokens en `null`, o con un **Run Summary** de antes de que se separara el cache (que solo tiene `input`), queda fuera del costo, en la suma y en la cantidad de PRs, pero sigue contando para el porcentaje. Un **Run** cuyo PR no se puede leer queda sin datos, pero sus tokens suman, como los de un PR que no se mergeó.
+
+Imprime, en este orden:
+
+1. Los **Autonomous Runs** sobre los **Runs** terminados, con el porcentaje. Los **Runs** en curso y sin datos no entran en el porcentaje: van aparte, con su cantidad.
+2. Las **Interventions** de los **Runs** terminados, contadas por tipo, de la más frecuente a la menos.
+3. La tabla del costo por PR mergeado, con una fila por runtime y modelo y la cantidad de PRs mergeados de cada una.
+4. Cada **Run** terminado que no es autónomo, por número de issue, con su PR y cada **Intervention** con su tipo, para elegir qué mirar en la **Retro**.
+5. Los avisos: primero cada **Run** sin datos, con el motivo; después cuántos **Runs** quedaron fuera del costo y cuáles, con el motivo; y al final cada merge sin verificar, con lo que dijo git.
+
+Con `SINCE=<AAAA-MM-DD>` entran solo los **Runs** que empezaron ese día o después, en UTC como el `started_at` del **Run Summary**, así el resultado no depende de la zona horaria de la máquina; sin `SINCE` entran todos. Un **Run Summary** ilegible no dice cuándo empezó, así que entra siempre, como sin datos. Un `SINCE` con otro formato frena con el mensaje de uso, sin consultar GitHub.
+
+La medición nunca frena por un **Run**: un **Run Summary** ilegible, un PR, sus commits o un issue que no se pueden leer, o un merge que no se puede rehacer, suman un aviso y el comando sigue con el resto. Solo falla si no puede listar los comentarios del repo.
