@@ -13,8 +13,9 @@ type GitHub interface {
 	// HasLabel reports whether the repository has the label name, however
 	// many labels it has.
 	HasLabel(ctx context.Context, name string) (bool, error)
-	// Issue reads an issue: title, body, labels and state. It returns an error
-	// wrapping ErrNotFound if the issue does not exist.
+	// Issue reads an issue: title, body, labels, state and the issues that
+	// block it. It returns an error wrapping ErrNotFound if the issue does
+	// not exist.
 	Issue(ctx context.Context, number int) (Issue, error)
 	// SubIssues reads the sub-issues of an issue, open and closed.
 	SubIssues(ctx context.Context, issue int) ([]SubIssue, error)
@@ -57,6 +58,19 @@ type Issue struct {
 	Body   string
 	Labels []string
 	// State is StateOpen or StateClosed.
+	State string
+	// BlockedBy are the issues that block it, as native dependencies of
+	// GitHub.
+	BlockedBy []Blocker
+}
+
+// Blocker is an issue that blocks another one, in its repo or in any other.
+type Blocker struct {
+	// Repo is the repo of the blocker, as owner/name.
+	Repo   string
+	Number int
+	// State is StateOpen or StateClosed, whatever the reason it was closed
+	// for.
 	State string
 }
 
