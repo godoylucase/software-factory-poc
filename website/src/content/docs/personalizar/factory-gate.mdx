@@ -1,0 +1,179 @@
+---
+title: Definir el Gate de tu repo
+description: Cómo cumplir el contrato del Makefile para que tus checks decidan si un cambio avanza.
+---
+
+import { Tabs, TabItem, Aside } from '@astrojs/starlight/components';
+
+La factory no sabe si un cambio es bueno. Lo sabe tu repo, y se lo dice con un target del `Makefile`: `factory-gate`. Si ese comando termina con código 0, el cambio sigue. Si no, el agente recibe el final del log y lo intenta de nuevo.
+
+Es la pieza que más importa de la instalación. Un `factory-gate` que da verde sin verificar nada deja pasar cualquier cambio.
+
+## Cuándo corre
+
+El `Driver` ejecuta `make factory-gate` en la copia de trabajo, y solo mira el código de salida:
+
+- Antes de empezar, sobre la base del `Run` (tu rama base, o la rama del `Run` si lo retomás). Si ya está en rojo, el `Run` no arranca.
+- Después de cada intento del `Implementer`, también en la ronda que corrige los hallazgos del `Reviewer`.
+- En un issue dividido, después de integrar cada ticket.
+- Una última vez, antes de marcar el pull request como listo.
+
+En el caso más corto, un `Direct Run` sin hallazgos, son tres corridas. Una ronda de correcciones del `Reviewer`, cada ticket de un issue dividido y cada intento fallido suman corridas. Un `Gate` lento se paga muchas veces.
+
+Cuando da rojo, el intento falla y el agente recibe las últimas líneas del log (`gate.failure_log_lines`, 80 por defecto) para el intento siguiente. Si se acaban los intentos de la etapa (`attempts.*`), el `Run` frena con la causa `gate`. El log completo queda en `.factory/issue-<n>/attempts/`, y el target de tu `Makefile` que falló se ve ahí.
+
+## El contrato
+
+Para que el `Gate` sirva, tu `factory-gate` tiene que cumplir esto:
+
+1. **Estar en verde en tu rama base.** Si no, el preflight frena antes de invocar a ningún modelo.
+2. **Fallar de verdad.** Un código distinto de 0 cuando algo está mal. El `Driver` no lee la salida para decidir: solo mira ese código.
+3. **Funcionar en una copia limpia.** La copia de trabajo tiene los archivos que git versiona y nada de lo que ignora: no están `node_modules`, `vendor` ignorado, `.env`, binarios ni cachés. La factory no tiene un paso de preparación, así que si tus checks necesitan dependencias instaladas, el instalador va como prerrequisito del `Gate`.
+4. **Ser determinista.** Un test inestable gasta intentos y puede frenar un `Run` que estaba bien. Corregilo o sacalo del `Gate`.
+5. **Revisar, no reescribir.** Usá `fmt-check` y no `fmt`. El `Driver` commitea todo lo que haya en la copia cuando el `Gate` da verde, así que un check que reformatea archivos mete esos cambios en el commit.
+6. **Terminar solo.** El `Gate` no tiene un tiempo límite propio. El timeout de cada agente cuenta solo su invocación. Un test que se cuelga cuelga el `Run`, así que dale límite a tus runners de tests.
+
+El `Driver` pone `FACTORY_RUN=<n>` en el entorno de todo lo que lanza, el `Gate` incluido. Sirve para saber que corrés dentro de la factory, pero evitá cambiar lo que verificás según esa variable: el `Gate` tiene que decir lo mismo que tu CI.
+
+## Cómo escribirlo
+
+`factory-gate` se define como una lista de prerrequisitos, y cada check es un target aparte:
+
+```make
+include factory/factory.mk
+
+## factory-gate: Gate de cada ticket de la software factory
+factory-gate: fmt-check lint arch test
+```
+
+Make ejecuta los prerrequisitos de izquierda a derecha y se detiene en el primer fallo. Eso tiene dos consecuencias útiles:
+
+- **Poné primero lo barato.** Un error de formato se descubre en segundos, sin esperar a los tests.
+- **El log termina donde falló.** El agente recibe las últimas líneas, así que el error le llega completo. Si un target imprime mucho al final de una corrida exitosa, mejor silenciarlo.
+
+Cada target tiene que dejar claro qué falló y dónde: el nombre del archivo, la regla, la línea. Es lo único que el agente ve para corregirlo.
+
+Así se ve el `Makefile` completo según el stack. Los comandos de cada target son los de tu proyecto:
+
+<Tabs>
+<TabItem label="Go">
+
+```make
+.PHONY: fmt-check lint test factory-gate
+
+## fmt-check: lista los archivos sin formatear y falla si hay alguno
+fmt-check:
+	@test -z "$$(gofmt -l .)" || { gofmt -l .; echo 'gofmt: hay archivos sin formatear'; exit 1; }
+
+## test: pruebas con detector de carreras
+test:
+	@go test -race ./...
+
+## lint: golangci-lint con la config del repo
+lint:
+	@golangci-lint run ./...
+
+## factory-gate: Gate de cada ticket de la software factory
+factory-gate: fmt-check lint test
+```
+
+</TabItem>
+<TabItem label="Node / TypeScript">
+
+```make
+.PHONY: deps typecheck lint test factory-gate
+
+## deps: instala dependencias, porque la copia de trabajo no trae node_modules
+deps:
+	@npm ci
+
+## typecheck: tipos
+typecheck: deps
+	@npx tsc --noEmit
+
+## lint: eslint
+lint: deps
+	@npx eslint .
+
+## test: pruebas
+test: deps
+	@npm test
+
+## factory-gate: Gate de cada ticket de la software factory
+factory-gate: typecheck lint test
+```
+
+</TabItem>
+<TabItem label="Python">
+
+```make
+.PHONY: deps lint typecheck test factory-gate
+
+## deps: instala dependencias en el entorno de la copia de trabajo
+deps:
+	@python -m pip install -e '.[dev]'
+
+## lint: ruff
+lint: deps
+	@ruff check .
+
+## typecheck: mypy
+typecheck: deps
+	@mypy src
+
+## test: pytest
+test: deps
+	@pytest -q
+
+## factory-gate: Gate de cada ticket de la software factory
+factory-gate: lint typecheck test
+```
+
+</TabItem>
+</Tabs>
+
+En un monorepo, el `Gate` puede delegar en cada paquete con `$(MAKE) -C <carpeta> check`, siempre que cada uno termine con código distinto de 0 cuando falla.
+
+## Qué poner adentro
+
+El criterio: todo lo que tu CI exige para mergear y se corre en pocos minutos. Cosas que suelen entrar:
+
+| Check | Qué evita |
+| --- | --- |
+| Formato (`fmt-check`) | Discusiones de estilo en el review |
+| Lint y tipos | Errores que el compilador o el analizador ya conocen |
+| Tests unitarios y de integración | Que cambie un comportamiento sin que nadie se entere |
+| Reglas de arquitectura | Que una capa dependa de la que no debe (ver [Arquitectura y estándares](/personalizar/arquitectura-y-estandares/#que-lo-haga-cumplir-una-herramienta)) |
+| Código generado al día | Que alguien edite el origen y olvide regenerar |
+| Dependencias ordenadas (`tidy-check`) | Un `go.mod` o un lockfile desactualizado |
+| Escaneo de vulnerabilidades | Sumar una dependencia con un problema conocido |
+
+Lo que tarda mucho o necesita un entorno aparte (una matriz de versiones, pruebas de punta a punta, armar imágenes) conviene dejarlo en tu [CI](/personalizar/ci-y-github/), que corre sin que el agente espere.
+
+## Los agentes solo corren `make`
+
+Tanto el `Implementer` como el `Reviewer` y el `PRWriter` ejecutan únicamente `make <target>`, sin `cd`, `&&` ni redirecciones. Por eso:
+
+- Cada herramienta que quieras que usen tiene que estar detrás de un target con un nombre claro.
+- El `Implementer` corre `make factory-gate` antes de devolver `done`, y además los comandos de calidad que lea en `AGENTS.md`. Listalos ahí, por nombre de target:
+
+  ```markdown
+  ## Comandos de calidad
+
+  - Al escribir código: `make fmt` y después `make check`.
+  - Después de un merge: `make check` y `make test-integration`.
+  ```
+
+- Un target que formatea (`fmt`) es útil para el agente, aunque el `Gate` use `fmt-check`.
+
+## Probarlo
+
+Antes de correr la factory, comprobá que el `Gate` hace su trabajo:
+
+1. En tu rama base, `make factory-gate` tiene que terminar en verde, desde una copia limpia. Para simularlo, clonala en otra carpeta y corré ahí el comando.
+2. Rompé algo a propósito, por ejemplo una línea mal formateada o un test que falla, y comprobá que termina con error y que el mensaje dice qué pasó.
+3. `make factory-doctor` confirma que tu `Makefile` incluye `factory/factory.mk` y define `factory-gate`, sin correrlo.
+
+<Aside type="tip">
+Si tu repo ya tiene un `make check` que usa tu CI, lo más simple es `factory-gate: check`. Así humanos, agentes y CI corren lo mismo, y los tres coinciden.
+</Aside>

@@ -37,24 +37,37 @@ type finding struct {
 // round. It ends in a commit with Factory-Review: done, empty without
 // Findings, and pushes it. The comment of the Findings ends saying whether
 // they were corrected.
+//
+// A Resume that finds on pr the Findings of a review of the same commit that
+// the Run did not end does not invoke the Reviewer: it corrects those
+// Findings and updates their comment, and does not record them again in the
+// Run Summary.
 func (r *run) review(ctx context.Context, worktree string, pr PullRequest) error {
 	fixedPoint, start, err := r.fixedPoint(ctx, StageReview, worktree)
 	if err != nil {
 		return err
 	}
 
-	var report reviewerReport
-	worktree, err = r.runAttempts(ctx, r.readOnlyRound(StageReview, RoleReviewer, start,
-		briefData{FixedPoint: fixedPoint}, &report), worktree)
-	if err != nil {
-		return err
+	published, resume, reused := r.publishedFindings(ctx, pr, start)
+	if reused {
+		r.log.InfoContext(ctx, fmt.Sprintf("el review del Resume %d quedó sin terminar sobre el mismo commit: "+
+			"se corrigen sus %d Findings publicados, sin invocar al Reviewer.", resume, len(published.Findings)))
+	} else {
+		var report reviewerReport
+		worktree, err = r.runAttempts(ctx, r.readOnlyRound(StageReview, RoleReviewer, start,
+			briefData{FixedPoint: fixedPoint}, &report), worktree)
+		if err != nil {
+			return err
+		}
+		r.summary.reviewed(r.resume, report.Findings)
+		published, resume = publishedReview{Commit: start, Findings: report.Findings}, r.resume
 	}
-	r.summary.reviewed(r.resume, report.Findings)
-	findings := report.Findings
+	findings := published.Findings
+	publish := func(state string) { r.publishFindings(ctx, pr, resume, published, state) }
 
 	var fix implementerReport
 	if len(findings) > 0 {
-		r.publishFindings(ctx, pr, findings, "corrección pendiente.")
+		publish("corrección pendiente.")
 		worktree, fix, err = r.correct(ctx, worktree, start, findings)
 	}
 	var commit string
@@ -67,10 +80,10 @@ func (r *run) review(ctx context.Context, worktree string, pr PullRequest) error
 	if err != nil {
 		// Only the short cause: the message of err is for the terminal, with
 		// local paths and the end of the log of the Gate.
-		r.publishFindings(ctx, pr, findings, fmt.Sprintf("sin corregir: el **Run** frenó por %s.", exitOf(err).render()))
+		publish(fmt.Sprintf("sin corregir: el **Run** frenó por %s.", exitOf(err).render()))
 		return err
 	}
-	r.publishFindings(ctx, pr, findings, fmt.Sprintf("corregidos en %s. %s", commit, oneLine(fix.Summary)))
+	publish(fmt.Sprintf("corregidos en %s. %s", commit, oneLine(fix.Summary)))
 	return nil
 }
 

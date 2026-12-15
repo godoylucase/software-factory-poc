@@ -34,7 +34,7 @@ Tu repo tiene que estar en GitHub, con el remoto llamado `origin`.
    make -f factory/factory.mk factory-init
    ```
 
-3. Completá cada marca `TODO(factory):`. Las dos que importan para arrancar son el nombre de tu repo en `factory.json` y qué verifica `factory-gate` en el `Makefile`, por ejemplo:
+3. Completá cada marca `TODO(factory):`. Las dos que importan para arrancar son el nombre de tu repo en `factory.json` y qué verifica `factory-gate` en el `Makefile` (cómo definirlo está en [Definir el Gate](/personalizar/factory-gate/)), por ejemplo:
 
    ```make
    factory-gate: lint test
@@ -70,4 +70,4 @@ Volvé a correr el paso 1 desde la versión nueva y después `make factory-docto
 
 ## Siguiente paso
 
-[Corré tu primer Run](/empezar/primer-run/).
+[Corré tu primer Run](/empezar/primer-run/). Para que los agentes sigan la arquitectura y los checks de tu repo, [adaptá la factory a tu proyecto](/personalizar/panorama/).

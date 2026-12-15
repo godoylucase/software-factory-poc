@@ -14,4 +14,6 @@ npm install
 npm run dev
 ```
 
-`npm run build` genera el sitio estático en `dist/`.
+`npm run build` genera el sitio estático en `dist/`. En desarrollo se ve bajo `http://localhost:4321/software-factory-poc/`, porque así se publica.
+
+Al mergear a `main` un cambio que toque `website/`, el workflow `docs` lo publica en GitHub Pages. En cada PR solo comprueba que compile.

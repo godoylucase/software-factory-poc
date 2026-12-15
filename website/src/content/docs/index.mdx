@@ -3,17 +3,21 @@ title: factory
 description: De un issue de GitHub a un pull request listo para revisar.
 template: splash
 hero:
+  # Starlight no antepone `base` a estos enlaces: si cambia en astro.config.mjs,
+  # se actualizan acá.
   tagline: Describís el cambio en un issue y la factory te devuelve un pull request probado y revisado.
   actions:
     - text: Instalar
-      link: /empezar/instalar/
+      link: /software-factory-poc/empezar/instalar/
       icon: right-arrow
     - text: Cómo funciona
-      link: /empezar/como-funciona/
+      link: /software-factory-poc/empezar/como-funciona/
       variant: minimal
 ---
 
 import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+export const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 
 Un solo comando, en la raíz de tu repo:
 
@@ -43,6 +47,7 @@ make factory ISSUE=42
 ## Por dónde seguir
 
 <CardGrid>
-	<LinkCard title="Instalar en tu repo" href="/empezar/instalar/" />
-	<LinkCard title="Tu primer Run" href="/empezar/primer-run/" />
+	<LinkCard title="Instalar en tu repo" href={`${base}/empezar/instalar/`} />
+	<LinkCard title="Tu primer Run" href={`${base}/empezar/primer-run/`} />
+	<LinkCard title="Adaptarla a tu proyecto" href={`${base}/personalizar/panorama/`} />
 </CardGrid>
