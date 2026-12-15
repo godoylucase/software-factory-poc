@@ -47,6 +47,11 @@ var forbidden = []string{
 	"Bash(git push *)", "Bash(gh *)",
 }
 
+// singlePass are the tools no Role needs, because an Atomic Agent answers in a
+// single pass: a wakeup gives it another turn after its Report, and that turn
+// may end in a partial Report or in prose.
+var singlePass = []string{"ScheduleWakeup"}
+
 // permissions are the permission mode and the tool rules of an Atomic Agent.
 type permissions struct {
 	mode       string
@@ -63,7 +68,7 @@ var runMake = []string{"Skill", "Agent", "Bash(make)", "Bash(make *)"}
 var editing = permissions{
 	mode:       "acceptEdits",
 	allowed:    slices.Concat(runMake, readOnlyGit),
-	disallowed: forbidden,
+	disallowed: slices.Concat(forbidden, singlePass),
 }
 
 // readOnly are the permissions of an Atomic Agent that does not edit the
@@ -71,7 +76,7 @@ var editing = permissions{
 var readOnly = permissions{
 	mode:       "dontAsk",
 	allowed:    slices.Concat(runMake, readOnlyGit),
-	disallowed: slices.Concat(forbidden, []string{"Edit", "Write", "NotebookEdit"}),
+	disallowed: slices.Concat(forbidden, singlePass, []string{"Edit", "Write", "NotebookEdit"}),
 }
 
 // refusedKeywords are the top-level keywords of a schema that claude refuses:

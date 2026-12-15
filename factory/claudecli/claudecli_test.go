@@ -96,7 +96,7 @@ func invocation(t *testing.T, role driver.Role) driver.Invocation {
 func TestRuntime_Invoke_TranslatesAnInvocationThatEdits(t *testing.T) {
 	t.Parallel()
 
-	for _, role := range []driver.Role{driver.RoleImplementer, driver.RoleReviewer} {
+	for _, role := range []driver.Role{driver.RoleImplementer, driver.RoleReviewer, driver.RolePRWriter} {
 		t.Run(string(role), func(t *testing.T) {
 			t.Parallel()
 			f := newFakeClaude(t)
@@ -122,7 +122,7 @@ func TestRuntime_Invoke_TranslatesAnInvocationThatEdits(t *testing.T) {
 				"Bash(git merge-base *)",
 				"--disallowedTools", "Bash(git commit *)", "Bash(git checkout *)", "Bash(git switch *)",
 				"Bash(git reset *)", "Bash(git stash *)", "Bash(git merge *)", "Bash(git rebase *)",
-				"Bash(git push *)", "Bash(gh *)",
+				"Bash(git push *)", "Bash(gh *)", "ScheduleWakeup",
 			}, f.args(t))
 			require.Equal(t, inv.Brief, f.stdin(t), "the Brief travels whole as the prompt, on stdin")
 			worktree, err := filepath.EvalSymlinks(inv.Worktree)
@@ -165,7 +165,7 @@ func TestRuntime_Invoke_AnInvocationThatDoesNotEditRunsMakeButCannotEditFiles(t 
 				"Bash(git merge-base *)",
 				"--disallowedTools", "Bash(git commit *)", "Bash(git checkout *)", "Bash(git switch *)",
 				"Bash(git reset *)", "Bash(git stash *)", "Bash(git merge *)", "Bash(git rebase *)",
-				"Bash(git push *)", "Bash(gh *)", "Edit", "Write", "NotebookEdit",
+				"Bash(git push *)", "Bash(gh *)", "ScheduleWakeup", "Edit", "Write", "NotebookEdit",
 			}, f.args(t))
 		})
 	}

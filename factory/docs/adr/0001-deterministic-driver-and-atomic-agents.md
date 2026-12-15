@@ -78,3 +78,7 @@ Antes de `make factory-stats` ([#174](https://github.com/godoylucase/event-handl
 - **Traer la base a la rama del PR sin conflictos no es una Intervention**, aunque el commit no lleve el trailer `Factory-Run`. No corrige nada de lo que hizo el **Run**. Si hubo que resolver un conflicto, sí cuenta.
 
 El término **Autonomous Run** de [`GLOSSARY.md`](../../GLOSSARY.md) recoge las dos, y además deja fuera del porcentaje a los **Runs** que todavía no terminaron o no tienen datos. Con la nota anterior, el costo por PR de `make factory-stats` deja fuera a los **Runs** cuyo **Run Summary** no separa el cache.
+
+## Actualización (2026-12-14): el Reviewer espera a sus subagentes
+
+La decisión 9 se puso a prueba: en un **Run**, el **Reviewer** lanzó los subagentes del skill en segundo plano, los esperó con `ScheduleWakeup` y entregó varios **Reports**, uno parcial entre ellos. Antes de partirlo se prueba lo más chico: el **Reviewer** sigue con el skill, lanza sus subagentes en primer plano, los espera y entrega un solo **Report**, y el adapter le prohíbe `ScheduleWakeup` a todos los **Roles**. Si un **Run** posterior vuelve a mostrar más de un **Report** en el transcript del review, el **Reviewer** se parte en dos **Roles**, Standards y Spec, como ya prevé la decisión 9.
