@@ -487,3 +487,22 @@ func TestBrief_PromptOfTheReviewer_GoesThroughEveryImplementationDecision(t *tes
 	require.Contains(t, role, "Recorré cada Implementation Decision del issue padre y de cada ticket, una por una: "+
 		"cada una termina cubierta en el código o como un **Finding**.")
 }
+
+// The Reviewer waits for the subagents of its skill and delivers a single
+// Report: a turn after a subagent in the background ended in a partial Report
+// or in prose.
+func TestBrief_PromptOfTheReviewer_WaitsForItsSubagentsAndDeliversASingleReport(t *testing.T) {
+	t.Parallel()
+
+	role := section(t, reviewerBrief(t), "Role")
+	_, howTo, ok := strings.Cut(role, "\n## Cómo revisar\n")
+	require.True(t, ok, "has a section Cómo revisar")
+	howTo, _, ok = strings.Cut(howTo, "\n## ")
+	require.True(t, ok, "Cómo revisar is followed by another section")
+
+	require.Contains(t, howTo, "Lanzá los subagentes en primer plano y esperá su resultado", "waits for its subagents")
+	require.Contains(t, howTo, "No uses `ScheduleWakeup` ni lances subagentes en segundo plano",
+		"forbids ScheduleWakeup and subagents in the background")
+	require.Contains(t, howTo, "un solo **Report**, con todos los **Findings**, una sola vez",
+		"delivers a single Report at the end")
+}
