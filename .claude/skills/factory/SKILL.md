@@ -23,8 +23,7 @@ Reportá, en pocas líneas: link del PR, tiempo de reloj, y cada Finding de `rev
 
 **Pregunta abierta (`needs-info`).** El mensaje del **Driver** dice en qué issue o sub-issue quedó comentada; en un **Breakdown** pueden ser varios. Verificá contra el código cada premisa, presentá cada pregunta con tu respuesta recomendada y esperá la respuesta, que puede ser un sí o una distinta. Con ella:
 
-1. Publicala y devolvé cada issue preguntado a `ready-for-agent`, como dice [Retomar un Run](../../../docs/agents/software-factory.md#retomar-un-run).
-2. Si cambia lo que dice el spec, corregí también el cuerpo de ese issue, para que el **Reviewer** compare contra el spec vigente.
-3. Volvé al paso 1.
+1. Publicala como un comentario en el issue o sub-issue preguntado y devolvé cada uno a `ready-for-agent`, como dice [Retomar un Run](../../../docs/agents/software-factory.md#retomar-un-run).
+2. Volvé al paso 1.
 
 **Otra causa.** El mensaje del **Driver** dice la causa y qué hacer; el detalle está en [Resume](../../../factory/README.md#resume). Reportá la causa y qué recomendás.

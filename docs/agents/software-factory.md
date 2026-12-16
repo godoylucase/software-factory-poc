@@ -64,7 +64,7 @@ El comando `/merge-pr <pr>` ([skill](../../.claude/skills/merge-pr/SKILL.md)) ha
 
 Volver a correr el mismo comando es un **Resume**: el **Driver** recalcula el **Run** desde GitHub y git. Cuando frena, el mensaje dice la causa y qué hacer; el detalle de cada causa está en [Resume](../../factory/README.md#resume).
 
-Si frenó por una pregunta (`needs-info`), contestala en el issue o sub-issue donde quedó comentada, volvé a poner `ready-for-agent` y corré el comando.
+Si frenó por una pregunta (`needs-info`), contestala con un comentario en el issue o sub-issue donde quedó la pregunta, volvé a poner `ready-for-agent` y corré el comando.
 
 El preflight comprueba el contrato del cliente sobre la base del **Run**, que en un **Resume** es su rama `factory/issue-<n>` (ver [Preflight](../../factory/README.md#preflight)). Un **Run** abierto antes de ese cambio tiene una rama sin `factory-gate` ni los demás archivos del contrato, y su **Resume** frena: antes de retomarlo, llevá `main` a su rama (por ejemplo, mergeando `origin/main` en `factory/issue-<n>` y pusheando).
 

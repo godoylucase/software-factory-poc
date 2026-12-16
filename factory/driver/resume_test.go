@@ -28,6 +28,10 @@ func gateExit(stage string) driver.RunExit {
 	return e
 }
 
+// reviewerBlocked is the Attempt of the Reviewer that stops the Run in the
+// review.
+var reviewerBlocked = fakeAttempt{report: `{"status": "blocked", "summary": "x", "blocked_reason": "no corre code-review", "findings": []}`}
+
 // freshRuntime gives env a new fake runtime, as a new invocation of
 // `make factory` that starts with nothing scripted: the Reviewer finds nothing
 // and the PR Writer writes a valid pull request unless the test scripts them.
@@ -62,7 +66,6 @@ func TestResume_Scenarios(t *testing.T) {
 		review = driver.RoleReviewer
 		writer = driver.RolePRWriter
 	)
-	reviewerBlocked := fakeAttempt{report: `{"status": "blocked", "summary": "x", "blocked_reason": "no corre code-review", "findings": []}`}
 	tests := []struct {
 		name string
 		// first scripts the first invocation, which stops at the cut.

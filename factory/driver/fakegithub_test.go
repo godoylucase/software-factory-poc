@@ -42,7 +42,7 @@ type fakeGitHub struct {
 	issues map[int]*fakeIssue
 	prs    []*driver.PullRequest
 	// prComments are the comments of each pull request, by its number.
-	prComments map[int][]string
+	prComments map[int][]driver.Comment
 	// prCommentWrites are the bodies of every comment written on each pull
 	// request, by its number, in order, including the ones later replaced.
 	prCommentWrites map[int][]string
@@ -78,19 +78,19 @@ const fakeLogin = "lucia"
 func newFakeGitHub() *fakeGitHub {
 	return &fakeGitHub{
 		issues:          map[int]*fakeIssue{},
-		prComments:      map[int][]string{},
+		prComments:      map[int][]driver.Comment{},
 		prCommentWrites: map[int][]string{},
 		nextPRID:        1000,
 		nextIssue:       100,
 	}
 }
 
-// pullRequestComments returns the comments of the pull request number, in
-// order.
+// pullRequestComments returns the bodies of the comments of the pull request
+// number, in order.
 func (g *fakeGitHub) pullRequestComments(number int) []string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return slices.Clone(g.prComments[number])
+	return bodies(g.prComments[number])
 }
 
 // pullRequestCommentWrites returns the body of every comment written on the
@@ -404,12 +404,10 @@ func (g *fakeGitHub) FindComment(_ context.Context, issue int, marker string) (s
 		if err != nil {
 			return "", false, err
 		}
-		comments = bodies(is.comments)
+		comments = is.comments
 	}
-	for _, c := range comments {
-		if strings.Contains(c, marker) {
-			return c, true, nil
-		}
+	if i := indexOf(comments, marker); i >= 0 {
+		return comments[i].Body, true, nil
 	}
 	return "", false, nil
 }
@@ -424,8 +422,7 @@ func (g *fakeGitHub) UpsertComment(_ context.Context, issue int, marker, body st
 		if g.findingsErr != nil {
 			return g.findingsErr
 		}
-		exists := slices.ContainsFunc(g.prComments[issue], func(c string) bool { return strings.Contains(c, marker) })
-		if g.findingsUpdateErr != nil && exists {
+		if g.findingsUpdateErr != nil && indexOf(g.prComments[issue], marker) >= 0 {
 			return g.findingsUpdateErr
 		}
 	}
@@ -441,26 +438,24 @@ func (g *fakeGitHub) UpsertComment(_ context.Context, issue int, marker, body st
 		return err
 	}
 	g.record("upsert comment #%d", issue)
-	for i, c := range is.comments {
-		if strings.Contains(c.Body, marker) {
-			is.comments[i].Body = body
-			return nil
-		}
-	}
-	is.comments = append(is.comments, ownComment(body))
+	is.comments = upsert(is.comments, marker, body)
 	return nil
 }
 
-// upsert replaces with body the first of comments that contains marker, or
-// appends body if there is none.
-func upsert(comments []string, marker, body string) []string {
-	for i, c := range comments {
-		if strings.Contains(c, marker) {
-			comments[i] = body
-			return comments
-		}
+// indexOf returns the index of the first of comments that contains marker; -1
+// if there is none.
+func indexOf(comments []driver.Comment, marker string) int {
+	return slices.IndexFunc(comments, func(c driver.Comment) bool { return strings.Contains(c.Body, marker) })
+}
+
+// upsert replaces with body the one of the first of comments that contains
+// marker, or appends a comment with body if there is none.
+func upsert(comments []driver.Comment, marker, body string) []driver.Comment {
+	if i := indexOf(comments, marker); i >= 0 {
+		comments[i].Body = body
+		return comments
 	}
-	return append(comments, body)
+	return append(comments, ownComment(body))
 }
 
 func (g *fakeGitHub) FindPullRequest(_ context.Context, branch string) (driver.PullRequest, bool, error) {

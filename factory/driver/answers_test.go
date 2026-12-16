@@ -2,8 +2,10 @@ package driver_test
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/require"
 
@@ -101,6 +103,9 @@ func TestAnswers_LeavesOutWhatIsNotAnAnswer(t *testing.T) {
 	require.Error(t, driver.Run(t.Context(), env.opts))
 	env.github.commentAs(issueNumber, "ana", driver.AssociationMember, "respuesta-valida sobre `<!-- factory:ticket 42/a -->`")
 	env.github.commentAs(issueNumber, "extraño", "CONTRIBUTOR", "respuesta-ajena")
+	// A marker of the factory does not hide a comment of someone without
+	// permissions.
+	env.github.commentAs(issueNumber, "impostor", "NONE", "<!-- factory:ticket 42/z -->\nmarcador-ajeno")
 	// A comment of the factory later than the question.
 	env.github.commentAs(issueNumber, fakeLogin, driver.AssociationOwner, "<!-- factory:breakdown-published -->\nestado-de-la-factory")
 	backToReady(t, env, issueNumber)
@@ -121,12 +126,15 @@ func TestAnswers_LeavesOutWhatIsNotAnAnswer(t *testing.T) {
 
 	brief := onlyBrief(t, rt, driver.RoleImplementer)
 	requireInOrder(t, section(t, brief, answersSection), "¿Qué devuelve Run?", "respuesta-valida")
-	for _, out := range []string{"pregunta-falsa", "comentario-anterior", "respuesta-ajena", "estado-de-la-factory", "## Run Summary"} {
+	for _, out := range []string{"pregunta-falsa", "comentario-anterior", "respuesta-ajena", "marcador-ajeno", "estado-de-la-factory", "## Run Summary"} {
 		require.NotContains(t, brief, out)
 	}
-	line := logLine(t, env.out.String(), "@extraño")
-	require.Contains(t, line, "level=WARN")
-	require.Contains(t, line, "#42")
+	for _, author := range []string{"@extraño", "@impostor"} {
+		line := logLine(t, env.out.String(), author)
+		require.Contains(t, line, "level=WARN")
+		require.Contains(t, line, "#42")
+		require.Contains(t, line, "OWNER, MEMBER, COLLABORATOR")
+	}
 	require.NotContains(t, env.out.String(), "intruso", "a comment before the question is not an answer left out")
 }
 
@@ -165,9 +173,10 @@ func TestAnswers_WithoutQuestionsTheBriefHasNoSection(t *testing.T) {
 	}
 }
 
-func TestAnswers_OfABreakdown(t *testing.T) {
-	t.Parallel()
-	env := newPreflightEnv(t)
+// answeredBreakdown runs a Breakdown of a and b on env until both ask, and
+// answers them and a question of the parent: the next Run is the Resume.
+func answeredBreakdown(t *testing.T, env *preflightEnv) {
+	t.Helper()
 	writeTickets(t, env, ticketsJSON(ticket("a"), ticket("b")))
 	env.runtime.scriptTicket(101, questionAsking("¿Pregunta de a?"))
 	env.runtime.scriptTicket(102, questionAsking("¿Pregunta de b?"))
@@ -178,6 +187,68 @@ func TestAnswers_OfABreakdown(t *testing.T) {
 	require.NoError(t, env.github.Comment(t.Context(), issueNumber, "Respuesta del padre."))
 	backToReady(t, env, 101)
 	backToReady(t, env, 102)
+}
+
+func TestAnswers_TheIntegrationOfATicketGetsItsOwnAndTheOnesOfTheParent(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// a and b are the implementations of the two tickets, which clash once
+		// integrated, and fix the Attempt of the integration of a.
+		a, b, fix fakeAttempt
+		// wantFailure is the Failure of the Brief of the integration.
+		wantFailure string
+	}{
+		{
+			name:        "conflict",
+			a:           ticketDoneWith("a", sharedBy("a")),
+			b:           ticketDoneWith("b", sharedBy("b")),
+			fix:         resolves(resolvedShared),
+			wantFailure: "Falla `conflict`",
+		},
+		{
+			name:        "Gate red after the merge",
+			a:           ticketDoneWith("a", map[string]string{"Makefile": gateRedWithB}),
+			b:           ticketDone("b"),
+			fix:         fixesGate,
+			wantFailure: "Falla `gate`",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				env := newPreflightEnv(t)
+				env.setConcurrency(t, 2)
+				answeredBreakdown(t, env)
+				rt := freshRuntime(env)
+				a, b := make(chan struct{}), make(chan struct{})
+				rt.scriptTicket(101, held(tt.a, a), tt.fix)
+				rt.scriptTicket(102, held(tt.b, b))
+
+				require.NoError(t, runBThenA(t, env, a, b))
+
+				invs := rt.received(driver.RoleImplementer)
+				require.Len(t, invs, 3, "the two tickets and the integration")
+				require.Equal(t, 101, invs[2].Ticket)
+				brief := invs[2].Brief
+				require.Contains(t, section(t, brief, "Falla"), tt.wantFailure)
+				got := section(t, brief, answersSection)
+				requireInOrder(t, got, "### Issue #101", "¿Pregunta de a?", "Respuesta de a.",
+					"### Issue #42", "¿Pregunta del padre?", "Respuesta del padre.")
+				for _, other := range []string{"#102", "¿Pregunta de b?", "Respuesta de b."} {
+					require.NotContains(t, got, other, "nothing of the other ticket")
+				}
+			})
+		})
+	}
+}
+
+func TestAnswers_OfABreakdown(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	answeredBreakdown(t, env)
 	rt := freshRuntime(env)
 	rt.scriptTicket(101, ticketDone("a"))
 	rt.scriptTicket(102, ticketDone("b"))
@@ -242,6 +313,85 @@ func TestAnswers_TheRunStopsIfItCannotReadTheComments(t *testing.T) {
 			require.ErrorContains(t, err, "HTTP 502")
 			require.ErrorContains(t, err, "make factory ISSUE=42")
 			require.Empty(t, invokedRoles(env.runtime), "invokes no Atomic Agent")
+		})
+	}
+}
+
+func TestAnswers_TheResumeStopsInItsStageIfItCannotReadTheComments(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		tickets string
+		// first scripts the first invocation, which stops at the Stage the
+		// Resume starts from.
+		first func(rt *fakeRuntime)
+		// between is what the HumanEngineer does before the Resume.
+		between func(t *testing.T, env *preflightEnv)
+		// failing is the issue whose comments GitHub does not return.
+		failing   int
+		wantStage string
+	}{
+		{
+			name: "review",
+			first: func(rt *fakeRuntime) {
+				rt.script(driver.RoleImplementer, implementationDone)
+				rt.script(driver.RoleReviewer, reviewerBlocked)
+			},
+			failing:   issueNumber,
+			wantStage: "Stage review",
+		},
+		{
+			name:    "review of a Breakdown, with a ticket already done",
+			tickets: ticketsJSON(ticket("a")),
+			first: func(rt *fakeRuntime) {
+				rt.script(driver.RoleImplementer, ticketDone("a"))
+				rt.script(driver.RoleReviewer, reviewerBlocked)
+			},
+			failing:   101,
+			wantStage: "Stage review",
+		},
+		{
+			name: "correction of the review",
+			first: func(rt *fakeRuntime) {
+				rt.script(driver.RoleImplementer, implementationDone, questionAsking("¿Qué devuelve Run?"))
+				rt.script(driver.RoleReviewer, fakeAttempt{report: findingsReport})
+			},
+			between:   answerOpenQuestion,
+			failing:   issueNumber,
+			wantStage: "Stage review",
+		},
+		{
+			name: "pull request",
+			first: func(rt *fakeRuntime) {
+				rt.script(driver.RoleImplementer, implementationDone)
+				rt.script(driver.RolePRWriter, fakeAttempt{report: prWriterBlocked})
+			},
+			failing:   issueNumber,
+			wantStage: "Stage pr",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			env := newPreflightEnv(t)
+			if tt.tickets != "" {
+				writeTickets(t, env, tt.tickets)
+			}
+			tt.first(env.runtime)
+			require.ErrorContains(t, driver.Run(t.Context(), env.opts), tt.wantStage, "the first invocation stops at the Stage")
+			if tt.between != nil {
+				tt.between(t, env)
+			}
+			rt := freshRuntime(env)
+			env.github.commentsErr = map[int]error{tt.failing: errors.New("HTTP 502")}
+
+			err := driver.Run(t.Context(), env.opts)
+
+			require.ErrorContains(t, err, tt.wantStage)
+			require.ErrorContains(t, err, fmt.Sprintf("los comentarios del issue #%d", tt.failing))
+			require.ErrorContains(t, err, "HTTP 502")
+			require.Empty(t, invokedRoles(rt), "invokes no Atomic Agent")
 		})
 	}
 }

@@ -21,6 +21,10 @@ const factoryMark = "<!-- factory:"
 const answersIntro = "Lo que preguntó el **Implementer** y lo que contestó el HumanEngineer, en orden y separado por issue. " +
 	"Una respuesta completa el spec y, si hay una contradicción con el cuerpo del issue, prevalece la respuesta."
 
+// associationsWithPermissions are the associations of the authors whose
+// comments enter a Brief.
+var associationsWithPermissions = []string{AssociationOwner, AssociationMember, AssociationCollaborator}
+
 // answersCache keeps the questions and answers of each issue as this start
 // read them, so every Role works on the same spec and a comment left out is
 // warned about once. The tickets of a Breakdown read it in parallel.
@@ -94,12 +98,15 @@ func (r *run) quoteAnswers(ctx context.Context, issue int, comments []Comment) s
 		body, question := strings.CutPrefix(strings.TrimSpace(c.Body), questionMarker)
 		trusted := c.hasPermissions()
 		started := len(quotes) > 0 || (question && trusted)
-		if !started || strings.HasPrefix(body, factoryMark) {
+		if !started {
 			continue
 		}
 		if !trusted {
-			r.log.WarnContext(ctx, fmt.Sprintf("el comentario de @%s en el issue #%d no entra en el Brief: solo entran los de %s, %s o %s del repo, y quien lo escribió es %s.",
-				c.Author, issue, AssociationOwner, AssociationMember, AssociationCollaborator, c.Association))
+			r.log.WarnContext(ctx, fmt.Sprintf("el comentario de @%s en el issue #%d no entra en el Brief: solo entran los de quien tiene permisos en el repo (%s), y quien lo escribió es %s.",
+				c.Author, issue, strings.Join(associationsWithPermissions, ", "), c.Association))
+			continue
+		}
+		if strings.HasPrefix(body, factoryMark) {
 			continue
 		}
 		title := fmt.Sprintf("Respuesta de @%s:", c.Author)
@@ -113,11 +120,7 @@ func (r *run) quoteAnswers(ctx context.Context, issue int, comments []Comment) s
 
 // hasPermissions says whether the author of c has permissions on the repo.
 func (c Comment) hasPermissions() bool {
-	switch c.Association {
-	case AssociationOwner, AssociationMember, AssociationCollaborator:
-		return true
-	}
-	return false
+	return slices.Contains(associationsWithPermissions, c.Association)
 }
 
 // quote is text as a Markdown quote, so none of its headings passes for a

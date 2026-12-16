@@ -19,7 +19,7 @@ Al retomar, la copia de trabajo de la factory se crea de nuevo desde GitHub. Si 
 
 Pasa cuando falta una decisión que no está en el issue ni en tu repo.
 
-1. Contestá en el issue donde está la pregunta.
+1. Contestá con un comentario en el issue donde está la pregunta.
 2. Cambiá la etiqueta `needs-info` por `ready-for-agent`.
 3. Corré el comando otra vez.
 
