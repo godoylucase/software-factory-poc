@@ -488,6 +488,19 @@ func TestBrief_PromptOfTheReviewer_GoesThroughEveryImplementationDecision(t *tes
 		"cada una termina cubierta en el código o como un **Finding**.")
 }
 
+// The answers of the HumanEngineer are part of the spec, and the subagent of
+// the axis Spec only knows what the Reviewer passes to it.
+func TestBrief_PromptOfTheReviewer_TakesTheAnswersAsPartOfTheSpec(t *testing.T) {
+	t.Parallel()
+
+	role := section(t, reviewerBrief(t), "Role")
+
+	require.Contains(t, role, "el issue como spec, junto con la sección «Preguntas y respuestas» si el **Brief** la trae")
+	require.Contains(t, role, "pasásela completa al subagente del eje Spec", "the subagent does not see the Brief")
+	require.Contains(t, role, "una respuesta prevalece sobre el cuerpo del issue")
+	require.Contains(t, role, "Recorré del mismo modo cada respuesta de la sección «Preguntas y respuestas»")
+}
+
 // The Reviewer waits for the subagents of its skill and delivers a single
 // Report: a turn after a subagent in the background ended in a partial Report
 // or in prose.

@@ -16,6 +16,10 @@ import (
 // Implementer and the answers of the HumanEngineer.
 const answersSection = "Preguntas y respuestas"
 
+// specWithAnswers is how the Brief of the Reviewer says that the answers are
+// part of the spec of the review.
+const specWithAnswers = "el spec del review, junto con la sección «Preguntas y respuestas»"
+
 // questionMarker is the fixed marker of the comment with the questions of the
 // Implementer.
 const questionMarker = "<!-- factory:open-question -->"
@@ -73,6 +77,7 @@ func TestAnswers_TheThreeRolesOfTheResumeGetTheQuestionAndItsAnswer(t *testing.T
 		require.NotContains(t, got, "<!-- factory:", "without the marker")
 		require.Contains(t, section(t, brief, "Falla"), "Ninguna", "a heading of an answer is not a section of the Brief of the %s", role)
 	}
+	require.Contains(t, section(t, onlyBrief(t, rt, driver.RoleReviewer), "Issue padre"), specWithAnswers)
 }
 
 func TestAnswers_TheCorrectionOfTheReviewGetsThem(t *testing.T) {
@@ -171,6 +176,8 @@ func TestAnswers_WithoutQuestionsTheBriefHasNoSection(t *testing.T) {
 		require.NotContains(t, brief, "## "+answersSection, "the Brief of the %s", role)
 		require.NotContains(t, brief, "un comentario cualquiera", "the Brief of the %s", role)
 	}
+	require.NotContains(t, section(t, onlyBrief(t, env.runtime, driver.RoleReviewer), "Issue padre"), answersSection,
+		"the spec does not name a section that is not there")
 }
 
 // answeredBreakdown runs a Breakdown of a and b on env until both ask, and
@@ -282,6 +289,7 @@ func TestAnswers_OfABreakdown(t *testing.T) {
 	for _, role := range []driver.Role{driver.RoleReviewer, driver.RolePRWriter} {
 		requireInOrder(t, section(t, onlyBrief(t, rt, role), answersSection), all...)
 	}
+	require.Contains(t, section(t, onlyBrief(t, rt, driver.RoleReviewer), "Issue padre"), specWithAnswers)
 }
 
 func TestAnswers_TheRunStopsIfItCannotReadTheComments(t *testing.T) {
