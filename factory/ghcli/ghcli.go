@@ -329,9 +329,30 @@ func (c *Client) EditLabels(ctx context.Context, issue int, add, remove []string
 	return err
 }
 
+// comment is a comment as commentsJQ prints it.
 type comment struct {
-	ID   int64  `json:"id"`
-	Body string `json:"body"`
+	ID          int64  `json:"id"`
+	Body        string `json:"body"`
+	Author      string `json:"author"`
+	Association string `json:"association"`
+}
+
+// commentsJQ turns every page of the comments of an issue into one JSON line
+// per comment.
+const commentsJQ = ".[] | {id, body, author: .user.login, association: .author_association}"
+
+// Comments implements driver.GitHub by listing the comments of the issue,
+// every page of them.
+func (c *Client) Comments(ctx context.Context, issue int) ([]driver.Comment, error) {
+	listed, err := c.listComments(ctx, issue)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]driver.Comment, 0, len(listed))
+	for _, cm := range listed {
+		out = append(out, driver.Comment{Author: cm.Author, Association: cm.Association, Body: cm.Body})
+	}
+	return out, nil
 }
 
 // FindComment implements driver.GitHub by listing the comments of the issue.
@@ -341,10 +362,25 @@ func (c *Client) FindComment(ctx context.Context, issue int, marker string) (str
 }
 
 func (c *Client) findComment(ctx context.Context, issue int, marker string) (comment, bool, error) {
-	out, err := c.run(ctx, "", "api", "--paginate", c.issuePath(issue, "comments"), "--jq", ".[] | {id, body}")
+	listed, err := c.listComments(ctx, issue)
 	if err != nil {
 		return comment{}, false, err
 	}
+	for _, cm := range listed {
+		if strings.Contains(cm.Body, marker) {
+			return cm, true, nil
+		}
+	}
+	return comment{}, false, nil
+}
+
+// listComments returns every comment of the issue, from the oldest.
+func (c *Client) listComments(ctx context.Context, issue int) ([]comment, error) {
+	out, err := c.run(ctx, "", "api", "--paginate", c.issuePath(issue, "comments"), "--jq", commentsJQ)
+	if err != nil {
+		return nil, err
+	}
+	var listed []comment
 	scanner := bufio.NewScanner(bytes.NewReader(out))
 	scanner.Buffer(nil, 16<<20)
 	for scanner.Scan() {
@@ -353,16 +389,14 @@ func (c *Client) findComment(ctx context.Context, issue int, marker string) (com
 		}
 		var cm comment
 		if err := json.Unmarshal(scanner.Bytes(), &cm); err != nil {
-			return comment{}, false, fmt.Errorf("gh api comments de #%d: salida ilegible: %w", issue, err)
+			return nil, fmt.Errorf("gh api comments de #%d: salida ilegible: %w", issue, err)
 		}
-		if strings.Contains(cm.Body, marker) {
-			return cm, true, nil
-		}
+		listed = append(listed, cm)
 	}
 	if err := scanner.Err(); err != nil {
-		return comment{}, false, fmt.Errorf("gh api comments de #%d: %w", issue, err)
+		return nil, fmt.Errorf("gh api comments de #%d: %w", issue, err)
 	}
-	return comment{}, false, nil
+	return listed, nil
 }
 
 // UpsertComment implements driver.GitHub: it edits the marked comment with

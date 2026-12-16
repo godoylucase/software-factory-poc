@@ -345,7 +345,7 @@ func (r *run) askTicketQuestions(ctx context.Context, stage Stage, ticket Issue,
 	}
 	r.summary.ticketAsked(ticket.Number, questions)
 	intro := fmt.Sprintf("El **Implementer** tiene preguntas sobre el spec de este ticket (Stage %s, Attempt %d del **Run** del issue #%d). "+
-		"Contestalas, volvé a poner `%s` y corré `make factory ISSUE=%d` para retomar el **Run**.",
+		"Contestalas con un comentario en este issue, volvé a poner `%s` y corré `make factory ISSUE=%d` para retomar el **Run**.",
 		stage, attempt, r.issue.Number, readyLabel, r.issue.Number)
 	if err := r.askQuestions(ctx, stage, attempt, ticket.Number, intro, report); err != nil {
 		return err
@@ -379,6 +379,6 @@ func (r *run) pendingErr(ts *tickets) error {
 	}
 	return withCause(cause, stageStopErr(StageImplementation,
 		fmt.Sprintf("quedan tickets sin hacer y ninguno puede correr: %s; el PR queda en draft y el review no corre", strings.Join(reasons, ", ")),
-		fmt.Sprintf("contestá las preguntas comentadas en los tickets en %s, volveles a poner %s y corré `make factory ISSUE=%d` para retomar el Run",
+		fmt.Sprintf("contestá las preguntas con un comentario en cada ticket en %s, volveles a poner %s y corré `make factory ISSUE=%d` para retomar el Run",
 			needsInfoLabel, readyLabel, r.issue.Number)))
 }

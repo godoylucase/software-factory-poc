@@ -107,8 +107,8 @@ type Link struct {
 // The texts of the next steps, the same as the section «Resume» of the
 // README: a change of a cause changes both together.
 const (
-	nextNeedsInfoDirect    = "contestá la pregunta en el issue, cambiá `needs-info` por `ready-for-agent` y volvé a correr el comando."
-	nextNeedsInfoBreakdown = "contestá las preguntas comentadas en cada sub-issue (si ya hay PR en draft, su sección «Preguntas abiertas» lista esos tickets), volveles a poner `ready-for-agent` y volvé a correr el comando."
+	nextNeedsInfoDirect    = "contestá la pregunta con un comentario en el issue, cambiá `needs-info` por `ready-for-agent` y volvé a correr el comando."
+	nextNeedsInfoBreakdown = "contestá con un comentario las preguntas de cada sub-issue (si ya hay PR en draft, su sección «Preguntas abiertas» lista esos tickets), volveles a poner `ready-for-agent` y volvé a correr el comando."
 	nextContract           = "corré `make factory-doctor`, arreglá lo que falte, llevalo a la base y volvé a correr el comando."
 	nextRuntime            = "corregí la config del Driver (`factory.json` en la raíz del repo cliente: ejecutable, modelo, effort) o el adapter según el error del runtime que trae el mensaje y volvé a correr el comando."
 	nextUnready            = "poné la etiqueta o cerrá el bloqueante y volvé a correr el comando."

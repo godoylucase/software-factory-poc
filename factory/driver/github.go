@@ -27,6 +27,8 @@ type GitHub interface {
 	AddDependency(ctx context.Context, issue, blocker int) error
 	// Comment publishes a new comment on an issue.
 	Comment(ctx context.Context, issue int, body string) error
+	// Comments reads every comment of an issue, from the oldest.
+	Comments(ctx context.Context, issue int) ([]Comment, error)
 	// EditLabels adds and removes labels of an issue.
 	EditLabels(ctx context.Context, issue int, add, remove []string) error
 	// FindComment returns the body of the first comment of an issue that
@@ -78,6 +80,24 @@ type Blocker struct {
 const (
 	StateOpen   = "open"
 	StateClosed = "closed"
+)
+
+// Comment is a comment of an issue as the Driver reads it.
+type Comment struct {
+	// Author is the login of its author.
+	Author string
+	// Association is the relation of its author with the repo, as GitHub
+	// names it: AssociationOwner, AssociationMember, AssociationCollaborator
+	// or any other, for an author without permissions on the repo.
+	Association string
+	Body        string
+}
+
+// The associations of the authors with permissions on the repo.
+const (
+	AssociationOwner        = "OWNER"
+	AssociationMember       = "MEMBER"
+	AssociationCollaborator = "COLLABORATOR"
 )
 
 // SubIssue is a sub-issue as the Driver reads it.

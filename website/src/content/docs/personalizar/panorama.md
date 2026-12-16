@@ -22,7 +22,7 @@ Esta sección cubre cómo se adapta la factory a un repo. Si todavía no la inst
 
 Cada agente arranca sin memoria, en una copia limpia de tu repo. Lo que sabe de tu proyecto sale de tres cosas:
 
-1. **El `Brief`**, el mensaje con el que el `Driver` lo invoca: el ticket, el issue, el intento y la lista de archivos de contexto.
+1. **El `Brief`**, el mensaje con el que el `Driver` lo invoca: el ticket, el issue, las preguntas del `Implementer` con tus respuestas, el intento y la lista de archivos de contexto.
 2. **Los archivos de contexto** (`context_pointers`). El `Brief` los nombra en orden, con `AGENTS.md` siempre primero, y el prompt de cada agente le manda leerlos antes de trabajar.
 3. **`CLAUDE.md`**, que importa `AGENTS.md` con la línea `@AGENTS.md`, para que `claude` lo cargue solo.
 

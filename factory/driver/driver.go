@@ -47,6 +47,8 @@ type run struct {
 	// resume is the number of the Resume of this invocation, 0 for the first
 	// one: its Attempts keep their audit under attemptsDir.
 	resume int
+	// answers are the questions and answers of the issues, for the Briefs.
+	answers answersCache
 }
 
 // attemptsDir is the folder of the audit of the Attempts of this invocation.
