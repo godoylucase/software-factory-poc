@@ -35,6 +35,8 @@ type fakeGitHub struct {
 	// blockedByErr, if set, makes Issue fail as a GitHub that cannot read the
 	// blockers of the issue.
 	blockedByErr error
+	// commentsErr, if set, makes Comments fail for the issues it has.
+	commentsErr map[int]error
 
 	mu     sync.Mutex
 	issues map[int]*fakeIssue
@@ -56,7 +58,7 @@ type fakeGitHub struct {
 
 type fakeIssue struct {
 	issue    driver.Issue
-	comments []string
+	comments []driver.Comment
 	// parent is the issue this one is a sub-issue of; 0 if none.
 	parent    int
 	state     string
@@ -68,6 +70,10 @@ type fakeIssue struct {
 
 // fakeRepo is the repo of the issues of the fake: the one of validConfig.
 const fakeRepo = "owner/repo"
+
+// fakeLogin is the account of the HumanEngineer, the owner of fakeRepo, which
+// is also the one the Driver writes with.
+const fakeLogin = "lucia"
 
 func newFakeGitHub() *fakeGitHub {
 	return &fakeGitHub{
@@ -186,7 +192,8 @@ func (g *fakeGitHub) comments() []string {
 	return g.commentsOf(issueNumber)
 }
 
-// commentsOf returns the comments of the issue number, in order.
+// commentsOf returns the bodies of the comments of the issue number, in
+// order.
 func (g *fakeGitHub) commentsOf(number int) []string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -194,7 +201,25 @@ func (g *fakeGitHub) commentsOf(number int) []string {
 	if !ok {
 		return nil
 	}
-	return slices.Clone(is.comments)
+	return bodies(is.comments)
+}
+
+// bodies returns the bodies of comments, in order.
+func bodies(comments []driver.Comment) []string {
+	out := make([]string, 0, len(comments))
+	for _, c := range comments {
+		out = append(out, c.Body)
+	}
+	return out
+}
+
+// commentAs publishes a comment of author, with association, on the issue
+// number, as a person would on GitHub.
+func (g *fakeGitHub) commentAs(number int, author, association, body string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	is := g.issues[number]
+	is.comments = append(is.comments, driver.Comment{Author: author, Association: association, Body: body})
 }
 
 func (g *fakeGitHub) record(format string, args ...any) {
@@ -325,9 +350,27 @@ func (g *fakeGitHub) Comment(_ context.Context, issue int, body string) error {
 	if err != nil {
 		return err
 	}
-	is.comments = append(is.comments, body)
+	is.comments = append(is.comments, ownComment(body))
 	g.record("comment #%d", issue)
 	return nil
+}
+
+// ownComment is a comment with body of the account of the HumanEngineer.
+func ownComment(body string) driver.Comment {
+	return driver.Comment{Author: fakeLogin, Association: driver.AssociationOwner, Body: body}
+}
+
+func (g *fakeGitHub) Comments(_ context.Context, issue int) ([]driver.Comment, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if err := g.commentsErr[issue]; err != nil {
+		return nil, err
+	}
+	is, err := g.issue(issue)
+	if err != nil {
+		return nil, err
+	}
+	return slices.Clone(is.comments), nil
 }
 
 func (g *fakeGitHub) EditLabels(_ context.Context, issue int, add, remove []string) error {
@@ -361,7 +404,7 @@ func (g *fakeGitHub) FindComment(_ context.Context, issue int, marker string) (s
 		if err != nil {
 			return "", false, err
 		}
-		comments = is.comments
+		comments = bodies(is.comments)
 	}
 	for _, c := range comments {
 		if strings.Contains(c, marker) {
@@ -398,7 +441,13 @@ func (g *fakeGitHub) UpsertComment(_ context.Context, issue int, marker, body st
 		return err
 	}
 	g.record("upsert comment #%d", issue)
-	is.comments = upsert(is.comments, marker, body)
+	for i, c := range is.comments {
+		if strings.Contains(c.Body, marker) {
+			is.comments[i].Body = body
+			return nil
+		}
+	}
+	is.comments = append(is.comments, ownComment(body))
 	return nil
 }
 

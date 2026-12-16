@@ -126,11 +126,11 @@ func implementationEntry(ticket Issue, report implementerReport) ledgerEntry {
 }
 
 // askQuestions comments intro and the open questions of report on the issue
-// number and moves it from ready-for-agent to needs-info.
+// number, with questionMarker, and moves it from ready-for-agent to
+// needs-info.
 func (r *run) askQuestions(ctx context.Context, stage Stage, attempt, number int, intro string, report implementerReport) error {
 	var b strings.Builder
-	b.WriteString(intro)
-	b.WriteString("\n\n")
+	fmt.Fprintf(&b, "%s\n%s\n\n", questionMarker, intro)
 	for _, q := range report.OpenQuestions {
 		fmt.Fprintf(&b, "- **%s**\n", oneLine(q.Question))
 		if c := strings.TrimSpace(q.Context); c != "" {
@@ -151,13 +151,13 @@ func (r *run) askQuestions(ctx context.Context, stage Stage, attempt, number int
 // that stops the Run. The pull request, if there is one, stays in draft.
 func (r *run) askOpenQuestions(ctx context.Context, stage Stage, n int, report implementerReport) error {
 	intro := fmt.Sprintf("El **Implementer** tiene preguntas sobre el spec (Stage %s, Attempt %d). "+
-		"Contestalas, volvé a poner `%s` y corré `make factory ISSUE=%d` para retomar el **Run**.",
+		"Contestalas con un comentario en este issue, volvé a poner `%s` y corré `make factory ISSUE=%d` para retomar el **Run**.",
 		stage, n, readyLabel, r.issue.Number)
 	if err := r.askQuestions(ctx, stage, n, r.issue.Number, intro, report); err != nil {
 		return err
 	}
 	return withCause(ExitOpenQuestion, stopErr(stage, n,
 		fmt.Sprintf("el Implementer devolvió `open_question`: %s", oneLine(report.Summary)),
-		fmt.Sprintf("contestá la pregunta comentada en el issue #%d, que pasó a %s, volvé a ponerle %s y corré `make factory ISSUE=%d` para retomar el Run",
+		fmt.Sprintf("contestá la pregunta con un comentario en el issue #%d, que pasó a %s, volvé a ponerle %s y corré `make factory ISSUE=%d` para retomar el Run",
 			r.issue.Number, needsInfoLabel, readyLabel, r.issue.Number)))
 }

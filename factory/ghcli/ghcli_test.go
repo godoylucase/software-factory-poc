@@ -408,8 +408,53 @@ func TestClient_FindComment(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, "<!-- run-summary -->\nviejo", body)
 	require.Equal(t, []ghCall{{args: []string{
-		"api", "--paginate", "repos/owner/repo/issues/42/comments", "--jq", ".[] | {id, body}",
+		"api", "--paginate", "repos/owner/repo/issues/42/comments",
+		"--jq", ".[] | {id, body, author: .user.login, association: .author_association}",
 	}}}, f.calls(t))
+}
+
+// gh prints the comments of every page one after the other, one per line.
+func TestClient_Comments(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.respond(t, 1, `{"id":11,"body":"una pregunta\ncon dos líneas","author":"lucia","association":"OWNER"}
+{"id":12,"body":"una respuesta","author":"ana","association":"COLLABORATOR"}
+
+{"id":13,"body":"de la segunda página","author":"otro","association":"NONE"}
+`)
+
+	got, err := newClient(f).Comments(t.Context(), 42)
+
+	require.NoError(t, err)
+	require.Equal(t, []driver.Comment{
+		{Author: "lucia", Association: driver.AssociationOwner, Body: "una pregunta\ncon dos líneas"},
+		{Author: "ana", Association: driver.AssociationCollaborator, Body: "una respuesta"},
+		{Author: "otro", Association: "NONE", Body: "de la segunda página"},
+	}, got)
+	require.Equal(t, []ghCall{{args: []string{
+		"api", "--paginate", "repos/owner/repo/issues/42/comments",
+		"--jq", ".[] | {id, body, author: .user.login, association: .author_association}",
+	}}}, f.calls(t))
+}
+
+func TestClient_Comments_None(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+
+	got, err := newClient(f).Comments(t.Context(), 42)
+
+	require.NoError(t, err)
+	require.Empty(t, got)
+}
+
+func TestClient_Comments_UnreadableOutput(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.respond(t, 1, "not json\n")
+
+	_, err := newClient(f).Comments(t.Context(), 42)
+
+	require.ErrorContains(t, err, "ilegible")
 }
 
 func TestClient_FindComment_None(t *testing.T) {
@@ -561,6 +606,7 @@ func TestClient_MapsAFailingGhToAnError(t *testing.T) {
 	}{
 		{"Issue", func(ctx context.Context, c *ghcli.Client) error { _, err := c.Issue(ctx, 42); return err }},
 		{"Comment", func(ctx context.Context, c *ghcli.Client) error { return c.Comment(ctx, 42, "x") }},
+		{"Comments", func(ctx context.Context, c *ghcli.Client) error { _, err := c.Comments(ctx, 42); return err }},
 		{"EditLabels", func(ctx context.Context, c *ghcli.Client) error {
 			return c.EditLabels(ctx, 42, []string{"a"}, nil)
 		}},

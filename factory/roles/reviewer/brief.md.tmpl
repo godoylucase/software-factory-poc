@@ -16,7 +16,11 @@
 ## Issue padre
 
 {{if .Direct}}#{{.Ticket.Number}}: es un **Direct Run**, así que el ticket es el propio issue padre y es el spec del review.{{else}}#{{.Parent.Number}}: el **Run** tiene **Breakdown** y sus tickets ya están integrados, así que se revisa contra el propio issue padre, que es el ticket de arriba y el spec del review.{{end}}
+{{if .Answers}}
+## Preguntas y respuestas
 
+{{.Answers}}
+{{end}}
 ## Punto fijo
 
 `{{.FixedPoint}}`: el merge-base de la rama del **Run** con `{{.BaseRef}}`, calculado por el **Driver** después de `git fetch`. Revisá los cambios desde ese commit hasta `HEAD`.

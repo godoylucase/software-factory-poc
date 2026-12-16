@@ -83,7 +83,7 @@ Para cambiar la factory en sí, los targets de calidad (`make check`, `make fmt`
 
 El mensaje dice la causa, el **Stage**, el **Attempt** y qué hacer, y queda también en `.factory/issue-<n>/driver.log`. Los casos más comunes:
 
-- **Pregunta abierta** (`needs-info`): el **Implementer** dejó la pregunta en el issue o en el sub-issue. Contestala, volvé a poner `ready-for-agent` y corré `make factory ISSUE=<n>` otra vez.
+- **Pregunta abierta** (`needs-info`): el **Implementer** dejó la pregunta en el issue o en el sub-issue. Contestala con un comentario ahí mismo, volvé a poner `ready-for-agent` y corré `make factory ISSUE=<n>` otra vez ([qué comentarios leen los agentes](#preguntas-y-respuestas)).
 - **El contrato del cliente no se cumple**: `make factory-doctor`, arreglar, llevar el arreglo a la base y volver a correr.
 - **Gate agotado u otra causa**: revisar el worktree y la auditoría en `.factory/issue-<n>/`, destrabar y volver a correr. Lo ya hecho no se repite.
 
@@ -134,7 +134,7 @@ Todo lo que el **Driver** informa sale por un único logger (`log/slog`, formato
 
 - Con nivel `INFO`: el preflight en verde, el PR listo, cada ticket que arranca en un **Run** con **Breakdown**, y el comienzo y el final de cada **Attempt**. Las dos líneas de un **Attempt** llevan su **Stage**, su **Role**, su ticket (el propio issue en un **Direct Run** y en los **Stages** de review y PR), su número y su **Resume**, y la del final suma su resultado (`outcome`) y, si falló, su causa (`cause`) y, si la causa es el **Gate**, `target=factory-gate`. Un **Attempt** cortado antes de tener resultado, por ejemplo porque se canceló el **Run**, termina con `outcome=error` y el error.
 - Con nivel `INFO`, también el comienzo (`empieza el Gate`) y el final (`termina el Gate`) de cada **Gate** del ticket: el de cada **Attempt**, el que corre después del merge de un ticket y el final del PR. Llevan los mismos atributos que las líneas del **Attempt**: **Stage**, **Role**, ticket, número de **Attempt** y **Resume**. El **Gate** después del merge y el final no son de un **Attempt**, así que llevan `attempt=0`: el primero, `stage=integration`, `role=implementer` y el ticket mergeado; el final, `stage=pr`, `role=pr_writer` y el issue. La línea del final suma el resultado: `outcome=ok`, `outcome=failed` con `target=factory-gate` si quedó en rojo, o `outcome=error` y el error si no se pudo correr. Entre las dos líneas, el **Atomic Agent** ya devolvió su **Report** y lo que corre es el **Gate**. El preflight tiene sus propias líneas.
-- Con nivel `WARN`: cada aviso que entra en el [**Run Summary**](#run-summary) el aviso de un **Run Summary** que no se pudo publicar y cada aviso del contrato del cliente en el preflight.
+- Con nivel `WARN`: cada aviso que entra en el [**Run Summary**](#run-summary), el aviso de un **Run Summary** que no se pudo publicar, cada comentario de un autor sin permisos que [no entra en el **Brief**](#preguntas-y-respuestas) y cada aviso del contrato del cliente en el preflight.
 - Con nivel `ERROR`: la causa por la que frena el **Run**, incluida una falla del preflight.
 
 Los errores anteriores a conocer el issue (argumentos inválidos o el [guard de un **Run** dentro de otro](#un-run-no-lanza-otro)) van solo a la terminal, sin formato de log, y no crean ningún archivo.
@@ -550,8 +550,8 @@ Cómo retomar según la causa del freno:
 
 - Falla `runtime` que frena sin reintentar: corregí la config del **Driver** (`factory.json` en la raíz del repo cliente: ejecutable, modelo, effort) o el adapter según el error del runtime que trae el mensaje y volvé a correr el comando.
 - **Gate** agotado, `blocked`, timeout, **Report** fuera de schema, `runtime` agotado, `conflict` agotado o efecto lateral prohibido: revisá el worktree y la auditoría que dejó el **Run**, destrabá la causa y volvé a correr el comando. Los tickets ya hechos no se repiten.
-- `open_question` en un **Direct Run** o en las correcciones del review: contestá la pregunta en el issue, cambiá `needs-info` por `ready-for-agent` y volvé a correr el comando. Tras un freno en las correcciones, el **Resume** corrige los **Findings** ya publicados en el PR sin volver a invocar al **Reviewer**, salvo que hayas subido un commit a la rama.
-- Tickets en `needs-info`: contestá las preguntas comentadas en cada sub-issue (si ya hay PR en draft, su sección «Preguntas abiertas» lista esos tickets), volveles a poner `ready-for-agent` y volvé a correr el comando. El **Run** retoma desde los tickets que faltan.
+- `open_question` en un **Direct Run** o en las correcciones del review: contestá la pregunta en el issue, cambiá `needs-info` por `ready-for-agent` y volvé a correr el comando. La respuesta va en un comentario, que llega al [**Brief**](#preguntas-y-respuestas). Tras un freno en las correcciones, el **Resume** corrige los **Findings** ya publicados en el PR sin volver a invocar al **Reviewer**, salvo que hayas subido un commit a la rama.
+- Tickets en `needs-info`: contestá las preguntas comentadas en cada sub-issue (si ya hay PR en draft, su sección «Preguntas abiertas» lista esos tickets), volveles a poner `ready-for-agent` y volvé a correr el comando. Cada respuesta va en un comentario del mismo sub-issue, que llega al [**Brief**](#preguntas-y-respuestas). El **Run** retoma desde los tickets que faltan.
 - Ticket sin `ready-for-agent` o bloqueado por un issue de afuera del **Run**: poné la etiqueta o cerrá el bloqueante y volvé a correr el comando.
 - Preflight frenado porque el issue del **Run** está bloqueado por un issue abierto: cerrá cada bloqueante que lista el mensaje, o sacá la dependencia en GitHub, y volvé a correr el comando. El chequeo es el mismo en cada arranque, sin caso especial para un **Resume**.
 - Preflight frenado porque la base no cumple el [Contrato del cliente](#contrato-del-cliente): corré `make factory-doctor`, arreglá lo que falte, llevalo a la base y volvé a correr el comando.
@@ -560,6 +560,24 @@ Cómo retomar según la causa del freno:
 - Publicación cortada: volvé a correr el comando desde el mismo checkout, con `tickets.json` en su lugar. Si lo borraste, restauralo o volvé a correr `/to-tickets <n>` con los mismos `id`: sin él, el **Driver** frena si ya hay sub-issues publicados, y si no llegó a crear ninguno corre el issue como **Direct Run**.
 
 Un **Resume** funciona igual con `.factory/` borrada, salvo una publicación cortada, que necesita `tickets.json`: fuera de eso, el **Driver** nunca la lee para decidir.
+
+### Preguntas y respuestas
+
+Una `open_question` se contesta con un comentario en el issue donde quedó la pregunta: el del **Run**, o el sub-issue del ticket. No hace falta editar el cuerpo. El **Brief** lleva las preguntas y las respuestas en una sección «Preguntas y respuestas», que solo aparece si hay alguna y que dice que una respuesta completa el spec y prevalece si contradice el cuerpo.
+
+**Qué comentarios entran.** El comentario del **Driver** con las preguntas empieza con el marcador `<!-- factory:open-question -->`. Desde el primero con ese marcador entran, en orden, todas las preguntas y todo comentario posterior que no empiece con un marcador de la factory. Lo comentado antes de la primera pregunta no entra, y el [**Run Summary**](#run-summary) tampoco. Las preguntas que publicó un **Driver** anterior, sin el marcador, no se reconocen.
+
+**De quién.** Solo los de un autor con permisos en el repo: los que GitHub informa como `OWNER`, `MEMBER` o `COLLABORATOR`. Cualquier otro comentario posterior a la primera pregunta se omite, con un aviso `WARN` en el [log](#log) que nombra a su autor.
+
+**Qué recibe cada Role:**
+
+| Quién | Qué recibe |
+| --- | --- |
+| Los tres **Roles** en un **Direct Run** | Lo del issue. |
+| El **Implementer** de un ticket, en su implementación y en su integración | Lo del ticket y lo del issue padre, nunca lo de otro ticket. |
+| El **Reviewer**, el **PR Writer** y el **Implementer** de las correcciones del review, con **Breakdown** | Lo del issue padre y lo de todos sus tickets, separado por issue. |
+
+El **Driver** lee los comentarios de cada issue una vez por arranque: una respuesta que llega con el **Run** en curso puede no entrar hasta el próximo **Resume**. Si no los puede leer, el **Run** frena antes de invocar al **Atomic Agent**; volvé a correr el comando.
 
 ## Run Summary
 
