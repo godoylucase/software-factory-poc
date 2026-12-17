@@ -445,7 +445,7 @@ const (
 func (env *preflightEnv) setSingleAgentMaxLines(t *testing.T, maxLines int) {
 	t.Helper()
 	env.opts.ConfigPath = writeConfig(t, configWith(env.runtimeExe,
-		fmt.Sprintf(`"concurrency": {"implementers": 1}, "review": {"single_agent_max_lines": %d}, `, maxLines)))
+		serialImplementers+fmt.Sprintf(`"review": {"single_agent_max_lines": %d}, `, maxLines)))
 }
 
 // requireReviewMode checks that the section «Modo de review» of brief says

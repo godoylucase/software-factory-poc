@@ -120,11 +120,15 @@ func (env *preflightEnv) withCodex(t *testing.T) string {
 	return writeConfig(t, content)
 }
 
+// serialImplementers is the config fragment that runs the tickets of a
+// Breakdown in series: one Implementer at a time.
+const serialImplementers = `"concurrency": {"implementers": 1}, `
+
 // writeConfig writes a valid config whose claude runtime is runtime, with
-// the tickets of a Breakdown in series: one Implementer at a time.
+// the tickets of a Breakdown in series.
 func (env *preflightEnv) writeConfig(t *testing.T, runtime string) string {
 	t.Helper()
-	return writeConfig(t, configWith(runtime, `"concurrency": {"implementers": 1}, `))
+	return writeConfig(t, configWith(runtime, serialImplementers))
 }
 
 // setConcurrency rewrites the config of env with n Implementers in
@@ -139,12 +143,13 @@ func (env *preflightEnv) setConcurrency(t *testing.T, n int) {
 }
 
 // configWith is validConfig with runtime as the executable of claude and
-// concurrency before the attempts. runtime is also the executable of gh: the
-// preflight only looks it up, since the tests hand it the fake GitHub.
-func configWith(runtime, concurrency string) string {
+// extra, the fields of the config that go before the attempts. runtime is
+// also the executable of gh: the preflight only looks it up, since the tests
+// hand it the fake GitHub.
+func configWith(runtime, extra string) string {
 	content := strings.Replace(validConfig, `"executable": "claude"`, `"executable": "`+runtime+`"`, 1)
 	content = strings.Replace(content, `"executable": "gh"`, `"executable": "`+runtime+`"`, 1)
-	return strings.Replace(content, `"attempts":`, concurrency+`"attempts":`, 1)
+	return strings.Replace(content, `"attempts":`, extra+`"attempts":`, 1)
 }
 
 func TestPreflight_RejectsTheIssue(t *testing.T) {
