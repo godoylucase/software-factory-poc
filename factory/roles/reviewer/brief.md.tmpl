@@ -25,6 +25,12 @@
 
 `{{.FixedPoint}}`: el merge-base de la rama del **Run** con `{{.BaseRef}}`, calculado por el **Driver** después de `git fetch`. Revisá los cambios desde ese commit hasta `HEAD`.
 
+## Modo de review
+
+- Modo: `{{.ReviewMode}}`.
+- Líneas cambiadas desde el punto fijo: {{.Diff.Lines}} (agregadas más borradas según `git diff --numstat`; un archivo binario no suma).
+- Archivos del diff: {{.Diff.Files}}.
+
 ## Falla
 
 {{if .Failure}}{{.Failure}}{{else}}Ninguna: es el primer **Attempt**.{{end}}

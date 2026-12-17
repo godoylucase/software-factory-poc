@@ -23,6 +23,12 @@ type briefData struct {
 	// BaseRef is the remote-tracking ref of the base branch of the Run, the
 	// one the fixed point is computed against.
 	BaseRef string
+	// Diff is the size of the diff since the fixed point; only the Reviewer
+	// gets it.
+	Diff diffSize
+	// ReviewMode is how the Reviewer reviews Diff; empty for the other
+	// Roles.
+	ReviewMode reviewMode
 	// BehaviorChanges are the Behavior-Change: trailers of the commits of
 	// the Run; only the PR Writer gets them.
 	BehaviorChanges []string

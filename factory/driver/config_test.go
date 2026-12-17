@@ -126,6 +126,32 @@ func TestLoadConfig_ReadsTheBaseBranchAndTheContextPointers(t *testing.T) {
 	require.Equal(t, []string{"AGENTS.md", "docs/STYLE.md", "GLOSSARY-MAP.md"}, cfg.ContextPointers)
 }
 
+func TestLoadConfig_SingleAgentMaxLinesOfTheReview(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		review string
+		want   int
+	}{
+		{name: "defaults to 400 when the config leaves it out", want: 400},
+		{name: "defaults to 400 when review leaves it out", review: `"review": {}, `, want: 400},
+		{name: "reads the configured value", review: `"review": {"single_agent_max_lines": 120}, `, want: 120},
+		{name: "reads zero, always two axes", review: `"review": {"single_agent_max_lines": 0}, `, want: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			content := strings.Replace(validConfig, `"attempts":`, tt.review+`"attempts":`, 1)
+			cfg, err := driver.LoadConfig(writeConfig(t, content))
+			require.NoError(t, err)
+
+			require.Equal(t, tt.want, cfg.Review.SingleAgentMaxLines)
+		})
+	}
+}
+
 func TestLoadConfig_ReadsTheAttemptsOfTheIntegration(t *testing.T) {
 	t.Parallel()
 
@@ -154,6 +180,8 @@ func TestLoadConfig_AcceptsTheCompletedTemplate(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, "owner/name", cfg.GitHub.Repo)
+	require.Contains(t, string(content), `"single_agent_max_lines": 400`, "the template carries the key explicitly")
+	require.Equal(t, 400, cfg.Review.SingleAgentMaxLines)
 }
 
 func TestLoadConfig_RejectsInvalidConfig(t *testing.T) {
@@ -180,6 +208,11 @@ func TestLoadConfig_RejectsInvalidConfig(t *testing.T) {
 	withConcurrency := func(concurrency string) string {
 		return `{"github": ` + okGitHub + `, "runtimes": ` + okRuntimes + `, ` + roles(okRole) +
 			`, "concurrency": ` + concurrency + `, "attempts": ` + okAttempts + `, "gate": ` + okGate + `}`
+	}
+
+	withReview := func(review string) string {
+		return `{"github": ` + okGitHub + `, "runtimes": ` + okRuntimes + `, ` + roles(okRole) +
+			`, "review": ` + review + `, "attempts": ` + okAttempts + `, "gate": ` + okGate + `}`
 	}
 
 	withPointers := func(pointers string) string {
@@ -211,6 +244,10 @@ func TestLoadConfig_RejectsInvalidConfig(t *testing.T) {
 		{"negative implementers", withConcurrency(`{"implementers": -2}`), "concurrency.implementers"},
 		{"implementers that are not a number", withConcurrency(`{"implementers": "3"}`), "implementers"},
 		{"unknown field in concurrency", withConcurrency(`{"reviewers": 2}`), "reviewers"},
+		{"negative single agent max lines", withReview(`{"single_agent_max_lines": -1}`), "review.single_agent_max_lines"},
+		{"single agent max lines that is not an integer", withReview(`{"single_agent_max_lines": 1.5}`), "single_agent_max_lines"},
+		{"single agent max lines that is not a number", withReview(`{"single_agent_max_lines": "400"}`), "single_agent_max_lines"},
+		{"unknown field in review", withReview(`{"axes": 2}`), "axes"},
 		{"zero integration attempts", build(okGitHub, okRuntimes, roles(okRole), `{"integration": 0}`, okGate), "attempts.integration"},
 		{"negative integration attempts", build(okGitHub, okRuntimes, roles(okRole), `{"integration": -1}`, okGate), "attempts.integration"},
 		{"negative attempts", build(okGitHub, okRuntimes, roles(okRole), `{"review": -1}`, okGate), "attempts.review"},
