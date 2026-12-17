@@ -111,6 +111,9 @@ func TestRuntime_Invoke_TranslatesAnInvocationThatEdits(t *testing.T) {
 				"-p",
 				"--output-format", "stream-json", "--verbose",
 				"--no-session-persistence",
+				"--strict-mcp-config",
+				"--setting-sources", "project",
+				"--plugin-dir", pluginInstallPath,
 				"--model", "claude-opus-5-5",
 				"--effort", "medium",
 				"--json-schema", schema,
@@ -154,6 +157,9 @@ func TestRuntime_Invoke_AnInvocationThatDoesNotEditRunsMakeButCannotEditFiles(t 
 				"-p",
 				"--output-format", "stream-json", "--verbose",
 				"--no-session-persistence",
+				"--strict-mcp-config",
+				"--setting-sources", "project",
+				"--plugin-dir", pluginInstallPath,
 				"--model", "claude-sonnet-5-5",
 				"--effort", "high",
 				"--json-schema", schema,
@@ -169,6 +175,140 @@ func TestRuntime_Invoke_AnInvocationThatDoesNotEditRunsMakeButCannotEditFiles(t 
 			}, f.args(t))
 		})
 	}
+}
+
+// flagValue returns the value that follows flag in args, and whether flag is
+// there.
+func flagValue(args []string, flag string) (string, bool) {
+	i := slices.Index(args, flag)
+	if i < 0 || i+1 >= len(args) {
+		return "", i >= 0
+	}
+	return args[i+1], true
+}
+
+func TestRuntime_Invoke_ListsThePluginsInTheWorktree(t *testing.T) {
+	t.Parallel()
+	f := newFakeClaude(t)
+	f.respond(t, successOutput)
+	inv := invocation(t, driver.RoleImplementer)
+
+	_, err := newRuntime(f).Invoke(t.Context(), inv)
+
+	require.NoError(t, err)
+	worktree, err := filepath.EvalSymlinks(inv.Worktree)
+	require.NoError(t, err)
+	require.Equal(t, worktree, f.pluginCwd(t), "the plugins of the scopes of the project count")
+}
+
+func TestRuntime_Invoke_PassesThePluginDirOfTheEnabledPlugin(t *testing.T) {
+	t.Parallel()
+	tested := claudecli.TestedPluginVersion
+	tests := []struct {
+		name    string
+		plugins string
+		want    string
+	}{
+		{
+			name: "the only enabled entry",
+			plugins: `[{"id":"other@market","version":"1.0.0","enabled":true,"installPath":"/other"},` +
+				`{"id":"mattpocock-skills@mattpocock","version":"1.0.0","scope":"project","enabled":false,"installPath":"/disabled"},` +
+				`{"id":"mattpocock-skills@mattpocock","version":"2.0.0","scope":"user","enabled":true,"installPath":"/enabled"}]`,
+			want: "/enabled",
+		},
+		{
+			name: "the tested version among two enabled entries",
+			plugins: `[{"id":"mattpocock-skills@mattpocock","version":"2.0.0","scope":"project","enabled":true,"installPath":"/newer"},` +
+				`{"id":"mattpocock-skills@mattpocock","version":"` + tested + `","scope":"user","enabled":true,"installPath":"/tested"}]`,
+			want: "/tested",
+		},
+		{
+			name: "the first of two enabled entries without the tested version",
+			plugins: `[{"id":"mattpocock-skills@mattpocock","version":"2.0.0","scope":"project","enabled":true,"installPath":"/first"},` +
+				`{"id":"mattpocock-skills@mattpocock","version":"3.0.0","scope":"user","enabled":true,"installPath":"/second"}]`,
+			want: "/first",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeClaude(t)
+			f.plugins(t, tt.plugins)
+			f.respond(t, successOutput)
+
+			_, err := newRuntime(f).Invoke(t.Context(), invocation(t, driver.RoleImplementer))
+
+			require.NoError(t, err)
+			got, ok := flagValue(f.args(t), "--plugin-dir")
+			require.True(t, ok, "claude receives the plugin explicitly")
+			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestRuntime_Invoke_StopsWithoutAnEnabledPlugin(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		plugins string
+		// fails makes `plugin list --json` exit with 1.
+		fails   bool
+		wantMsg string
+	}{
+		{name: "not installed", plugins: `[{"id":"other@market","version":"1.0.0","enabled":true,"installPath":"/other"}]`, wantMsg: "mattpocock-skills"},
+		{name: "disabled", plugins: `[{"id":"mattpocock-skills@mattpocock","version":"1.3.1","enabled":false,"installPath":"/p"}]`, wantMsg: "mattpocock-skills"},
+		{name: "an unreadable list", plugins: `no es json`, wantMsg: "plugins"},
+		{name: "a failing claude", fails: true, wantMsg: "unknown command plugin"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeClaude(t)
+			f.plugins(t, tt.plugins)
+			if tt.fails {
+				f.failPlugins(t, 1, "unknown command plugin")
+			}
+			f.respond(t, successOutput)
+
+			res, err := newRuntime(f).Invoke(t.Context(), invocation(t, driver.RoleImplementer))
+
+			require.ErrorContains(t, err, tt.wantMsg)
+			_, retry := errors.AsType[*driver.RetryableError](err)
+			require.False(t, retry, "every Attempt would repeat it")
+			require.Equal(t, driver.Response{}, res)
+			require.False(t, f.called(), "claude does not run the Atomic Agent without the plugin")
+		})
+	}
+}
+
+func TestRuntime_Invoke_PassesTheMCPConfigOfTheWorktree(t *testing.T) {
+	t.Parallel()
+	f := newFakeClaude(t)
+	f.respond(t, successOutput)
+	inv := invocation(t, driver.RoleImplementer)
+	mcp := filepath.Join(inv.Worktree, ".mcp.json")
+	require.NoError(t, os.WriteFile(mcp, []byte(`{"mcpServers":{}}`), 0o600))
+
+	_, err := newRuntime(f).Invoke(t.Context(), inv)
+
+	require.NoError(t, err)
+	got, ok := flagValue(f.args(t), "--mcp-config")
+	require.True(t, ok, "the MCP servers of the client reach the Atomic Agent")
+	require.True(t, filepath.IsAbs(got), "an absolute path: %s", got)
+	require.Equal(t, mcp, got)
+	require.Contains(t, f.args(t), "--strict-mcp-config", "only the MCP servers of the client")
+}
+
+func TestRuntime_Invoke_WithoutMCPConfigTheAgentRunsWithoutMCP(t *testing.T) {
+	t.Parallel()
+	f := newFakeClaude(t)
+	f.respond(t, successOutput)
+
+	_, err := newRuntime(f).Invoke(t.Context(), invocation(t, driver.RoleImplementer))
+
+	require.NoError(t, err)
+	require.NotContains(t, f.args(t), "--mcp-config")
+	require.Contains(t, f.args(t), "--strict-mcp-config", "not even the MCP servers of the user")
 }
 
 func TestRuntime_Invoke_ReadsTheReportAndTheTokens(t *testing.T) {
