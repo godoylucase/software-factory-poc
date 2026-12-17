@@ -257,6 +257,7 @@ func TestRuntime_Invoke_StopsWithoutAnEnabledPlugin(t *testing.T) {
 	}{
 		{name: "not installed", plugins: `[{"id":"other@market","version":"1.0.0","enabled":true,"installPath":"/other"}]`, wantMsg: "mattpocock-skills"},
 		{name: "disabled", plugins: `[{"id":"mattpocock-skills@mattpocock","version":"1.3.1","enabled":false,"installPath":"/p"}]`, wantMsg: "mattpocock-skills"},
+		{name: "enabled without installPath", plugins: `[{"id":"mattpocock-skills@mattpocock","version":"1.3.1","enabled":true}]`, wantMsg: "installPath"},
 		{name: "an unreadable list", plugins: `no es json`, wantMsg: "plugins"},
 		{name: "a failing claude", fails: true, wantMsg: "unknown command plugin"},
 	}
@@ -283,20 +284,40 @@ func TestRuntime_Invoke_StopsWithoutAnEnabledPlugin(t *testing.T) {
 
 func TestRuntime_Invoke_PassesTheMCPConfigOfTheWorktree(t *testing.T) {
 	t.Parallel()
-	f := newFakeClaude(t)
-	f.respond(t, successOutput)
-	inv := invocation(t, driver.RoleImplementer)
-	mcp := filepath.Join(inv.Worktree, ".mcp.json")
-	require.NoError(t, os.WriteFile(mcp, []byte(`{"mcpServers":{}}`), 0o600))
+	tests := []struct {
+		name string
+		// relative makes the Worktree relative to the working directory of the
+		// test.
+		relative bool
+	}{
+		{name: "an absolute worktree"},
+		{name: "a relative worktree", relative: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeClaude(t)
+			f.respond(t, successOutput)
+			inv := invocation(t, driver.RoleImplementer)
+			mcp := filepath.Join(inv.Worktree, claudecli.MCPConfigFile)
+			require.NoError(t, os.WriteFile(mcp, []byte(`{"mcpServers":{}}`), 0o600))
+			if tt.relative {
+				wd, err := os.Getwd()
+				require.NoError(t, err)
+				inv.Worktree, err = filepath.Rel(wd, inv.Worktree)
+				require.NoError(t, err)
+				require.False(t, filepath.IsAbs(inv.Worktree))
+			}
 
-	_, err := newRuntime(f).Invoke(t.Context(), inv)
+			_, err := newRuntime(f).Invoke(t.Context(), inv)
 
-	require.NoError(t, err)
-	got, ok := flagValue(f.args(t), "--mcp-config")
-	require.True(t, ok, "the MCP servers of the client reach the Atomic Agent")
-	require.True(t, filepath.IsAbs(got), "an absolute path: %s", got)
-	require.Equal(t, mcp, got)
-	require.Contains(t, f.args(t), "--strict-mcp-config", "only the MCP servers of the client")
+			require.NoError(t, err)
+			got, ok := flagValue(f.args(t), "--mcp-config")
+			require.True(t, ok, "the MCP servers of the client reach the Atomic Agent")
+			require.Equal(t, mcp, got, "the absolute path of the .mcp.json of the worktree")
+			require.Contains(t, f.args(t), "--strict-mcp-config", "only the MCP servers of the client")
+		})
+	}
 }
 
 func TestRuntime_Invoke_WithoutMCPConfigTheAgentRunsWithoutMCP(t *testing.T) {

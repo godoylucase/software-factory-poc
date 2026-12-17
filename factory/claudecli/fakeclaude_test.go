@@ -18,9 +18,9 @@ import (
 // `plugin list --json`, it records its working directory in plugincwd, writes
 // plugins and pluginserr (on stderr) and exits with the code in pluginsexit
 // (0 if absent), without touching the files of any other invocation.
-// Otherwise it records its
-// arguments (NUL-separated) in args, its standard input in stdin, its working
-// directory in cwd and its PID in pid. It writes first if it exists. If await
+// Otherwise it records its arguments (NUL-separated) in args, its standard
+// input in stdin, its working directory in cwd and its PID in pid. It writes
+// first if it exists. If await
 // exists, it waits up to 10 seconds for go to exist, and exits with 1 without
 // writing anything else if it does not. If hang exists, it starts a child that
 // sleeps, records the PID of the child in childpid and its process group in

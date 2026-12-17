@@ -86,13 +86,19 @@ func (s pluginState) problem() (driver.Problem, bool) {
 			Requirement: fmt.Sprintf("el plugin `%s` está desactivado en claude: los Roles invocan sus skills por nombre", pluginName),
 			Fix:         fmt.Sprintf("activalo con `claude plugin enable %s`", pluginID),
 		}, true
+	case s.active().InstallPath == "":
+		return driver.Problem{
+			Requirement: fmt.Sprintf("claude no dice dónde está instalado el plugin `%s` (`installPath` en `claude plugin list --json`): los Atomic Agents no pueden cargar sus skills", pluginName),
+			Fix: fmt.Sprintf("actualizá claude a una versión que informe `installPath`, o reinstalá el plugin con `claude plugin uninstall %s` y `claude plugin install %s`",
+				pluginID, pluginID),
+		}, true
 	}
 	return driver.Problem{}, false
 }
 
 // Check implements driver.Runtime: it checks what claude needs for the Roles
 // of the factory in the repo dir: the plugin mattpocock-skills, installed and
-// enabled, and the .mcp.json of dir, if there is one. It reads `claude plugin
+// enabled with an installPath, and the .mcp.json of dir, if there is one. It reads `claude plugin
 // list --json` in dir, so the plugins of the scopes of the project count. A
 // version other than TestedPluginVersion is only a warning.
 func (r *Runtime) Check(ctx context.Context, dir string) driver.Checkup {

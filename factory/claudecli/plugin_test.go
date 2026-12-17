@@ -38,7 +38,18 @@ func TestRuntime_Check(t *testing.T) {
 		{
 			name: "activo en la versión probada y desactivado en otro scope",
 			list: `[{"id":"mattpocock-skills@mattpocock","version":"1.0.0","scope":"project","enabled":false},` +
-				`{"id":"mattpocock-skills@mattpocock","version":"` + claudecli.TestedPluginVersion + `","scope":"user","enabled":true}]`,
+				`{"id":"mattpocock-skills@mattpocock","version":"` + claudecli.TestedPluginVersion + `","scope":"user","enabled":true,"installPath":"/p"}]`,
+		},
+		{
+			name:        "activo sin installPath",
+			list:        `[{"id":"mattpocock-skills@mattpocock","version":"` + claudecli.TestedPluginVersion + `","scope":"user","enabled":true}]`,
+			wantProblem: "installPath",
+		},
+		{
+			name: "activo en la versión probada sin installPath y en otra con installPath",
+			list: `[{"id":"mattpocock-skills@mattpocock","version":"2.0.0","scope":"project","enabled":true,"installPath":"/newer"},` +
+				`{"id":"mattpocock-skills@mattpocock","version":"` + claudecli.TestedPluginVersion + `","scope":"user","enabled":true,"installPath":""}]`,
+			wantProblem: "installPath",
 		},
 		{
 			name:        "activo en otra versión",
@@ -140,7 +151,7 @@ func TestRuntime_Check_MCPConfig(t *testing.T) {
 			f := newFakeClaude(t)
 			dir := t.TempDir()
 			if tt.mcp != "" {
-				require.NoError(t, os.WriteFile(filepath.Join(dir, ".mcp.json"), []byte(tt.mcp), 0o600))
+				require.NoError(t, os.WriteFile(filepath.Join(dir, claudecli.MCPConfigFile), []byte(tt.mcp), 0o600))
 			}
 
 			got := newRuntime(f).Check(t.Context(), dir)
@@ -163,7 +174,7 @@ func TestRuntime_Check_ReportsTheMCPConfigBesidesThePlugin(t *testing.T) {
 	f := newFakeClaude(t)
 	f.plugins(t, `[]`)
 	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, ".mcp.json"), []byte(`no`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, claudecli.MCPConfigFile), []byte(`no`), 0o600))
 
 	got := newRuntime(f).Check(t.Context(), dir)
 
