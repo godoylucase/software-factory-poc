@@ -32,6 +32,9 @@ La configuración vive en `factory.json`, en la raíz de tu repo. `make factory-
   "concurrency": {
     "implementers": 3
   },
+  "review": {
+    "single_agent_max_lines": 400
+  },
   "attempts": {
     "implementation": 2,
     "integration": 2,
@@ -55,6 +58,7 @@ La configuración vive en `factory.json`, en la raíz de tu repo. `make factory-
 | `runtimes.<runtime>.executable` | El comando de cada herramienta de agentes. Hoy solo `claude`. | Es obligatorio |
 | `roles.<rol>.<runtime>` | `model`, `effort` y `timeout` de cada agente: `implementer`, `reviewer` y `pr_writer`. | Es obligatorio |
 | `concurrency.implementers` | Cuántos tickets se resuelven a la vez. | `3` |
+| `review.single_agent_max_lines` | Hasta cuántas líneas cambiadas revisa un solo agente; por encima, el review usa dos subagentes, uno por eje. `0` es siempre dos. | `400` |
 | `attempts.<etapa>` | Cuántos intentos tiene cada etapa: `implementation`, `integration`, `review` y `pr`. | `2` |
 | `gate.failure_log_lines` | Cuántas líneas del log recibe el agente cuando tus pruebas fallan. | Es obligatorio |
 

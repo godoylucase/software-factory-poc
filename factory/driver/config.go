@@ -102,12 +102,30 @@ type Config struct {
 	Runtimes    map[RuntimeName]RuntimeConfig
 	Gate        GateConfig
 	Concurrency ConcurrencyConfig
+	Review      ReviewConfig
 	// ContextPointers are the paths of the repo every Brief points at, in
 	// order: AGENTS.md always goes first.
 	ContextPointers []string
 
 	roles    map[Role]map[RuntimeName]RoleSettings
 	attempts map[Stage]int
+}
+
+// defaultSingleAgentMaxLines is the size of the diff up to which a single
+// agent reviews when the config leaves review.single_agent_max_lines out.
+const defaultSingleAgentMaxLines = 400
+
+// ReviewConfig says how the Reviewer reviews.
+type ReviewConfig struct {
+	// SingleAgentMaxLines is the most changed lines since the fixed point
+	// that a single agent reviews, without subagents; above it, the review
+	// has two axes. Zero means always two axes.
+	SingleAgentMaxLines int
+}
+
+type fileReview struct {
+	// SingleAgentMaxLines is nil when the config leaves it out.
+	SingleAgentMaxLines *int `json:"single_agent_max_lines"`
 }
 
 // ConcurrencyConfig says how much of a Run with a Breakdown runs in
@@ -183,6 +201,7 @@ type fileConfig struct {
 	Attempts    map[string]int                             `json:"attempts"`
 	Gate        fileGate                                   `json:"gate"`
 	Concurrency fileConcurrency                            `json:"concurrency"`
+	Review      fileReview                                 `json:"review"`
 	// ContextPointers is nil when the config leaves it out.
 	ContextPointers *[]string `json:"context_pointers"`
 }
@@ -253,6 +272,7 @@ func (fc fileConfig) validate() (Config, error) {
 		Runtimes:        fc.Runtimes,
 		Gate:            GateConfig{FailureLogLines: fc.Gate.FailureLogLines},
 		Concurrency:     ConcurrencyConfig{Implementers: defaultImplementers},
+		Review:          ReviewConfig{SingleAgentMaxLines: defaultSingleAgentMaxLines},
 		ContextPointers: pointers,
 		roles:           make(map[Role]map[RuntimeName]RoleSettings, len(allRoles)),
 		attempts:        make(map[Stage]int, len(fc.Attempts)),
@@ -262,6 +282,12 @@ func (fc fileConfig) validate() (Config, error) {
 			return Config{}, errors.New("concurrency.implementers debe ser al menos 1")
 		}
 		cfg.Concurrency.Implementers = *n
+	}
+	if n := fc.Review.SingleAgentMaxLines; n != nil {
+		if *n < 0 {
+			return Config{}, errors.New("review.single_agent_max_lines no puede ser negativo")
+		}
+		cfg.Review.SingleAgentMaxLines = *n
 	}
 	for _, name := range slices.Sorted(maps.Keys(fc.Roles)) {
 		if !slices.Contains(allRoles, Role(name)) {

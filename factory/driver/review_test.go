@@ -2,6 +2,7 @@ package driver_test
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -429,6 +430,127 @@ func TestReview_Scenarios(t *testing.T) {
 	}
 }
 
+// reviewModeSection is the section of the Brief of the Reviewer that says the
+// mode of the review and the size of the diff.
+const reviewModeSection = "Modo de review"
+
+// The modes of the review, as the Brief of the Reviewer names them.
+const (
+	singleAgentMode = "`un agente`"
+	twoAxesMode     = "`dos ejes`"
+)
+
+// setSingleAgentMaxLines rewrites the config of env with maxLines as
+// review.single_agent_max_lines.
+func (env *preflightEnv) setSingleAgentMaxLines(t *testing.T, maxLines int) {
+	t.Helper()
+	env.opts.ConfigPath = writeConfig(t, configWith(env.runtimeExe,
+		serialImplementers+fmt.Sprintf(`"review": {"single_agent_max_lines": %d}, `, maxLines)))
+}
+
+// requireReviewMode checks that the section «Modo de review» of brief says
+// mode, with lines changed lines in files files.
+func requireReviewMode(t *testing.T, brief, mode string, lines, files int) {
+	t.Helper()
+	got := section(t, brief, reviewModeSection)
+	other := twoAxesMode
+	if mode == twoAxesMode {
+		other = singleAgentMode
+	}
+	require.Contains(t, got, "Modo: "+mode)
+	require.NotContains(t, got, other)
+	require.Contains(t, got, fmt.Sprintf("Líneas cambiadas desde el punto fijo: %d ", lines))
+	require.Contains(t, got, fmt.Sprintf("Archivos del diff: %d.", files))
+}
+
+func TestReview_TheBriefSaysTheModeAndTheSizeOfTheDiff(t *testing.T) {
+	t.Parallel()
+
+	threeLines := "package feature\n\nfunc A() {}\n"
+	tests := []struct {
+		name string
+		// maxLines is review.single_agent_max_lines; nil leaves review out
+		// of the config.
+		maxLines  *int
+		edits     map[string]string
+		wantMode  string
+		wantLines int
+		wantFiles int
+	}{
+		{
+			name:      "below the default threshold",
+			edits:     featureEdits,
+			wantMode:  singleAgentMode,
+			wantLines: 1, wantFiles: 1,
+		},
+		{
+			name:      "above the threshold",
+			maxLines:  new(2),
+			edits:     map[string]string{"feature.go": threeLines},
+			wantMode:  twoAxesMode,
+			wantLines: 3, wantFiles: 1,
+		},
+		{
+			name:      "exactly at the threshold",
+			maxLines:  new(3),
+			edits:     map[string]string{"feature.go": threeLines},
+			wantMode:  singleAgentMode,
+			wantLines: 3, wantFiles: 1,
+		},
+		{
+			name:      "threshold zero, always two axes",
+			maxLines:  new(0),
+			edits:     featureEdits,
+			wantMode:  twoAxesMode,
+			wantLines: 1, wantFiles: 1,
+		},
+		{
+			name:      "a binary file adds no lines",
+			maxLines:  new(1),
+			edits:     map[string]string{"feature.go": "package feature\n", "logo.bin": "\x00\x01\x02\x00\n\x00\n\x00\n"},
+			wantMode:  singleAgentMode,
+			wantLines: 1, wantFiles: 2,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			env := newPreflightEnv(t)
+			if tt.maxLines != nil {
+				env.setSingleAgentMaxLines(t, *tt.maxLines)
+			}
+			env.runtime.script(driver.RoleImplementer, fakeAttempt{edits: tt.edits, report: doneReport})
+
+			require.NoError(t, driver.Run(t.Context(), env.opts))
+
+			invs := env.runtime.received(driver.RoleReviewer)
+			require.Len(t, invs, 1)
+			requireReviewMode(t, invs[0].Brief, tt.wantMode, tt.wantLines, tt.wantFiles)
+		})
+	}
+}
+
+// A Resume that invokes the Reviewer again counts the lines from the fixed
+// point again: the commit of the HumanEngineer takes the diff above the
+// threshold, so the review of the Resume has two axes.
+func TestReview_AResumeThatInvokesTheReviewerAgainRecomputesTheMode(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.setSingleAgentMaxLines(t, 1)
+	stopInTheCorrection(t, env, fakeAttempt{report: findingsReport})
+	first := env.runtime.received(driver.RoleReviewer)
+	require.Len(t, first, 1)
+	requireReviewMode(t, first[0].Brief, singleAgentMode, 1, 1)
+	pushHumanCommit(t, env)
+	rt := freshRuntime(env)
+
+	require.NoError(t, driver.Run(t.Context(), env.opts))
+
+	resumed := rt.received(driver.RoleReviewer)
+	require.Len(t, resumed, 1, "the Resume reviews the commit of the HumanEngineer")
+	requireReviewMode(t, resumed[0].Brief, twoAxesMode, 2, 2)
+}
+
 // reviewerBrief runs a happy Direct Run and returns the Brief of the first
 // review round.
 func reviewerBrief(t *testing.T) string {
@@ -484,8 +606,75 @@ func TestBrief_PromptOfTheReviewer_GoesThroughEveryImplementationDecision(t *tes
 
 	role := section(t, reviewerBrief(t), "Role")
 
-	require.Contains(t, role, "Recorré cada Implementation Decision del issue padre y de cada ticket, una por una: "+
-		"cada una termina cubierta en el código o como un **Finding**.")
+	require.Contains(t, specRules(t, role), "Recorré cada Implementation Decision del issue padre y de cada ticket, una por una: "+
+		"cada una termina cubierta en el código o como un **Finding**.", "a rule of the axis Spec")
+}
+
+// specRules returns the subsection of the rules of the axis Spec of role, the
+// prompt of the Reviewer.
+func specRules(t *testing.T, role string) string {
+	t.Helper()
+	_, rules, ok := strings.Cut(role, "\n### Reglas del eje Spec\n")
+	require.True(t, ok, "has a subsection with the rules of the axis Spec")
+	rules, _, ok = strings.Cut(rules, "\n## ")
+	require.True(t, ok, "the rules of the axis Spec are followed by another section")
+	return rules
+}
+
+// modeRule returns the rule of role, the prompt of the Reviewer, for mode.
+func modeRule(t *testing.T, role, mode string) string {
+	t.Helper()
+	_, rule, ok := strings.Cut(role, "\n- **Modo "+mode+"**:")
+	require.True(t, ok, "has a rule for the mode %s", mode)
+	rule, _, _ = strings.Cut(rule, "\n- ")
+	return rule
+}
+
+// In two axes the Reviewer only orchestrates, and the walk through the
+// Implementation Decisions belongs to the axis Spec.
+func TestBrief_PromptOfTheReviewer_InTwoAxesTheMainAgentDoesNotReadCode(t *testing.T) {
+	t.Parallel()
+
+	role := section(t, reviewerBrief(t), "Role")
+	rule := modeRule(t, role, twoAxesMode)
+
+	require.Contains(t, rule, "no leés código ni estándares", "the main agent does not read code")
+	require.Contains(t, rule, "solo orquestás")
+	require.Contains(t, rule, "pasale al subagente del eje Spec las «Reglas del eje Spec»",
+		"the walk through the Implementation Decisions goes to the axis Spec")
+	require.Contains(t, specRules(t, role), "Recorré cada Implementation Decision")
+	_, before, ok := strings.Cut(role, "\n## Antes de revisar\n")
+	require.True(t, ok)
+	before, _, _ = strings.Cut(before, "\n## ")
+	require.Contains(t, before, "En modo "+twoAxesMode+" no leas los context pointers: los leen los subagentes de cada eje.",
+		"the main agent does not read the context pointers in two axes")
+}
+
+// In a single agent the Reviewer replaces the subagents of the skill with two
+// passes of its own.
+func TestBrief_PromptOfTheReviewer_InASingleAgentReplacesStep4WithTwoPasses(t *testing.T) {
+	t.Parallel()
+
+	rule := modeRule(t, section(t, reviewerBrief(t), "Role"), singleAgentMode)
+
+	require.Contains(t, rule, "smell baseline")
+	require.Contains(t, rule, "reemplazá su paso 4 (los subagentes en paralelo) por dos pasadas propias")
+	require.Contains(t, rule, "sin subagentes")
+	standards := strings.Index(rule, "primero Standards")
+	require.GreaterOrEqual(t, standards, 0, "Standards first")
+	require.Less(t, standards, strings.Index(rule, "después Spec"), "then Spec")
+	require.Contains(t, rule, "`axis`", "every Finding keeps its axis")
+}
+
+// The Brief already says the size of the diff, so nobody runs the whole diff
+// just to see that it is not empty.
+func TestBrief_PromptOfTheReviewer_DoesNotRunTheWholeDiffToSeeItIsNotEmpty(t *testing.T) {
+	t.Parallel()
+
+	role := section(t, reviewerBrief(t), "Role")
+
+	require.Contains(t, role, "En ningún modo corras `git diff` entero solo para confirmar que no está vacío: "+
+		"la sección «Modo de review» ya trae su tamaño.")
 }
 
 // The answers of the HumanEngineer are part of the spec, and the subagent of

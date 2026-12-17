@@ -3,6 +3,7 @@ package driver
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -53,9 +54,13 @@ func (r *run) review(ctx context.Context, worktree string, pr PullRequest) error
 		r.log.InfoContext(ctx, fmt.Sprintf("el review del Resume %d quedó sin terminar sobre el mismo commit: "+
 			"se corrigen sus %d Findings publicados, sin invocar al Reviewer.", resume, len(published.Findings)))
 	} else {
+		size, sizeErr := diffSizeOf(ctx, worktree, fixedPoint)
+		if sizeErr != nil {
+			return stageErr(StageReview, "no se pudo medir el diff desde el punto fijo: %v", sizeErr)
+		}
 		var report reviewerReport
 		worktree, err = r.runAttempts(ctx, r.readOnlyRound(StageReview, RoleReviewer, start,
-			briefData{FixedPoint: fixedPoint}, &report), worktree)
+			briefData{FixedPoint: fixedPoint, Diff: size, ReviewMode: r.cfg.Review.modeFor(size)}, &report), worktree)
 		if err != nil {
 			return err
 		}
@@ -85,6 +90,63 @@ func (r *run) review(ctx context.Context, worktree string, pr PullRequest) error
 	}
 	publish(fmt.Sprintf("corregidos en %s. %s", commit, oneLine(fix.Summary)))
 	return nil
+}
+
+// reviewMode is how the Reviewer reviews, as its Brief names it.
+type reviewMode string
+
+// The modes of the review.
+const (
+	// reviewSingleAgent reviews without subagents, in two passes: Standards
+	// and then Spec.
+	reviewSingleAgent reviewMode = "un agente"
+	// reviewTwoAxes reviews with a subagent per axis.
+	reviewTwoAxes reviewMode = "dos ejes"
+)
+
+// diffSize is the size of the diff since the fixed point.
+type diffSize struct {
+	// Lines are the added plus the deleted lines; a binary file adds none.
+	Lines int
+	Files int
+}
+
+// modeFor returns the mode of the review of a diff of size: a single agent up
+// to SingleAgentMaxLines, inclusive, and two axes above it or when it is zero.
+func (c ReviewConfig) modeFor(size diffSize) reviewMode {
+	if c.SingleAgentMaxLines > 0 && size.Lines <= c.SingleAgentMaxLines {
+		return reviewSingleAgent
+	}
+	return reviewTwoAxes
+}
+
+// diffSizeOf counts, with git diff --numstat, the lines and files changed on
+// worktree from fixedPoint to HEAD.
+func diffSizeOf(ctx context.Context, worktree, fixedPoint string) (diffSize, error) {
+	out, err := gitOutput(ctx, worktree, "diff", "--numstat", fixedPoint, "HEAD")
+	if err != nil {
+		return diffSize{}, err
+	}
+	var size diffSize
+	for line := range strings.Lines(out) {
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			continue
+		}
+		size.Files++
+		for _, count := range fields[:2] {
+			// git marks the counts of a binary file with "-".
+			if count == "-" {
+				continue
+			}
+			n, err := strconv.Atoi(count)
+			if err != nil {
+				return diffSize{}, fmt.Errorf("git diff --numstat devolvió una línea inesperada %q: %w", strings.TrimSpace(line), err)
+			}
+			size.Lines += n
+		}
+	}
+	return size, nil
 }
 
 // correct runs the round in which the Implementer corrects findings on

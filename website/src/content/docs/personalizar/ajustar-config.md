@@ -59,6 +59,16 @@ Más intentos dan más oportunidades de arreglar un `Gate` rojo, pero también m
 
 `concurrency.implementers` (3 por defecto) es cuántos tickets de un issue dividido corren a la vez. Cada ticket tiene su propia copia de trabajo y corre su propio `Gate` ahí. Si tu `Gate` usa un puerto fijo, una base de datos compartida o un directorio fuera del repo, dos copias van a pisarse: bajalo a `1`. La integración, en cambio, siempre es de a un ticket.
 
+## Cuántos agentes revisan
+
+```json
+{
+  "review": { "single_agent_max_lines": 400 }
+}
+```
+
+`review.single_agent_max_lines` (400 por defecto) es hasta cuántas líneas cambiadas, agregadas más borradas, revisa el `Reviewer` solo, en dos pasadas: primero los estándares y después el issue. Por encima, lanza un subagente por eje, cada uno con su propio contexto, lo que cuesta más pero reparte un diff grande. Los archivos binarios no suman líneas. Con `0`, el review usa siempre los dos subagentes.
+
 ## Cuánto log recibe el agente
 
 `gate.failure_log_lines` (80 en el template) son las líneas finales del log del `Gate` que le llegan al agente cuando falla. Un `Gate` que imprime mucho puede necesitar más. El `Gate` está mejor si falla con un mensaje corto y claro que si el agente tiene que buscar en un log enorme.
