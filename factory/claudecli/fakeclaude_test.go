@@ -10,11 +10,17 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/godoylucase/software-factory-poc/factory/claudecli"
 )
 
-// fakeClaudeScript is the fake claude of the contract tests. It records its
-// arguments (NUL-separated) in args, its standard input in stdin, its working
-// directory in cwd and its PID in pid. It writes first if it exists. If await
+// fakeClaudeScript is the fake claude of the contract tests. Called with
+// `plugin list --json`, it records its working directory in plugincwd, writes
+// plugins and pluginserr (on stderr) and exits with the code in pluginsexit
+// (0 if absent), without touching the files of any other invocation.
+// Otherwise it records its arguments (NUL-separated) in args, its standard
+// input in stdin, its working directory in cwd and its PID in pid. It writes
+// first if it exists. If await
 // exists, it waits up to 10 seconds for go to exist, and exits with 1 without
 // writing anything else if it does not. If hang exists, it starts a child that
 // sleeps, records the PID of the child in childpid and its process group in
@@ -34,6 +40,12 @@ import (
 const fakeClaudeScript = `#!/bin/sh
 [ "$*" = warm ] && exit 0
 d=$(dirname "$0")
+if [ "$*" = "plugin list --json" ]; then
+  pwd -P > "$d/plugincwd"
+  [ -f "$d/plugins" ] && cat "$d/plugins"
+  [ -f "$d/pluginserr" ] && cat "$d/pluginserr" >&2
+  exit "$(cat "$d/pluginsexit" 2>/dev/null || echo 0)"
+fi
 printf '%s\0' "$@" > "$d/args"
 cat > "$d/stdin"
 pwd -P > "$d/cwd"
@@ -77,12 +89,42 @@ type fakeClaude struct {
 	path string
 }
 
+// pluginInstallPath is where the plugin mattpocock-skills is installed in the
+// fake claude unless a test lists other plugins.
+const pluginInstallPath = "/plugins/mattpocock-skills/" + claudecli.TestedPluginVersion
+
+// newFakeClaude returns a fake claude whose only plugin is mattpocock-skills,
+// enabled at TestedPluginVersion in pluginInstallPath.
 func newFakeClaude(t *testing.T) *fakeClaude {
 	t.Helper()
 	dir := t.TempDir()
 	f := &fakeClaude{dir: dir, path: filepath.Join(dir, "claude")}
 	require.NoError(t, writeExecutable(f.path, fakeClaudeScript))
+	f.plugins(t, `[{"id":"mattpocock-skills@mattpocock","version":"`+claudecli.TestedPluginVersion+
+		`","scope":"user","enabled":true,"installPath":"`+pluginInstallPath+`"}]`)
 	return f
+}
+
+// plugins scripts what the fake claude prints for `plugin list --json`.
+func (f *fakeClaude) plugins(t *testing.T, list string) {
+	t.Helper()
+	f.write(t, "plugins", list)
+}
+
+// failPlugins scripts `plugin list --json` to exit with code and stderr,
+// without output.
+func (f *fakeClaude) failPlugins(t *testing.T, code int, stderr string) {
+	t.Helper()
+	f.plugins(t, "")
+	f.write(t, "pluginserr", stderr)
+	f.write(t, "pluginsexit", strconv.Itoa(code))
+}
+
+// pluginCwd returns the working directory of `plugin list --json`, symlinks
+// resolved.
+func (f *fakeClaude) pluginCwd(t *testing.T) string {
+	t.Helper()
+	return strings.TrimSpace(f.read(t, "plugincwd"))
 }
 
 // writeExecutable writes an executable script while no other test of the

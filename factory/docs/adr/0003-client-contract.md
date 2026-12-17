@@ -14,6 +14,8 @@ El [ADR 0002](0002-factory-boundary.md) dejó la factory funcionando sola dentro
    5. con los archivos en la rama base, `make factory ISSUE=<n>`.
 
    Para actualizar, el cliente repite los pasos 1 y 4.
+
+   Además de lo obligatorio, el contrato tiene una pieza opcional del runtime `claude`: un `.mcp.json` en la raíz con los servidores MCP de los **Atomic Agents**. No lleva template, porque puede no existir, pero sí chequeo: `factory-doctor` y el preflight lo validan si existe ([ADR 0006](0006-isolated-atomic-agents.md)).
 2. **Qué aporta cada lado:**
 
    | Factory | Cliente |

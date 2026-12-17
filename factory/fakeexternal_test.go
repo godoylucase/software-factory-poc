@@ -95,7 +95,7 @@ func (e externals) setPlugin(t *testing.T, version string, enabled bool) {
 	t.Helper()
 	writeFile(t, e.claudeDir, "plugins.json", fmt.Sprintf(
 		`[{"id":"other@market","version":"1.0.0","scope":"user","enabled":true},`+
-			`{"id":"mattpocock-skills@mattpocock","version":%q,"scope":"user","enabled":%t}]`, version, enabled))
+			`{"id":"mattpocock-skills@mattpocock","version":%q,"scope":"user","enabled":%t,"installPath":"/plugins/mattpocock-skills"}]`, version, enabled))
 }
 
 // ghCalls returns every call of the fake gh, one per line.

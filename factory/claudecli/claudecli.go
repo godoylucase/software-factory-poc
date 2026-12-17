@@ -109,12 +109,40 @@ func claudeSchema(schema []byte) ([]byte, error) {
 	return out, nil
 }
 
+// isolation returns the flags that keep an Atomic Agent that runs in dir away
+// from the personal configuration of whoever launches the Driver: no MCP
+// servers but those of the .mcp.json of dir, if there is one; only the
+// settings of the project, so neither the plugins, the hooks nor the CLAUDE.md
+// of the user; and the plugin mattpocock-skills, explicit from where this
+// claude installed it, so the Roles still invoke its skills by name.
+func (r *Runtime) isolation(ctx context.Context, dir string) ([]string, error) {
+	pluginDir, err := activePluginDir(ctx, r.executable, dir)
+	if err != nil {
+		return nil, err
+	}
+	flags := []string{
+		"--strict-mcp-config",
+		"--setting-sources", "project",
+		"--plugin-dir", pluginDir,
+	}
+	mcp, ok, err := mcpConfigPath(dir)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		flags = append(flags, "--mcp-config", mcp)
+	}
+	return flags, nil
+}
+
 // waitDelay is how long Invoke waits for the output of claude once claude has
 // exited: a descendant that keeps the output open does not hold Invoke longer.
 const waitDelay = 5 * time.Second
 
 // Invoke implements driver.Runtime. The Brief goes whole on the standard input
-// and claude runs in inv.Worktree. The Driver applies the timeout through ctx,
+// and claude runs in inv.Worktree, isolated as isolation says. Without an
+// enabled plugin mattpocock-skills, Invoke does not launch claude and returns
+// an error every Attempt would repeat. The Driver applies the timeout through ctx,
 // so Invoke does not apply inv.Timeout: when ctx is done, it ends claude and
 // every process it started, as cut says, and returns once none of them is
 // alive. Its error then wraps the error of ctx (context.DeadlineExceeded on a
@@ -129,11 +157,21 @@ func (r *Runtime) Invoke(ctx context.Context, inv driver.Invocation) (driver.Res
 	if err != nil {
 		return driver.Response{}, fmt.Errorf("claude (%s): %w", inv.Role, err)
 	}
-	args := make([]string, 0, 17+len(perms.allowed)+len(perms.disallowed))
+	isolation, err := r.isolation(ctx, inv.Worktree)
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return driver.Response{}, fmt.Errorf("claude (%s): no se lanzó el proceso: %w", inv.Role, ctxErr)
+		}
+		return driver.Response{}, fmt.Errorf("claude (%s): %w", inv.Role, err)
+	}
+	args := make([]string, 0, 17+len(isolation)+len(perms.allowed)+len(perms.disallowed))
 	args = append(args,
 		"-p",
 		"--output-format", "stream-json", "--verbose",
 		"--no-session-persistence",
+	)
+	args = append(args, isolation...)
+	args = append(args,
 		"--model", inv.Model,
 		"--effort", inv.Effort,
 		"--json-schema", string(schema),
