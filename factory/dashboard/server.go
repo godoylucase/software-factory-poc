@@ -80,7 +80,7 @@ type segment struct {
 }
 
 // segments splits s at its backticks, so the page shows as code what the
-// README writes between them.
+// section «Resume» of the reference writes between them.
 func segments(s string) []segment {
 	var out []segment
 	for i, part := range strings.Split(s, "`") {

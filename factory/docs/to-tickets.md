@@ -8,4 +8,4 @@ Lo que un ticket necesita para construirse está en el repo, o en la rama del **
 
 Corre en el mismo checkout desde el que el HumanEngineer va a correr `make factory ISSUE=<n>`: un `tickets.json` escrito en otro worktree no existe para el **Driver**.
 
-Los tickets los publica `make factory ISSUE=<n>`, que valida el archivo y crea cada ticket como sub-issue con `ready-for-agent` y sus dependencias nativas. El detalle está en [Breakdown](../README.md#breakdown).
+Los tickets los publica `make factory ISSUE=<n>`, que valida el archivo y crea cada ticket como sub-issue con `ready-for-agent` y sus dependencias nativas. El detalle está en [Breakdown](referencia/implementacion.md#breakdown).

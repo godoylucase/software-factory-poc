@@ -99,4 +99,4 @@ for ((i = 0; i < ${#missing[@]}; i += 2)); do
   echo "${missing[i + 1]}"
 done
 echo
-echo "factory-init: completá cada TODO(factory): de los archivos del cliente y pegá las líneas que faltan (ver «Crear los archivos del cliente» en factory/README.md)."
+echo "factory-init: completá cada TODO(factory): de los archivos del cliente y pegá las líneas que faltan (ver «Crear los archivos del cliente» en factory/docs/referencia/instalar.md)."

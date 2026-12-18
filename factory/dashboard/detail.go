@@ -86,11 +86,11 @@ type Commit struct {
 }
 
 // NextStep is what the HumanEngineer does to resume a Run that needs them.
-// Its text is the one of the section «Resume» of the README.
+// Its text is the one of the section «Resume» of docs/referencia/resume.md.
 type NextStep struct {
 	// Cause names why the Run needs the HumanEngineer.
 	Cause string
-	// Text is what to do, as the README says it.
+	// Text is what to do, as the section «Resume» says it.
 	Text string
 	// Commands are the commands to copy, in order.
 	Commands []string
@@ -104,8 +104,8 @@ type Link struct {
 	URL  string
 }
 
-// The texts of the next steps, the same as the section «Resume» of the
-// README: a change of a cause changes both together.
+// The texts of the next steps, the same as the section «Resume» of
+// docs/referencia/resume.md: a change of a cause changes both together.
 const (
 	nextNeedsInfoDirect    = "contestá la pregunta con un comentario en el issue, cambiá `needs-info` por `ready-for-agent` y volvé a correr el comando."
 	nextNeedsInfoBreakdown = "contestá con un comentario las preguntas de cada sub-issue (si ya hay PR en draft, su sección «Preguntas abiertas» lista esos tickets), volveles a poner `ready-for-agent` y volvé a correr el comando."

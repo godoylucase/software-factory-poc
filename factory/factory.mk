@@ -5,7 +5,7 @@
 #
 # Incluirlo no cambia el target por defecto del cliente y sus recetas no usan
 # el SHELL del cliente. El cliente define además factory-gate, el Gate del
-# ticket (ver «Contrato del cliente» en README.md). Antes de tener el include,
+# ticket (ver docs/referencia/contrato-del-cliente.md). Antes de tener el include,
 # los archivos del cliente se crean con `make -f factory/factory.mk factory-init`.
 
 # Directorio de la factory, sea cual sea el directorio desde el que corre make.
@@ -31,7 +31,7 @@ factory: .SHELLFLAGS := -c
 # comillas no rompe la línea que lo valida.
 factory: export ISSUE := $(value ISSUE)
 
-## factory: corre el Driver de la software factory sobre un issue (make factory ISSUE=<n>; runtime con FACTORY_RUNTIME, ver factory/README.md)
+## factory: corre el Driver de la software factory sobre un issue (make factory ISSUE=<n>; runtime con FACTORY_RUNTIME, ver factory/docs/referencia/runtime.md)
 factory:
 	@case "$$ISSUE" in ''|0*|*[!0-9]*) echo '$(FACTORY_USAGE)'; exit 2;; esac
 	@$(call FACTORY_REQUIRE_GO,factory)

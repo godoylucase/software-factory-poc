@@ -66,7 +66,7 @@ func CheckContract(ctx context.Context, dir, configPath string, adapters Adapter
 		problems := checkMake(ctx, dir)
 		problems = append(problems, Problem{
 			Requirement: fmt.Sprintf("`%s` es inválido: %v", filepath.Base(configPath), err),
-			Fix: "corregilo, o crealo desde el template con `make -f factory/factory.mk factory-init` si no existe (ver «Config» en factory/README.md). " +
+			Fix: "corregilo, o crealo desde el template con `make -f factory/factory.mk factory-init` si no existe (ver «Config» en factory/docs/referencia/contrato-del-cliente.md). " +
 				"Los context pointers, la rama base, GitHub y el runtime se comprueban cuando sea válido",
 		})
 		problems = append(problems, checkFiles(ctx, dir, []string{firstContextPointer})...)
@@ -203,7 +203,7 @@ func checkMake(ctx context.Context, dir string) []Problem {
 	if !definesTarget(db, gateTarget) {
 		problems = append(problems, Problem{
 			Requirement: fmt.Sprintf("el `Makefile` no define el target `%s`, el Gate del ticket", gateTarget),
-			Fix: fmt.Sprintf("definí en el `Makefile` la regla `%s: <targets que verifican un cambio>` (ver «Contrato del cliente» en factory/README.md)",
+			Fix: fmt.Sprintf("definí en el `Makefile` la regla `%s: <targets que verifican un cambio>` (ver factory/docs/referencia/contrato-del-cliente.md)",
 				gateTarget),
 		})
 	}
@@ -418,7 +418,7 @@ func MissingRequirements(n int) string {
 	if n == 1 {
 		noun = "requisito"
 	}
-	return fmt.Sprintf("faltan %d %s del contrato del cliente (ver «Contrato del cliente» en factory/README.md)", n, noun)
+	return fmt.Sprintf("faltan %d %s del contrato del cliente (ver factory/docs/referencia/contrato-del-cliente.md)", n, noun)
 }
 
 // FormatProblems lists problems for the HumanEngineer, one per item, each

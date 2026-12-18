@@ -342,7 +342,7 @@ func TestHandler_RejectsADetailWithoutAnIssue(t *testing.T) {
 }
 
 // nextStep is what the detail page shows as the next step: its text, with
-// the code between backticks as the README writes it, its commands and its
+// the code between backticks as the section «Resume» writes it, its commands and its
 // links. Empty if it shows none.
 type nextStep struct {
 	text     string
@@ -366,14 +366,14 @@ func nextOf(t *testing.T, body string) nextStep {
 	return got
 }
 
-// resumeSection is the section «Resume» of the README of the factory, without
-// the bold of its terms.
+// resumeSection is the section «Resume» of the reference of the factory,
+// without its subsections, its links and the bold of its terms.
 func resumeSection(t *testing.T) string {
 	t.Helper()
-	readme, err := os.ReadFile("../README.md")
+	doc, err := os.ReadFile("../docs/referencia/resume.md")
 	require.NoError(t, err)
-	_, section, ok := strings.Cut(string(readme), "\n## Resume\n")
-	require.True(t, ok, "the README has the section «Resume»")
+	section, ok := strings.CutPrefix(string(doc), "# Resume\n")
+	require.True(t, ok, "docs/referencia/resume.md starts with the section «Resume»")
 	section, _, _ = strings.Cut(section, "\n## ")
 	section = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`).ReplaceAllString(section, "$1")
 	return strings.ReplaceAll(section, "**", "")
@@ -511,7 +511,7 @@ func TestHandler_GivesTheNextStepOfEveryCauseOfAStop(t *testing.T) {
 			links: []string{"https://github.com/acme/app/pull/7"},
 		},
 	}
-	readme := resumeSection(t)
+	resume := resumeSection(t)
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -526,7 +526,7 @@ func TestHandler_GivesTheNextStepOfEveryCauseOfAStop(t *testing.T) {
 
 			got := nextOf(t, body)
 			require.Equal(t, tt.text, got.text)
-			require.Contains(t, readme, got.text, "the text of the next step is the one of the README")
+			require.Contains(t, resume, got.text, "the text of the next step is the one of the section «Resume»")
 			var commands []string
 			for _, c := range tt.commands {
 				commands = append(commands, strings.ReplaceAll(c, "{wt}", other))
