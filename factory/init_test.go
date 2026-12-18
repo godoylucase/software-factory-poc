@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -208,6 +209,25 @@ func TestFactoryInit_IsIdempotent(t *testing.T) {
 	require.Equal(t, state, repoState(t, client))
 	require.Contains(t, second, includeLine, "la segunda corrida vuelve a mostrar la línea que sigue faltando")
 	require.NotContains(t, second, "AGENTS.md creado", "la segunda corrida no crea nada")
+}
+
+// referenceSection matches the section of a document of the factory that a
+// message names, as «<section>» en factory/<document>.
+var referenceSection = regexp.MustCompile(`«([^»]+)» en factory/(\S+\.md)`)
+
+func TestFactoryInit_NamesASectionThatTheReferenceHas(t *testing.T) {
+	t.Parallel()
+	client := newDeployedRepo(t)
+
+	out, err := runInit(t, client)
+	require.NoError(t, err, out)
+
+	m := referenceSection.FindStringSubmatch(out)
+	require.NotNil(t, m, "factory-init dice dónde está el detalle de los archivos del cliente\n%s", out)
+	doc, err := os.ReadFile(filepath.FromSlash(m[2]))
+	require.NoError(t, err, "factory-init nombra %s", m[2])
+	require.Contains(t, headingAnchors(string(doc)), headingAnchors("## " + m[1])[0],
+		"%s tiene la sección «%s» que nombra factory-init", m[2], m[1])
 }
 
 func TestFactoryInit_SaysWhenGoIsMissingAndStillCreatesTheFiles(t *testing.T) {

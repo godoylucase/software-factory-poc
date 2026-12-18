@@ -1,11 +1,13 @@
 package factory_test
 
 import (
+	"fmt"
 	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -19,16 +21,14 @@ import (
 // document over the limit is split by topic, never given a higher limit.
 const docSizeLimit = 16 * 1024
 
-// markdownFiles are the .md under root, without walking the directories that
-// skip reports.
-func markdownFiles(t *testing.T, root string, skip func(path string, d fs.DirEntry) bool) []string {
-	t.Helper()
+// markdownFiles are the .md under root, without walking the directory skip.
+func markdownFiles(root, skip string) ([]string, error) {
 	var docs []string
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() && skip(path, d) {
+		if d.IsDir() && path == skip {
 			return filepath.SkipDir
 		}
 		if !d.IsDir() && filepath.Ext(path) == ".md" {
@@ -36,8 +36,7 @@ func markdownFiles(t *testing.T, root string, skip func(path string, d fs.DirEnt
 		}
 		return nil
 	})
-	require.NoError(t, err)
-	return docs
+	return docs, err
 }
 
 // sizedDocs are the documents under the limit: the ones at the root of the
@@ -45,9 +44,8 @@ func markdownFiles(t *testing.T, root string, skip func(path string, d fs.DirEnt
 // are not split.
 func sizedDocs(t *testing.T) []string {
 	t.Helper()
-	inDocs := markdownFiles(t, "docs", func(path string, _ fs.DirEntry) bool {
-		return path == filepath.Join("docs", "adr")
-	})
+	inDocs, err := markdownFiles("docs", filepath.Join("docs", "adr"))
+	require.NoError(t, err)
 	return append([]string{"README.md", "AGENTS.md", "GLOSSARY.md", "CODING_STANDARDS.md"}, inDocs...)
 }
 
@@ -73,50 +71,153 @@ func TestDocs_LeaveTheADRsOutOfTheSizeLimit(t *testing.T) {
 	}
 }
 
-// linkedDocs are the .md of the factory whose links are checked: all of them
-// except the templates, which are written for the root of a client.
-func linkedDocs(t *testing.T) []string {
-	t.Helper()
-	return markdownFiles(t, ".", func(path string, d fs.DirEntry) bool {
-		return path != "." && (path == "templates" || path == "bin" || strings.HasPrefix(d.Name(), "."))
-	})
+// brokenLinks checks the relative links of every .md under root, ADRs
+// included, except the ones of root/templates, which are written for the root
+// of a client. It returns one message per link that leaves root, points to a
+// path that does not exist, has an anchor into a directory or has an anchor
+// that its target does not have.
+func brokenLinks(root string) ([]string, error) {
+	docs, err := markdownFiles(root, filepath.Join(root, "templates"))
+	if err != nil {
+		return nil, err
+	}
+	var broken []string
+	for _, doc := range docs {
+		data, err := os.ReadFile(doc) //nolint:gosec // the walk of root chooses the path
+		if err != nil {
+			return nil, err
+		}
+		for _, link := range markdownLinks(string(data)) {
+			if problem := linkProblem(root, doc, link); problem != "" {
+				broken = append(broken, fmt.Sprintf("%s: link %s %s", doc, link, problem))
+			}
+		}
+	}
+	return broken, nil
+}
+
+// linkProblem says what is wrong with link of doc, a document under root, or
+// is empty when the link is external or its target and anchor exist.
+func linkProblem(root, doc, link string) string {
+	if strings.Contains(link, "://") || strings.HasPrefix(link, "mailto:") {
+		return ""
+	}
+	rawPath, rawAnchor, _ := strings.Cut(link, "#")
+	target := doc
+	if rawPath != "" {
+		p, err := url.PathUnescape(rawPath)
+		if err != nil {
+			return "is not a valid path: " + err.Error()
+		}
+		target = filepath.Join(filepath.Dir(doc), filepath.FromSlash(p))
+	}
+	rel, err := filepath.Rel(root, target)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "leaves " + root
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		return "points to a path that does not exist"
+	}
+	if rawAnchor == "" {
+		return ""
+	}
+	if info.IsDir() {
+		return "has an anchor into a directory"
+	}
+	anchor, err := url.PathUnescape(rawAnchor)
+	if err != nil {
+		return "has an invalid anchor: " + err.Error()
+	}
+	content, err := os.ReadFile(target) //nolint:gosec // a target that leaves root was rejected above
+	if err != nil {
+		return "points to a file that cannot be read: " + err.Error()
+	}
+	if !slices.Contains(headingAnchors(string(content)), anchor) {
+		return "points to a heading that " + target + " does not have"
+	}
+	return ""
 }
 
 func TestDocs_LinksPointToAnExistingTarget(t *testing.T) {
 	t.Parallel()
-	docs := linkedDocs(t)
-	require.Contains(t, docs, filepath.Join("docs", "adr", "0002-factory-boundary.md"), "the ADRs are checked")
 
-	for _, doc := range docs {
-		data, err := os.ReadFile(doc) //nolint:gosec // the walk of factory/ chooses the path
-		require.NoError(t, err)
-		for _, link := range markdownLinks(string(data)) {
-			if strings.Contains(link, "://") || strings.HasPrefix(link, "mailto:") {
-				continue
-			}
-			rawPath, rawAnchor, _ := strings.Cut(link, "#")
-			target := doc
-			if rawPath != "" {
-				p, err := url.PathUnescape(rawPath)
-				require.NoError(t, err, "%s: link %s", doc, link)
-				target = filepath.Join(filepath.Dir(doc), filepath.FromSlash(p))
-			}
-			require.Falsef(t, target == ".." || strings.HasPrefix(target, ".."+string(filepath.Separator)) || filepath.IsAbs(target),
-				"%s: link %s leaves factory/", doc, link)
-			info, err := os.Stat(target)
-			require.NoErrorf(t, err, "%s: link %s points to a path that does not exist", doc, link)
-			if rawAnchor == "" {
-				continue
-			}
-			anchor, err := url.PathUnescape(rawAnchor)
-			require.NoError(t, err, "%s: link %s", doc, link)
-			require.Falsef(t, info.IsDir(), "%s: link %s has an anchor into a directory", doc, link)
-			content, err := os.ReadFile(target) //nolint:gosec // a link that leaves factory/ already failed above
+	broken, err := brokenLinks(".")
+
+	require.NoError(t, err)
+	require.Empty(t, broken)
+}
+
+func TestBrokenLinks(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		link    string
+		problem string
+	}{
+		{name: "an existing file", link: "../otro.md"},
+		{name: "an existing directory", link: "../sub/"},
+		{name: "an anchor with accents and backticks", link: "../otro.md#qué-hace-esto"},
+		{name: "an anchor of the same document", link: "#propio"},
+		{name: "an external link", link: "https://example.com/falta.md#nada"},
+		{name: "a file that does not exist", link: "../falta.md", problem: "points to a path that does not exist"},
+		{name: "an anchor that the target lacks", link: "../otro.md#otra", problem: "does not have"},
+		{name: "an anchor into a directory", link: "../sub/#algo", problem: "has an anchor into a directory"},
+		{name: "a link that leaves the root", link: "../../afuera.md", problem: "leaves"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			parent := t.TempDir()
+			root := filepath.Join(parent, "factory")
+			writeFile(t, parent, "afuera.md", "# Afuera\n")
+			writeFile(t, root, "otro.md", "# Otro\n\n## Qué `hace` **esto**\n")
+			writeFile(t, root, "sub/dentro.md", "# Dentro\n")
+			writeFile(t, root, "docs/doc.md", "# Propio\n\nVer [esto]("+tt.link+").\n")
+
+			broken, err := brokenLinks(root)
+
 			require.NoError(t, err)
-			require.Containsf(t, headingAnchors(string(content)), anchor,
-				"%s: link %s points to a heading that %s does not have", doc, link, target)
+			if tt.problem == "" {
+				require.Empty(t, broken)
+				return
+			}
+			require.Len(t, broken, 1)
+			require.Contains(t, broken[0], tt.problem)
+		})
+	}
+}
+
+func TestBrokenLinks_ChecksTheADRsAndSkipsTheTemplates(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeFile(t, root, "docs/adr/0001-algo.md", "Ver [nada](falta.md).\n")
+	writeFile(t, root, "templates/AGENTS.md", "Ver [la regla](factory/docs/to-tickets.md).\n")
+
+	broken, err := brokenLinks(root)
+
+	require.NoError(t, err)
+	require.Len(t, broken, 1)
+	require.Contains(t, broken[0], filepath.Join("docs", "adr", "0001-algo.md"))
+}
+
+// referenceDocPath matches a path to a document of the reference.
+var referenceDocPath = regexp.MustCompile(`(?:factory/)?(docs/referencia/[a-z-]+\.md)`)
+
+func TestFactoryMk_NamesReferenceDocsThatExist(t *testing.T) {
+	t.Parallel()
+	mk, err := os.ReadFile("factory.mk")
+	require.NoError(t, err)
+
+	var named []string
+	for line := range strings.SplitSeq(string(mk), "\n") {
+		for _, m := range referenceDocPath.FindAllStringSubmatch(line, -1) {
+			named = append(named, m[1])
+			require.FileExists(t, filepath.FromSlash(m[1]), "factory.mk names it in: %s", line)
 		}
 	}
+	require.Contains(t, named, "docs/referencia/contrato-del-cliente.md", "the comment of the include")
+	require.Contains(t, named, "docs/referencia/runtime.md", "the help of the target factory")
 }
 
 func TestGitHubAnchors(t *testing.T) {

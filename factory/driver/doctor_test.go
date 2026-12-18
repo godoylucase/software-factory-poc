@@ -12,7 +12,7 @@ import (
 )
 
 // The messages of factory-doctor and the preflight send the HumanEngineer to
-// the Contrato del cliente: the document they name has to exist in the factory.
+// the client contract: the document they name has to exist in the factory.
 func TestClientContractDoc_Exists(t *testing.T) {
 	t.Parallel()
 	inFactory, ok := strings.CutPrefix(driver.ClientContractDoc, "factory/")

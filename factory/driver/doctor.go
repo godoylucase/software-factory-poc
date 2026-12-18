@@ -35,9 +35,6 @@ const (
 	includeLine = "include factory/factory.mk"
 	// toTicketsRule is the link of AGENTS.md to the rule of /to-tickets.
 	toTicketsRule = "factory/docs/to-tickets.md"
-	// clientContractDoc is the document of the client contract that the
-	// messages of factory-doctor and the preflight point to.
-	clientContractDoc = "factory/docs/referencia/contrato-del-cliente.md"
 	// stateDir is the directory of the Runs, that git has to ignore.
 	stateDir = ".factory/"
 	// claudeFile imports AGENTS.md for the runtime claude.
@@ -412,6 +409,11 @@ type Checkup struct {
 	Problems []Problem
 	Warnings []string
 }
+
+// clientContractDoc is the document of the client contract, as a path from
+// the root of the client, that the messages of factory-doctor and the
+// preflight point to.
+const clientContractDoc = "factory/docs/referencia/contrato-del-cliente.md"
 
 // MissingRequirements says how many requirements of the client contract are
 // missing, for the headline of the problems that FormatProblems lists:
