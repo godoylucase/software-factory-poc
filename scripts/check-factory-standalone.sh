@@ -87,12 +87,13 @@ probe_make_factory "con ISSUE en cero" "ISSUE=0"
 
 # Los archivos versionados que siguen en el árbol, más los nuevos que git no
 # ignora, para probar también un cambio sin commitear. Lo ignorado (bin/,
-# coverage.out) no viaja.
+# coverage.out) no viaja. El cat lee el relleno que el tar que extrae puede dejar
+# en el pipe, como en factory/scripts/deploy.sh.
 standalone=$tmp/factory
 mkdir "$standalone" || exit 2
 if ! (cd "$root/factory" && git ls-files -z --cached --others --exclude-standard |
   while IFS= read -r -d '' f; do [[ -e $f ]] && printf '%s\0' "$f"; done |
-  tar --null -T - -cf - | tar -xf - -C "$standalone"); then
+  tar --null -T - -cf - | { tar -xf - -C "$standalone" && cat >/dev/null; }); then
   echo "FALLA no se pudo copiar factory/ a $standalone"
   exit 1
 fi
