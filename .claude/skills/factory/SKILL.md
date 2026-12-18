@@ -5,7 +5,7 @@ argument-hint: <número de issue>
 disable-model-invocation: true
 ---
 
-El HumanEngineer disparó el **Run** del issue `$ARGUMENTS` (si llegaste acá porque escribió `make factory ISSUE=<n>`, es ese `<n>`). Tu parte es lanzarlo, esperar y reportar; lo que pasa adentro lo decide el **Driver**. Entre el aviso de que arrancó y el reporte final, no le escribas.
+El HumanEngineer disparó el **Run** del issue `$ARGUMENTS` (si llegaste acá porque escribió `make factory ISSUE=<n>`, es ese `<n>`). Tu parte es lanzarlo, esperar y reportar; lo que pasa adentro lo decide el **Driver**.
 
 ## 1. Lanzar
 
