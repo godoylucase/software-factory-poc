@@ -10,7 +10,7 @@ Este repo es el origen de la factory y también su primer cliente: la factory se
 
 | Ruta | Qué es |
 | --- | --- |
-| [`factory/`](factory/) | El producto: el **Driver**, los prompts de los **Roles**, los templates, el glosario y los ADRs. Es lo único que recibe un cliente con `make deploy`. Su manual es [`factory/README.md`](factory/README.md): [cómo funciona](factory/README.md#cómo-funciona), [cómo empezar](factory/README.md#empezar) y la [referencia](factory/README.md#referencia). |
+| [`factory/`](factory/) | El producto: el **Driver**, los prompts de los **Roles**, los templates, el glosario y los ADRs. Es lo único que recibe un cliente con `make deploy`. Su manual es [`factory/README.md`](factory/README.md): [cómo funciona](factory/README.md#cómo-funciona), [cómo empezar](factory/README.md#empezar) y la [referencia](factory/README.md#referencia), un archivo por tema en [`factory/docs/referencia/`](factory/docs/referencia/). |
 | [`website/`](website/) | Sitio de documentación para quien usa la factory. Es una prueba de concepto, todavía no está publicado. |
 | [`docs/agents/`](docs/agents/) | Configuración de este repo para los agentes: issue tracker, etiquetas de triage, dominio y manual operativo de los **Runs**. |
 | [`.claude/skills/`](.claude/skills/) | Las skills `factory` (lanzar y seguir un **Run**) y `merge-pr`. |
@@ -48,7 +48,8 @@ Instala o actualiza la factory en un repo cliente: copia `factory/` y nada más.
 
 ## Para seguir leyendo
 
-- [`factory/README.md`](factory/README.md): qué es la factory, [cómo funciona un **Run**](factory/README.md#cómo-funciona), [cómo sumarla a un repo](factory/README.md#empezar), [qué hacer cuando un **Run** frena](factory/README.md#cuando-un-run-frena) y la [referencia](factory/README.md#referencia) de cada **Stage**, el contrato del cliente y la config.
+- [`factory/README.md`](factory/README.md): qué es la factory, [cómo funciona un **Run**](factory/README.md#cómo-funciona), [cómo sumarla a un repo](factory/README.md#empezar), [qué hacer cuando un **Run** frena](factory/README.md#cuando-un-run-frena) y el índice de la [referencia](factory/README.md#referencia).
+- [`factory/docs/referencia/`](factory/docs/referencia/): la referencia, un archivo por tema: cada **Stage**, el [contrato del cliente y la config](factory/docs/referencia/contrato-del-cliente.md), el **Resume** y la auditoría.
 - [`factory/GLOSSARY.md`](factory/GLOSSARY.md): el vocabulario.
 - [`factory/docs/adr/`](factory/docs/adr/): las decisiones de diseño.
 - [`AGENTS.md`](AGENTS.md): convenciones de este repo, para personas y agentes.

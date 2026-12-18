@@ -19,6 +19,10 @@ const (
 	FindingsDataClose = findingsDataClose
 )
 
+// ClientContractDoc is the document of the client contract that the
+// messages of factory-doctor and the preflight point to.
+const ClientContractDoc = clientContractDoc
+
 // LoadSummary is the Run Summary of this start of the Run of issue in mode,
 // direct or breakdown, with tickets: see loadSummary.
 func LoadSummary(ctx context.Context, gh GitHub, log *slog.Logger, mode string, issue int, tickets []int, claim func(resumes int) int) *Summary {

@@ -1,10 +1,10 @@
 # Software factory
 
-Guía de este repo como cliente de la factory: cómo llevar acá un issue `ready-for-agent` a un PR con el **Driver**, que en este repo cambia la propia factory. La factory vive en `factory/` y funciona sola ([ADR «Frontera de la factory»](../../factory/docs/adr/0002-factory-boundary.md)); el detalle de cada **Stage**, de la config y de lo que el **Driver** da por hecho está en [`factory/README.md`](../../factory/README.md). El diseño está en el ADR [«Factory v2»](../../factory/docs/adr/0001-deterministic-driver-and-atomic-agents.md) y el vocabulario en [`factory/GLOSSARY.md`](../../factory/GLOSSARY.md). Para cambiar la factory, empezá por [`factory/AGENTS.md`](../../factory/AGENTS.md).
+Guía de este repo como cliente de la factory: cómo llevar acá un issue `ready-for-agent` a un PR con el **Driver**, que en este repo cambia la propia factory. La factory vive en `factory/` y funciona sola ([ADR «Frontera de la factory»](../../factory/docs/adr/0002-factory-boundary.md)); el detalle de cada **Stage**, de la config y de lo que el **Driver** da por hecho está en la referencia de [`factory/docs/referencia/`](../../factory/docs/referencia/), un archivo por tema, con su índice en [`factory/README.md`](../../factory/README.md#referencia). El diseño está en el ADR [«Factory v2»](../../factory/docs/adr/0001-deterministic-driver-and-atomic-agents.md) y el vocabulario en [`factory/GLOSSARY.md`](../../factory/GLOSSARY.md). Para cambiar la factory, empezá por [`factory/AGENTS.md`](../../factory/AGENTS.md).
 
 ## Instalar la factory en un cliente
 
-Este repo es el de origen de la factory y también su primer cliente: solo `factory/` viaja a los clientes, y la raíz (este manual, `AGENTS.md`, el CI, `website/`) queda acá. Para sumar la factory a otro repo, o actualizarla ahí, el recorrido es el del [Contrato del cliente](../../factory/README.md#contrato-del-cliente) ([ADR «Contrato del cliente»](../../factory/docs/adr/0003-client-contract.md)):
+Este repo es el de origen de la factory y también su primer cliente: solo `factory/` viaja a los clientes, y la raíz (este manual, `AGENTS.md`, el CI, `website/`) queda acá. Para sumar la factory a otro repo, o actualizarla ahí, el recorrido es el del [Contrato del cliente](../../factory/docs/referencia/contrato-del-cliente.md#contrato-del-cliente) ([ADR «Contrato del cliente»](../../factory/docs/adr/0003-client-contract.md)):
 
 1. Desde este repo, `make deploy TO=<ruta absoluta del cliente>` (o `make -C factory deploy …`) copia `factory/` al cliente, sin commitear.
 2. En el cliente, `make -f factory/factory.mk factory-init` crea los archivos que faltan a partir de `factory/templates/` y muestra las líneas que hay que pegar en los archivos que ya existían.
@@ -16,7 +16,7 @@ Para actualizar un cliente, repetí los pasos 1 y 4. El cliente no edita su `fac
 
 ## Cómo cumple este repo el contrato del cliente
 
-El [Contrato del cliente](../../factory/README.md#contrato-del-cliente) lista lo que el **Driver** necesita de un proyecto, y `make factory-doctor` comprueba cada requisito. Acá lo cumple así:
+El [Contrato del cliente](../../factory/docs/referencia/contrato-del-cliente.md#contrato-del-cliente) lista lo que el **Driver** necesita de un proyecto, y `make factory-doctor` comprueba cada requisito. Acá lo cumple así:
 
 | Requisito | En este repo |
 | --- | --- |
@@ -62,21 +62,21 @@ El comando `/merge-pr <pr>` ([skill](../../.claude/skills/merge-pr/SKILL.md)) ha
 
 ## Retomar un Run
 
-Volver a correr el mismo comando es un **Resume**: el **Driver** recalcula el **Run** desde GitHub y git. Cuando frena, el mensaje dice la causa y qué hacer; el detalle de cada causa está en [Resume](../../factory/README.md#resume).
+Volver a correr el mismo comando es un **Resume**: el **Driver** recalcula el **Run** desde GitHub y git. Cuando frena, el mensaje dice la causa y qué hacer; el detalle de cada causa está en [Resume](../../factory/docs/referencia/resume.md#resume).
 
 Si frenó por una pregunta (`needs-info`), contestala con un comentario en el issue o sub-issue donde quedó la pregunta, volvé a poner `ready-for-agent` y corré el comando.
 
-El preflight comprueba el contrato del cliente sobre la base del **Run**, que en un **Resume** es su rama `factory/issue-<n>` (ver [Preflight](../../factory/README.md#preflight)). Un **Run** abierto antes de ese cambio tiene una rama sin `factory-gate` ni los demás archivos del contrato, y su **Resume** frena: antes de retomarlo, llevá `main` a su rama (por ejemplo, mergeando `origin/main` en `factory/issue-<n>` y pusheando).
+El preflight comprueba el contrato del cliente sobre la base del **Run**, que en un **Resume** es su rama `factory/issue-<n>` (ver [Preflight](../../factory/docs/referencia/preflight.md#preflight)). Un **Run** abierto antes de ese cambio tiene una rama sin `factory-gate` ni los demás archivos del contrato, y su **Resume** frena: antes de retomarlo, llevá `main` a su rama (por ejemplo, mergeando `origin/main` en `factory/issue-<n>` y pusheando).
 
 ## `.factory/`
 
-Carpeta local e ignorada por git, con el `tickets.json` del **Breakdown**, los worktrees del **Run** y los **Briefs**, **Reports**, transcripts y logs de cada **Attempt**. El **Driver** solo lee de ahí `tickets.json`. La estructura está en [`.factory/`](../../factory/README.md#factory).
+Carpeta local e ignorada por git, con el `tickets.json` del **Breakdown**, los worktrees del **Run** y los **Briefs**, **Reports**, transcripts y logs de cada **Attempt**. El **Driver** solo lee de ahí `tickets.json`. La estructura está en [`.factory/`](../../factory/docs/referencia/auditoria.md#factory).
 
 Un **Run** frenado deja sus worktrees para auditar. Rescatá lo que quieras conservar antes de retomarlo: el **Resume** los recrea desde el remoto y descarta lo que haya, incluidos los commits sin pushear.
 
 ## Configuración del repositorio en GitHub
 
-Estos ajustes no viven en el código: se cambian en GitHub. No son parte del contrato del cliente ni los comprueba `factory-doctor`, porque el **Driver** termina con el PR listo para review, antes del merge. Son una sugerencia: este repo los usa por su CI, y la [lista de sugerencias](../../factory/README.md#contrato-del-cliente) del contrato recomienda los de merge a cualquier cliente.
+Estos ajustes no viven en el código: se cambian en GitHub. No son parte del contrato del cliente ni los comprueba `factory-doctor`, porque el **Driver** termina con el PR listo para review, antes del merge. Son una sugerencia: este repo los usa por su CI, y la [lista de sugerencias](../../factory/docs/referencia/contrato-del-cliente.md#contrato-del-cliente) del contrato recomienda los de merge a cualquier cliente.
 
 | Ajuste | Valor | Por qué |
 | --- | --- | --- |
