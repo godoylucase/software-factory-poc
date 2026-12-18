@@ -5,7 +5,7 @@ argument-hint: <número de PR> [--force]
 disable-model-invocation: true
 ---
 
-Este comando es la autorización del HumanEngineer para todo lo que sigue sobre el PR de `$ARGUMENTS`: relanzar su CI, mergear `main` en su rama, pushear esa rama y mergearlo con squash. Con `--force`, además, para mergearlo sin CI en verde (ver [Modo forzado](#modo-forzado)). Hacelo de corrido y escribile una sola vez: al terminar o al frenar.
+Este comando es la autorización del HumanEngineer para todo lo que sigue sobre el PR de `$ARGUMENTS`: relanzar su CI, mergear `main` en su rama, pushear esa rama y mergearlo con squash. Con `--force`, además, para mergearlo sin CI en verde (ver [Modo forzado](#modo-forzado)). Hacelo de corrido, sin pedirle confirmación entre un paso y otro, y reportale al terminar o al frenar.
 
 **Frenar** es dejar el PR sin mergear y decirle qué pasó y qué decisión o acción le toca.
 
