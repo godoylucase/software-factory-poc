@@ -69,12 +69,14 @@ if [[ -f $dest/factory/VERSION ]]; then
 fi
 
 # Arma la copia al lado del destino y recién después reemplaza factory/, para
-# no dejar una factory a medias si la copia falla.
+# no dejar una factory a medias si la copia falla. El cat lee lo que quede del
+# pipe: el tar que extrae puede terminar antes de leer el relleno del final, y
+# entonces el que crea el archivo fallaría al escribirlo.
 staging=$(mktemp -d "$dest/.factory-deploy.XXXXXX")
 trap 'rm -rf "$staging"' EXIT
 (cd "$src" && git ls-files -z --cached --others --exclude-standard |
   while IFS= read -r -d '' f; do [[ -e $f ]] && printf '%s\0' "$f"; done |
-  tar --null -T - -cf -) | tar -xf - -C "$staging"
+  tar --null -T - -cf -) | { tar -xf - -C "$staging" && cat >/dev/null; }
 
 rm -rf "$dest/factory"
 mv "$staging" "$dest/factory"

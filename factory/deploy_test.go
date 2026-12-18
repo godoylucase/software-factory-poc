@@ -17,8 +17,8 @@ import (
 var makeVars = []string{"MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES", "TO"}
 
 // runDeploy runs make deploy of the factory in factoryDir with TO=to, or
-// without TO when to is empty.
-func runDeploy(t *testing.T, factoryDir, to string) (string, error) {
+// without TO when to is empty. extra are variables added to the environment.
+func runDeploy(t *testing.T, factoryDir, to string, extra ...string) (string, error) {
 	t.Helper()
 	args := []string{"--no-print-directory", "-C", factoryDir, "deploy"}
 	if to != "" {
@@ -29,6 +29,7 @@ func runDeploy(t *testing.T, factoryDir, to string) (string, error) {
 		name, _, _ := strings.Cut(kv, "=")
 		return slices.Contains(makeVars, name)
 	})
+	cmd.Env = append(cmd.Env, extra...)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -217,6 +218,31 @@ func TestDeploy_CopiesTheFilesThatGitDoesNotIgnore(t *testing.T) {
 	require.Equal(t, sourceVersion+"\n", installed["VERSION"])
 	require.Contains(t, out, "deploy: aviso: la factory de origen tiene cambios sin commitear",
 		"avisa que la copia no corresponde a ningún commit")
+}
+
+// lateTar is a tar that, when it creates an archive, writes the last of its
+// padding late: the tar that extracts may have finished by then.
+const lateTar = `#!/bin/sh
+PATH=$REAL_PATH
+tar "$@" || exit
+case " $* " in
+*" -cf "*) sleep 0.3 && head -c 10240 /dev/zero ;;
+esac
+`
+
+func TestDeploy_ReadsThePaddingThatTarWritesLate(t *testing.T) {
+	t.Parallel()
+	_, source := newSource(t)
+	client := newClient(t)
+	bin := t.TempDir()
+	require.NoError(t, writeExecutable(filepath.Join(bin, "tar"), lateTar))
+	path := os.Getenv("PATH")
+
+	out, err := runDeploy(t, source, client,
+		"REAL_PATH="+path, "PATH="+bin+string(os.PathListSeparator)+path)
+
+	require.NoError(t, err, out)
+	require.ElementsMatch(t, sourceFiles, mapsKeys(installedFactory(tree(t, client))))
 }
 
 func TestDeploy_DoesNotWarnFromACleanSource(t *testing.T) {
