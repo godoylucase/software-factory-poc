@@ -115,7 +115,7 @@ El detalle de cada parte, en el orden en que la recorre un **Run**: cómo se ins
 | [Uso](docs/referencia/uso.md) | `make factory ISSUE=<n>`, el guard de un **Run** dentro de otro y el log del **Driver**. |
 | [Instalar y actualizar](docs/referencia/instalar.md) | `deploy`, `factory-init`, `factory-doctor` y la versión de la factory. |
 | [Contrato del cliente](docs/referencia/contrato-del-cliente.md) | Lo que el **Driver** necesita del cliente y los campos de `factory.json`. |
-| [`FACTORY_RUNTIME`](docs/referencia/runtime.md) | El runtime `claude`: cómo se invoca, su aislamiento, sus tokens, sus fallas y cómo seguir un **Attempt** en vivo. |
+| [`FACTORY_RUNTIME`](docs/referencia/runtime.md) | El runtime `claude`: cómo se invoca, su aislamiento, sus tokens, sus **Failures** `runtime` y cómo seguir un **Attempt** en vivo. |
 | [Preflight](docs/referencia/preflight.md) | Qué comprueba el **Driver** antes de crear ramas o invocar un modelo. |
 | [Implementación](docs/referencia/implementacion.md) | El **Direct Run**, el **Breakdown**, su publicación, la frontera, la concurrencia, la integración y el cuerpo del PR de un **Run** con **Breakdown**. |
 | [Review](docs/referencia/review.md) | El **Stage** de review y los **Findings** del **Reviewer** en el PR. |

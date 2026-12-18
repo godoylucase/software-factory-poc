@@ -19,17 +19,16 @@ import (
 // document over the limit is split by topic, never given a higher limit.
 const docSizeLimit = 16 * 1024
 
-// sizedDocs are the documents under the limit: the ones at the root of the
-// factory and every .md of docs/ except the ADRs, which record a decision and
-// are not split.
-func sizedDocs(t *testing.T) []string {
+// markdownFiles are the .md under root, without walking the directories that
+// skip reports.
+func markdownFiles(t *testing.T, root string, skip func(path string, d fs.DirEntry) bool) []string {
 	t.Helper()
-	docs := []string{"README.md", "AGENTS.md", "GLOSSARY.md", "CODING_STANDARDS.md"}
-	err := filepath.WalkDir("docs", func(path string, d fs.DirEntry, err error) error {
+	var docs []string
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() && path == filepath.Join("docs", "adr") {
+		if d.IsDir() && skip(path, d) {
 			return filepath.SkipDir
 		}
 		if !d.IsDir() && filepath.Ext(path) == ".md" {
@@ -39,6 +38,17 @@ func sizedDocs(t *testing.T) []string {
 	})
 	require.NoError(t, err)
 	return docs
+}
+
+// sizedDocs are the documents under the limit: the ones at the root of the
+// factory and every .md of docs/ except the ADRs, which record a decision and
+// are not split.
+func sizedDocs(t *testing.T) []string {
+	t.Helper()
+	inDocs := markdownFiles(t, "docs", func(path string, _ fs.DirEntry) bool {
+		return path == filepath.Join("docs", "adr")
+	})
+	return append([]string{"README.md", "AGENTS.md", "GLOSSARY.md", "CODING_STANDARDS.md"}, inDocs...)
 }
 
 func TestDocs_FitInTheSizeLimit(t *testing.T) {
@@ -67,21 +77,9 @@ func TestDocs_LeaveTheADRsOutOfTheSizeLimit(t *testing.T) {
 // except the templates, which are written for the root of a client.
 func linkedDocs(t *testing.T) []string {
 	t.Helper()
-	var docs []string
-	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() && path != "." && (path == "templates" || path == "bin" || strings.HasPrefix(d.Name(), ".")) {
-			return filepath.SkipDir
-		}
-		if !d.IsDir() && filepath.Ext(path) == ".md" {
-			docs = append(docs, path)
-		}
-		return nil
+	return markdownFiles(t, ".", func(path string, d fs.DirEntry) bool {
+		return path != "." && (path == "templates" || path == "bin" || strings.HasPrefix(d.Name(), "."))
 	})
-	require.NoError(t, err)
-	return docs
 }
 
 func TestDocs_LinksPointToAnExistingTarget(t *testing.T) {

@@ -26,4 +26,4 @@ Reportá, en pocas líneas: link del PR, tiempo de reloj, y cada Finding de `rev
 1. Publicala como un comentario en el issue o sub-issue preguntado y devolvé cada uno a `ready-for-agent`, como dice [Retomar un Run](../../../docs/agents/software-factory.md#retomar-un-run).
 2. Volvé al paso 1.
 
-**Otra causa.** El mensaje del **Driver** dice la causa y qué hacer; el detalle está en [Resume](../../../factory/README.md#resume). Reportá la causa y qué recomendás.
+**Otra causa.** El mensaje del **Driver** dice la causa y qué hacer; el detalle está en [Resume](../../../factory/docs/referencia/resume.md#resume). Reportá la causa y qué recomendás.
