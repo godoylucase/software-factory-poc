@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"github.com/godoylucase/software-factory-poc/factory/workspace"
 )
@@ -34,6 +35,10 @@ type Options struct {
 	// Out is the terminal: it receives the log of the Run, which also goes
 	// to .factory/issue-<n>/driver.log; nil discards it.
 	Out io.Writer
+	// Clock tells the time the Run Summary measures; nil means time.Now. The
+	// wall clock of the Run is real time, what the Retro measures: only the
+	// tests change it.
+	Clock Clock
 }
 
 // run is a Run in progress, after its preflight.
@@ -49,6 +54,10 @@ type run struct {
 	resume int
 	// answers are the questions and answers of the issues, for the Briefs.
 	answers answersCache
+	// clock is the clock of the Run, and started the start of this
+	// invocation on it.
+	clock   Clock
+	started time.Time
 }
 
 // attemptsDir is the folder of the audit of the Attempts of this invocation.
@@ -97,13 +106,18 @@ func Run(ctx context.Context, opts Options) error {
 
 // runIssue is Run on log.
 func runIssue(ctx context.Context, opts Options, log *runLog) error {
+	clock := opts.Clock
+	if clock == nil {
+		clock = time.Now
+	}
+	started := clock()
 	st, err := preflight(ctx, opts, log)
 	if err != nil {
 		return err
 	}
 	log.InfoContext(ctx, fmt.Sprintf("preflight del issue #%d en verde (base %s).", opts.Issue, st.base))
 
-	r := &run{runSetup: st, repoDir: opts.RepoDir, log: log}
+	r := &run{runSetup: st, repoDir: opts.RepoDir, log: log, clock: clock, started: started}
 	done, err := r.recompute(ctx)
 	if err != nil {
 		return fmt.Errorf("no se pudo recalcular el Run desde GitHub y git: %w", err)

@@ -107,17 +107,24 @@ type attempt struct {
 	invoked  invoked
 }
 
-// end records the end of Attempt n of round: its result in the Run Summary
-// and in the log or, if it got no outcome, err, the error that stopped the
-// Run, in the log only.
-func (r *run) end(ctx context.Context, round attemptRound, n int, res attemptResult, err error) {
+// end records the end of Attempt n of round, which started at started and
+// whose agent left inv: its result in the Run Summary, with its duration, its
+// turns and its tools, and in the log or, if it got no outcome, err, the
+// error that stopped the Run, in the log only.
+func (r *run) end(ctx context.Context, round attemptRound, n int, started time.Time, inv invoked, res attemptResult, err error) {
+	ended := r.clock()
+	r.summary.workEnded(round.stage, ended)
 	attrs := r.attemptAttrs(round, n)
 	if res.outcome == "" {
 		attrs = append(attrs, slog.String("outcome", "error"), slog.String("error", err.Error()))
 		r.log.InfoContext(ctx, MsgAttemptEnds, attrs...)
 		return
 	}
-	rec := RunAttempt{Stage: round.stage, Resume: r.resume, Attempt: n, Role: round.role, Outcome: res.outcome}
+	lasted := seconds(ended.Sub(started))
+	rec := RunAttempt{
+		Stage: round.stage, Resume: r.resume, Attempt: n, Role: round.role, Outcome: res.outcome,
+		Seconds: &lasted, Turns: inv.turns, Tools: inv.tools,
+	}
 	if round.ticket != nil {
 		rec.Ticket = round.ticket.Number
 	}
@@ -233,12 +240,14 @@ func (r *run) runAttempt(ctx context.Context, round attemptRound, worktree strin
 	}
 	dir := r.ws.AttemptDir(r.audit(round, n))
 	r.log.InfoContext(ctx, MsgAttemptStarts, r.attemptAttrs(round, n)...)
+	started := r.clock()
+	r.summary.workStarted(round.stage, started)
 	inv, err := r.invoke(ctx, round, n, dir, worktree, brief, def.Schema)
 	var res attemptResult
 	if err == nil {
 		res, err = r.classify(ctx, attempt{round: round, n: n, dir: dir, worktree: worktree, invoked: inv}, def.Schema)
 	}
-	r.end(ctx, round, n, res, err)
+	r.end(ctx, round, n, started, inv, res, err)
 	if err != nil {
 		return nil, err
 	}
@@ -376,6 +385,10 @@ type invoked struct {
 	// moved says what the agent changed of HEAD or the branch; empty if
 	// nothing.
 	moved string
+	// turns and tools are what the runtime reported of the agent; nil if it
+	// did not.
+	turns *int
+	tools map[string]int
 }
 
 // invoke runs Attempt n of round on worktree with brief: it keeps the audit
@@ -437,7 +450,7 @@ func (r *run) invoke(ctx context.Context, round attemptRound, n int, dir, worktr
 	if err != nil {
 		return invoked{}, attemptErr(stage, n, "%v", err)
 	}
-	inv := invoked{report: res.Report, timedOut: timedOut, timeout: settings.Timeout}
+	inv := invoked{report: res.Report, timedOut: timedOut, timeout: settings.Timeout, turns: res.Turns, tools: res.Tools}
 	if invokeErr != nil && !timedOut {
 		inv.runtimeErr = invokeErr
 	}

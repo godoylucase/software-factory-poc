@@ -65,11 +65,15 @@ type preflightEnv struct {
 	opts       driver.Options
 	out        *bytes.Buffer
 	runtimeExe string
+	// clock is the clock of the Run, which only the took of an Attempt of
+	// the fake runtime advances.
+	clock *fakeClock
 }
 
 func newPreflightEnv(t *testing.T) *preflightEnv {
 	t.Helper()
-	env := &preflightEnv{repo: newTestRepo(t), github: newFakeGitHub(), runtime: newFakeRuntime(), out: &bytes.Buffer{}}
+	clock := newFakeClock()
+	env := &preflightEnv{repo: newTestRepo(t), github: newFakeGitHub(), runtime: newFakeRuntime(clock), out: &bytes.Buffer{}, clock: clock}
 	env.github.addIssue(driver.Issue{
 		Number: issueNumber,
 		Title:  "Algo",
@@ -93,6 +97,7 @@ func newPreflightEnv(t *testing.T) *preflightEnv {
 		ConfigPath: env.writeConfig(t, env.runtimeExe),
 		Adapters:   env.adapters(),
 		Out:        env.out,
+		Clock:      clock.Now,
 	}
 	return env
 }
@@ -888,7 +893,7 @@ func TestPreflight_ChecksEachThingOnce(t *testing.T) {
 	t.Parallel()
 	env := newPreflightEnv(t)
 	env.runtime.script(driver.RoleImplementer, fakeAttempt{report: doneReport})
-	codex := newFakeRuntime()
+	codex := newFakeRuntime(env.clock)
 	env.opts.ConfigPath = env.withCodex(t)
 	env.opts.Adapters.Runtimes["codex"] = func(driver.RuntimeConfig) driver.Runtime { return codex }
 

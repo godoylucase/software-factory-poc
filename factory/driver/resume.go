@@ -51,7 +51,7 @@ func (r *run) readLedger(ctx context.Context) (Ledger, error) {
 // loadSummary sets the Run Summary of this start of the Run in mode, with
 // tickets, and the Resume of this invocation with claimAudit.
 func (r *run) loadSummary(ctx context.Context, mode string, tickets []int) {
-	r.summary = loadSummary(ctx, r.github, r.log.Logger, mode, r.issue.Number, tickets, r.claimAudit)
+	r.summary = loadSummary(ctx, r.github, r.log.Logger, r.clock, r.started, mode, r.issue.Number, tickets, r.claimAudit)
 }
 
 // claimAudit sets and returns the Resume of this invocation: resumes, the

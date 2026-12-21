@@ -22,9 +22,22 @@ func fullRunSummary() driver.RunSummary {
 			{
 				Stage: driver.StageImplementation, Ticket: 101, Attempt: 1, Role: driver.RoleImplementer,
 				Outcome: driver.OutcomeFailed, Cause: driver.CauseGate, Target: "factory-gate",
+				Seconds: new(int64(95)), Turns: new(12), Tools: map[string]int{"Bash": 4, "Edit": 2},
 			},
-			{Stage: driver.StageImplementation, Ticket: 102, Attempt: 1, Role: driver.RoleImplementer, Outcome: driver.OutcomeOpenQuestion},
+			{
+				Stage: driver.StageImplementation, Ticket: 102, Attempt: 1, Role: driver.RoleImplementer, Outcome: driver.OutcomeOpenQuestion,
+				Seconds: new(int64(40)),
+			},
+			// An Attempt of a previous Driver, which did not record them.
 			{Stage: driver.StageReview, Resume: 1, Attempt: 1, Role: driver.RoleReviewer, Outcome: driver.OutcomeOK},
+		},
+		Gates: []driver.RunGate{
+			{Stage: driver.StageImplementation, Ticket: 101, Attempt: 1, Seconds: 30, Outcome: driver.OutcomeFailed, Target: "factory-gate"},
+			{Stage: driver.StagePR, Resume: 1, Seconds: 31, Outcome: driver.OutcomeOK},
+		},
+		Stages: []driver.RunStage{
+			{Stage: driver.StageImplementation, Seconds: 95},
+			{Stage: driver.StageReview, Resume: 1, Seconds: 125},
 		},
 		OpenQuestions:    1,
 		Questions:        []driver.RunQuestions{{Ticket: 102, Questions: []string{"¿Qué devuelve?", "¿Y sin issue?"}}},
@@ -42,8 +55,12 @@ func fullRunSummary() driver.RunSummary {
 		},
 		Resumes: 1,
 		Exits: []driver.RunExit{
+			// An exit of a previous Driver, which did not record its times.
 			{Stage: driver.StageImplementation, Cause: driver.ExitCause(driver.CauseGate), Target: "factory-gate"},
-			{Stage: driver.StagePR, Cause: driver.ExitPRReady},
+			{
+				Stage: driver.StagePR, Cause: driver.ExitPRReady,
+				StartedAt: new(time.Date(2026, 12, 1, 10, 50, 0, 0, time.UTC)), ExitedAt: new(time.Date(2026, 12, 1, 11, 2, 5, 0, time.UTC)),
+			},
 		},
 		StartedAt:        time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC),
 		WallClockSeconds: new(int64(3725)),
@@ -102,6 +119,23 @@ func TestParseRunSummary_TheFindingsOfAPreviousDriverWithoutThemAreUnknown(t *te
 			require.Equal(t, []driver.RunFinding{}, got.ReviewFindings)
 		})
 	}
+}
+
+func TestParseRunSummary_TheTimesOfAPreviousDriverWithoutThemAreNull(t *testing.T) {
+	t.Parallel()
+	body := driver.SummaryMarker + "\n```json\n" +
+		`{"mode":"direct","issue":1,"started_at":"2026-12-01T10:00:00Z",` +
+		`"attempts":[{"stage":"implementation","resume":0,"attempt":1,"role":"implementer","outcome":"ok"}],` +
+		`"exits":[{"stage":"pr","cause":"pr_ready"}]}` + "\n```\n"
+
+	got, err := driver.ParseRunSummary(body)
+
+	require.NoError(t, err)
+	require.Nil(t, got.Gates, "the Gates are unknown")
+	require.Nil(t, got.Stages, "the Stages are unknown")
+	require.Equal(t, []driver.RunAttempt{{Stage: driver.StageImplementation, Attempt: 1, Role: driver.RoleImplementer, Outcome: driver.OutcomeOK}},
+		got.Attempts, "the duration, the turns and the tools in null")
+	require.Equal(t, []driver.RunExit{{Stage: driver.StagePR, Cause: driver.ExitPRReady}}, got.Exits, "the times of the exit in null")
 }
 
 func TestParseRunSummary_MarksTheRowsOfADriverThatDidNotSplitTheInput(t *testing.T) {

@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -26,7 +25,6 @@ func TestRun_EndToEnd(t *testing.T) {
 		env.runtime.script(driver.RoleReviewer, fakeAttempt{report: findingsReport, tokens: cachedTokens(1, 2, 27, 3)})
 		env.runtime.script(driver.RolePRWriter, fakeAttempt{report: prWriterWith("feat(driver): agrega feature"), tokens: cachedTokens(1, 2, 17, 2)})
 		mainHead := strings.TrimSpace(runGit(t, env.repo.remote, "rev-parse", "main"))
-		start := time.Now()
 
 		err := driver.Run(t.Context(), env.opts)
 
@@ -78,7 +76,7 @@ func TestRun_EndToEnd(t *testing.T) {
 		require.Equal(t, map[string]int{"standards": 1, "spec": 1}, summary.Findings)
 		require.Equal(t, 0, summary.Resumes)
 		require.Equal(t, []driver.RunExit{exit("pr", "pr_ready")}, summary.Exits)
-		require.True(t, summary.StartedAt.Equal(start))
+		require.Equal(t, fakeStart, summary.StartedAt, "the start on the clock of the Run")
 		require.NotNil(t, summary.WallClockSeconds)
 		require.Equal(t, int64(0), *summary.WallClockSeconds, "no time passes on the fake clock")
 	})

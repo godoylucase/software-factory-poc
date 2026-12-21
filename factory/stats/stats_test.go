@@ -199,6 +199,65 @@ func TestReport_Autonomy(t *testing.T) {
 	}
 }
 
+// timedExit is an exit with cause of a start at started that exited at
+// exited.
+func timedExit(cause driver.ExitCause, started, exited time.Time) driver.RunExit {
+	return driver.RunExit{Stage: driver.StageImplementation, Cause: cause, StartedAt: &started, ExitedAt: &exited}
+}
+
+func TestReport_TheWaitForTheHumanEngineer(t *testing.T) {
+	t.Parallel()
+	gh := newFakeGitHub(t)
+	at := func(minutes int) time.Time { return day.Add(time.Duration(minutes) * time.Minute) }
+	// Two starts: the first one exits at 10 with an open question, and the
+	// HumanEngineer answers and resumes at 130.
+	twoStarts := summary(day, 1)
+	twoStarts.Exits = []driver.RunExit{timedExit("open_question", at(0), at(10)), timedExit("pr_ready", at(130), at(140))}
+	gh.run(10, twoStarts, merged(20))
+	// One start: nothing to wait for.
+	oneStart := summary(day, 0)
+	oneStart.Exits = []driver.RunExit{timedExit("pr_ready", at(0), at(30))}
+	gh.run(11, oneStart, merged(21))
+	// A Run Summary of a previous Driver, without the times.
+	gh.run(12, summary(day, 1, "gate", "pr_ready"), merged(22))
+	// A Run in progress is not finished.
+	inProgress := summary(day, 1)
+	inProgress.Exits = []driver.RunExit{timedExit("gate", at(0), at(10)), timedExit("gate", at(70), at(80))}
+	gh.run(13, inProgress, open(23))
+
+	out := report(t, gh, stats.Options{})
+
+	require.Contains(t, out, "Espera al HumanEngineer: 2h0m0s en total, de 2 Runs terminados con la espera conocida.\n"+
+		"- #10: 2h0m0s\n"+
+		"- #11: 0s\n"+
+		"- #12: desconocida, su Run Summary no registra la hora de cada arranque y de cada salida\n\n")
+	require.NotContains(t, out, "#13: ")
+}
+
+func TestReport_TheWaitOfAStartWithoutExitIsUnknown(t *testing.T) {
+	t.Parallel()
+	gh := newFakeGitHub(t)
+	// Two Resumes but two exits: one start ended without recording its exit.
+	s := summary(day, 2)
+	s.Exits = []driver.RunExit{timedExit("gate", day, day), timedExit("pr_ready", day.Add(time.Hour), day.Add(time.Hour))}
+	gh.run(10, s, merged(20))
+
+	out := report(t, gh, stats.Options{})
+
+	require.Contains(t, out, "Espera al HumanEngineer: 0s en total, de 0 Runs terminados con la espera conocida.\n"+
+		"- #10: desconocida, su Run Summary no registra la hora de cada arranque y de cada salida\n")
+}
+
+func TestReport_TheWaitWithoutFinishedRuns(t *testing.T) {
+	t.Parallel()
+	gh := newFakeGitHub(t)
+	gh.run(10, summary(day, 0, "gate"), open(20))
+
+	out := report(t, gh, stats.Options{})
+
+	require.Contains(t, out, "Espera al HumanEngineer: ningún Run terminó.\n\n")
+}
+
 func TestReport_ThePercentageOnlyCountsTheFinishedRuns(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)

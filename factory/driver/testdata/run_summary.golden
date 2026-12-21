@@ -5,11 +5,25 @@
 
 ### Attempts
 
-| Resume | Stage | Ticket | Attempt | Role | Resultado | Causa |
+| Resume | Stage | Ticket | Attempt | Role | Resultado | Causa | Duración | Turnos |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | implementation | #101 | 1 | implementer | failed | gate (`make factory-gate`) | 1m35s | 12 |
+| 0 | implementation | #102 | 1 | implementer | open_question |  | 40s | null |
+| 1 | review | #7 | 1 | reviewer | ok |  | null | null |
+
+### Gates
+
+| Resume | Stage | Ticket | Attempt | Resultado | Target | Duración |
 | --- | --- | --- | --- | --- | --- | --- |
-| 0 | implementation | #101 | 1 | implementer | failed | gate (`make factory-gate`) |
-| 0 | implementation | #102 | 1 | implementer | open_question |  |
-| 1 | review | #7 | 1 | reviewer | ok |  |
+| 0 | implementation | #101 | 1 | failed | `make factory-gate` | 30s |
+| 1 | pr | #7 | 0 | ok |  | 31s |
+
+### Stages
+
+| Resume | Stage | Duración |
+| --- | --- | --- |
+| 0 | implementation | 1m35s |
+| 1 | review | 2m5s |
 
 Reports con `open_question`: 1. Reports con `blocked`: 0.
 
@@ -53,7 +67,13 @@ Tiempo de reloj hasta el PR listo: 1h2m5s.
       "role": "implementer",
       "outcome": "failed",
       "cause": "gate",
-      "target": "factory-gate"
+      "target": "factory-gate",
+      "seconds": 95,
+      "turns": 12,
+      "tools": {
+        "Bash": 4,
+        "Edit": 2
+      }
     },
     {
       "stage": "implementation",
@@ -61,14 +81,50 @@ Tiempo de reloj hasta el PR listo: 1h2m5s.
       "ticket": 102,
       "attempt": 1,
       "role": "implementer",
-      "outcome": "open_question"
+      "outcome": "open_question",
+      "seconds": 40,
+      "turns": null,
+      "tools": null
     },
     {
       "stage": "review",
       "resume": 1,
       "attempt": 1,
       "role": "reviewer",
+      "outcome": "ok",
+      "seconds": null,
+      "turns": null,
+      "tools": null
+    }
+  ],
+  "gates": [
+    {
+      "stage": "implementation",
+      "resume": 0,
+      "ticket": 101,
+      "attempt": 1,
+      "seconds": 30,
+      "outcome": "failed",
+      "target": "factory-gate"
+    },
+    {
+      "stage": "pr",
+      "resume": 1,
+      "attempt": 0,
+      "seconds": 31,
       "outcome": "ok"
+    }
+  ],
+  "stages": [
+    {
+      "stage": "implementation",
+      "resume": 0,
+      "seconds": 95
+    },
+    {
+      "stage": "review",
+      "resume": 1,
+      "seconds": 125
     }
   ],
   "open_questions": 1,
@@ -127,11 +183,15 @@ Tiempo de reloj hasta el PR listo: 1h2m5s.
     {
       "stage": "implementation",
       "cause": "gate",
-      "target": "factory-gate"
+      "target": "factory-gate",
+      "started_at": null,
+      "exited_at": null
     },
     {
       "stage": "pr",
-      "cause": "pr_ready"
+      "cause": "pr_ready",
+      "started_at": "2026-12-01T10:50:00Z",
+      "exited_at": "2026-12-01T11:02:05Z"
     }
   ],
   "started_at": "2026-12-01T10:00:00Z",

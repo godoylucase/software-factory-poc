@@ -77,9 +77,10 @@ func gateFailure(attempt int) []string {
 	}
 }
 
-// failedAttempt is the record of a failed Attempt of the Implementer.
+// failedAttempt is the record of a failed Attempt of the Implementer, which
+// lasted nothing on the fake clock.
 func failedAttempt(n int, cause driver.FailureCause) driver.RunAttempt {
-	return driver.RunAttempt{Stage: driver.StageImplementation, Attempt: n, Role: driver.RoleImplementer, Outcome: "failed", Cause: cause}
+	return driver.RunAttempt{Stage: driver.StageImplementation, Attempt: n, Role: driver.RoleImplementer, Outcome: "failed", Cause: cause, Seconds: new(int64(0))}
 }
 
 // failedGate is the record of an Attempt of the Implementer with the Gate red
@@ -90,9 +91,10 @@ func failedGate(n int) driver.RunAttempt {
 	return a
 }
 
-// attemptWith is the record of an Attempt of the Implementer with outcome.
+// attemptWith is the record of an Attempt of the Implementer with outcome,
+// which lasted nothing on the fake clock.
 func attemptWith(n int, outcome driver.Outcome) driver.RunAttempt {
-	return driver.RunAttempt{Stage: driver.StageImplementation, Attempt: n, Role: driver.RoleImplementer, Outcome: outcome}
+	return driver.RunAttempt{Stage: driver.StageImplementation, Attempt: n, Role: driver.RoleImplementer, Outcome: outcome, Seconds: new(int64(0))}
 }
 
 // TestRun_AttemptsOfTheImplementer is the table of scenarios of the Attempts

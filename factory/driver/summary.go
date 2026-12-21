@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +30,12 @@ type RunSummary struct {
 	// a Direct Run, the published sub-issues of its Breakdown otherwise.
 	Tickets  []int        `json:"tickets"`
 	Attempts []RunAttempt `json:"attempts"`
+	// Gates are the Gates that ran, in the order they ended. A Run Summary of
+	// a previous Driver, without them, reads as nil: unknown.
+	Gates []RunGate `json:"gates"`
+	// Stages are the wall-clock time of each Stage in each Resume. A Run
+	// Summary of a previous Driver, without them, reads as nil: unknown.
+	Stages []RunStage `json:"stages"`
 	// OpenQuestions and Blocked count the Attempts that ended with
 	// open_question and with blocked.
 	OpenQuestions int `json:"open_questions"`
@@ -72,6 +80,39 @@ type RunExit struct {
 	Cause ExitCause `json:"cause"`
 	// Target is the make target that failed, when Cause is gate.
 	Target string `json:"target,omitempty"`
+	// StartedAt is the start of the invocation of the Driver that exited, and
+	// ExitedAt the exit, both in UTC; nil in a Run Summary of a previous
+	// Driver, which did not record them.
+	StartedAt *time.Time `json:"started_at"`
+	ExitedAt  *time.Time `json:"exited_at"`
+}
+
+// RunGate is one Gate that ran.
+type RunGate struct {
+	Stage  Stage `json:"stage"`
+	Resume int   `json:"resume"`
+	// Ticket is the sub-issue of the Gate in a Run with a Breakdown; it is
+	// left out in a Direct Run and in the review and PR Stages, as in
+	// RunAttempt.
+	Ticket int `json:"ticket,omitempty"`
+	// Attempt is the number of the Attempt the Gate verifies, 0 for a Gate
+	// outside an Attempt: the one after the merge of a ticket and the final
+	// one.
+	Attempt int   `json:"attempt"`
+	Seconds int64 `json:"seconds"`
+	// Outcome is ok or failed.
+	Outcome Outcome `json:"outcome"`
+	// Target is the make target that failed, when Outcome is failed.
+	Target string `json:"target,omitempty"`
+}
+
+// RunStage is the wall-clock time of a Stage in a Resume: from the start of
+// its first Attempt or Gate to the end of the last one, or to the exit that
+// cut it. The tickets that run in parallel count once.
+type RunStage struct {
+	Stage   Stage `json:"stage"`
+	Resume  int   `json:"resume"`
+	Seconds int64 `json:"seconds"`
 }
 
 // RunQuestions are the open questions the Implementer of a ticket asked in
@@ -101,6 +142,13 @@ type RunAttempt struct {
 	Cause FailureCause `json:"cause,omitempty"`
 	// Target is the make target that failed, when Cause is gate.
 	Target string `json:"target,omitempty"`
+	// Seconds is how long the Attempt lasted, from the invocation of its
+	// Atomic Agent to its end, its Gate included.
+	Seconds *int64 `json:"seconds"`
+	// Turns are the turns of the Atomic Agent, and Tools the uses of each
+	// tool by name; nil when the runtime did not report them.
+	Turns *int           `json:"turns"`
+	Tools map[string]int `json:"tools"`
 }
 
 // RunFinding is a Finding of the Reviewer as the Run Summary records it:
@@ -157,31 +205,33 @@ func newFindingsCount() map[string]int {
 }
 
 // newRunSummary returns the Run Summary of the first start of a Run of issue
-// in mode, with tickets.
-func newRunSummary(mode string, issue int, tickets []int) RunSummary {
+// in mode, with tickets, that started at started.
+func newRunSummary(mode string, issue int, tickets []int, started time.Time) RunSummary {
 	return RunSummary{
 		Mode:           mode,
 		Issue:          issue,
 		Tickets:        nonNil(tickets),
 		Attempts:       []RunAttempt{},
+		Gates:          []RunGate{},
+		Stages:         []RunStage{},
 		Questions:      []RunQuestions{},
 		Findings:       newFindingsCount(),
 		ReviewFindings: []RunFinding{},
 		Tokens:         []RunTokens{},
 		Exits:          []RunExit{},
 		Warnings:       []string{},
-		// The wall clock of the Run is real time: it is what the Retro
-		// measures.
-		StartedAt: time.Now().UTC(),
+		StartedAt:      started.UTC(),
 	}
 }
 
 // ParseRunSummary reads the Run Summary embedded in body, the Run Summary
 // comment of an issue. A body without the JSON block, with the JSON
 // unreadable, without a valid mode or without started_at is an error. The
-// lists it lacks read as empty and the Findings it lacks as none on each
-// axis; without review_findings, or with it in null, ReviewFindingsUnknown
-// is set.
+// lists it lacks read as empty, but gates and stages, which read as nil
+// (unknown), and the Findings it lacks as none on each axis; without
+// review_findings, or with it in null, ReviewFindingsUnknown is set. The
+// fields of an Attempt or of an exit that a previous Driver did not record
+// read as nil.
 func ParseRunSummary(body string) (RunSummary, error) {
 	_, rest, ok := strings.Cut(body, "```json\n")
 	if !ok {
@@ -270,20 +320,21 @@ func (s RunSummary) render() (string, error) {
 	if len(s.Attempts) == 0 {
 		b.WriteString("Todavía ninguno.\n\n")
 	} else {
-		b.WriteString("| Resume | Stage | Ticket | Attempt | Role | Resultado | Causa |\n| --- | --- | --- | --- | --- | --- | --- |\n")
+		b.WriteString("| Resume | Stage | Ticket | Attempt | Role | Resultado | Causa | Duración | Turnos |\n" +
+			"| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
 		for _, a := range s.Attempts {
 			cause := string(a.Cause)
 			if a.Target != "" {
 				cause += " (`make " + a.Target + "`)"
 			}
-			ticket := s.Issue
-			if a.Ticket != 0 {
-				ticket = a.Ticket
-			}
-			fmt.Fprintf(&b, "| %d | %s | #%d | %d | %s | %s | %s |\n", a.Resume, a.Stage, ticket, a.Attempt, a.Role, a.Outcome, cause)
+			fmt.Fprintf(&b, "| %d | %s | #%d | %d | %s | %s | %s | %s | %s |\n", a.Resume, a.Stage, s.ticketOr(a.Ticket), a.Attempt, a.Role,
+				a.Outcome, cause, durationOrNull(a.Seconds), countOrNull(a.Turns))
 		}
 		b.WriteString("\n")
 	}
+
+	s.renderGates(&b)
+	s.renderStages(&b)
 
 	fmt.Fprintf(&b, "Reports con `open_question`: %d. Reports con `blocked`: %d.\n\n", s.OpenQuestions, s.Blocked)
 	if len(s.Questions) > 0 {
@@ -328,6 +379,65 @@ func (s RunSummary) render() (string, error) {
 	return b.String(), nil
 }
 
+// ticketOr returns ticket, or the issue of the Run if ticket is 0.
+func (s RunSummary) ticketOr(ticket int) int {
+	if ticket != 0 {
+		return ticket
+	}
+	return s.Issue
+}
+
+// renderGates writes in b the section of the Gates: unknown in a Run Summary
+// of a previous Driver.
+func (s RunSummary) renderGates(b *strings.Builder) {
+	b.WriteString("### Gates\n\n")
+	switch {
+	case s.Gates == nil:
+		b.WriteString("Sin registrar: el Run Summary es de un Driver anterior.\n\n")
+		return
+	case len(s.Gates) == 0:
+		b.WriteString("Todavía ninguno.\n\n")
+		return
+	}
+	b.WriteString("| Resume | Stage | Ticket | Attempt | Resultado | Target | Duración |\n| --- | --- | --- | --- | --- | --- | --- |\n")
+	for _, g := range s.Gates {
+		target := ""
+		if g.Target != "" {
+			target = "`make " + g.Target + "`"
+		}
+		fmt.Fprintf(b, "| %d | %s | #%d | %d | %s | %s | %s |\n", g.Resume, g.Stage, s.ticketOr(g.Ticket), g.Attempt, g.Outcome, target,
+			time.Duration(g.Seconds)*time.Second)
+	}
+	b.WriteString("\n")
+}
+
+// renderStages writes in b the section of the Stages: unknown in a Run
+// Summary of a previous Driver.
+func (s RunSummary) renderStages(b *strings.Builder) {
+	b.WriteString("### Stages\n\n")
+	switch {
+	case s.Stages == nil:
+		b.WriteString("Sin registrar: el Run Summary es de un Driver anterior.\n\n")
+		return
+	case len(s.Stages) == 0:
+		b.WriteString("Todavía ninguna.\n\n")
+		return
+	}
+	b.WriteString("| Resume | Stage | Duración |\n| --- | --- | --- |\n")
+	for _, st := range s.Stages {
+		fmt.Fprintf(b, "| %d | %s | %s |\n", st.Resume, st.Stage, time.Duration(st.Seconds)*time.Second)
+	}
+	b.WriteString("\n")
+}
+
+// durationOrNull returns seconds as a duration, or null if it is unknown.
+func durationOrNull(seconds *int64) string {
+	if seconds == nil {
+		return "null"
+	}
+	return (time.Duration(*seconds) * time.Second).String()
+}
+
 func (s RunSummary) renderExits() string {
 	if len(s.Exits) == 0 {
 		return "ninguna todavía"
@@ -353,10 +463,31 @@ func countOrNull(n *int) string {
 type summary struct {
 	github GitHub
 	log    *slog.Logger
+	// clock is the clock of the Run.
+	clock Clock
+	// started is the start of this invocation of the Driver.
+	started time.Time
 
 	mu sync.Mutex
 	s  RunSummary
+	// spans are the Stages of this start that have started some Attempt or
+	// Gate, by Stage.
+	spans map[Stage]*span
 }
+
+// span is the time of a Stage in this start: from the start of its first
+// Attempt or Gate to the end of the last one.
+type span struct {
+	start, end time.Time
+	// open counts the Attempts and Gates that started and did not end yet.
+	open int
+	// row is the index of the Stage in the stages of the Run Summary, or -1
+	// until something of the Stage ends.
+	row int
+}
+
+// Clock tells the time of a Run: time.Now outside the tests.
+type Clock func() time.Time
 
 // loadSummary returns the Run Summary of this start of the Run of issue in
 // mode, with tickets: the previous Run Summary of the issue with one more
@@ -365,12 +496,15 @@ type summary struct {
 // it cannot, it starts over with a warning, because the measurement is never
 // a Gate. claim gets the Resumes of the Run Summary and returns the number of
 // the Resume of this invocation, which the Run Summary records: the folders
-// of attempts/ decide it, never the Run Summary.
-func loadSummary(ctx context.Context, gh GitHub, log *slog.Logger, mode string, issue int, tickets []int, claim func(resumes int) int) *summary {
-	fresh := newRunSummary(mode, issue, tickets)
+// of attempts/ decide it, never the Run Summary. started is the start of this
+// invocation of the Driver, on clock.
+func loadSummary(ctx context.Context, gh GitHub, log *slog.Logger, clock Clock, started time.Time,
+	mode string, issue int, tickets []int, claim func(resumes int) int,
+) *summary {
+	fresh := newRunSummary(mode, issue, tickets, started)
 	s, warning := previousSummary(ctx, gh, fresh)
 	s.Resumes = claim(s.Resumes)
-	sum := &summary{github: gh, log: log, s: s}
+	sum := &summary{github: gh, log: log, clock: clock, started: started.UTC(), s: s, spans: map[Stage]*span{}}
 	if warning != "" {
 		sum.warn(warning)
 	}
@@ -430,6 +564,54 @@ func (s *summary) attemptEnded(a RunAttempt) {
 		case OutcomeOK, OutcomeFailed:
 		}
 	})
+}
+
+// gateEnded records the end of Gate g.
+func (s *summary) gateEnded(g RunGate) {
+	s.record(func(rs *RunSummary) { rs.Gates = append(rs.Gates, g) })
+}
+
+// workStarted records that an Attempt or a Gate of stage started at at.
+func (s *summary) workStarted(stage Stage, at time.Time) {
+	s.record(func(*RunSummary) {
+		sp, ok := s.spans[stage]
+		if !ok {
+			sp = &span{start: at, end: at, row: -1}
+			s.spans[stage] = sp
+		}
+		sp.open++
+	})
+}
+
+// workEnded records that an Attempt or a Gate of stage that started with
+// workStarted ended at at.
+func (s *summary) workEnded(stage Stage, at time.Time) {
+	s.record(func(rs *RunSummary) {
+		if sp, ok := s.spans[stage]; ok {
+			sp.open = max(sp.open-1, 0)
+			s.extend(rs, stage, sp, at)
+		}
+	})
+}
+
+// extend makes sp, the span of stage, last until at, if it ends before it,
+// and writes it in the stages of rs.
+func (s *summary) extend(rs *RunSummary, stage Stage, sp *span, at time.Time) {
+	if at.After(sp.end) {
+		sp.end = at
+	}
+	row := RunStage{Stage: stage, Resume: rs.Resumes, Seconds: seconds(sp.end.Sub(sp.start))}
+	if sp.row < 0 {
+		rs.Stages = append(rs.Stages, row)
+		sp.row = len(rs.Stages) - 1
+		return
+	}
+	rs.Stages[sp.row] = row
+}
+
+// seconds returns d in whole seconds.
+func seconds(d time.Duration) int64 {
+	return int64(d / time.Second)
 }
 
 // tokensSpent adds the tokens of Attempt attempt of role in the Resume resume.
@@ -505,18 +687,32 @@ func (s *summary) ticketsPublished(tickets []int) {
 	s.record(func(rs *RunSummary) { rs.Tickets = nonNil(tickets) })
 }
 
-// exited records the exit of this start: the pull request ready when err is
-// nil, with the wall clock since the first start, or the Stage and the cause
-// of err.
+// exited records the exit of this start, with the time of its start and of
+// the exit: the pull request ready when err is nil, with the wall clock since
+// the first start, or the Stage and the cause of err. The Stages with an
+// Attempt or a Gate that did not end, and the Stage err stops, last until the
+// exit.
 func (s *summary) exited(err error) {
+	at := s.clock().UTC()
 	s.record(func(rs *RunSummary) {
-		if err == nil {
-			rs.Exits = append(rs.Exits, RunExit{Stage: StagePR, Cause: ExitPRReady})
-			seconds := int64(time.Since(rs.StartedAt) / time.Second)
-			rs.WallClockSeconds = &seconds
-			return
+		exit := RunExit{Stage: StagePR, Cause: ExitPRReady}
+		if err != nil {
+			exit = exitOf(err)
 		}
-		rs.Exits = append(rs.Exits, exitOf(err))
+		started := s.started
+		exit.StartedAt, exit.ExitedAt = &started, &at
+		rs.Exits = append(rs.Exits, exit)
+		for _, stage := range slices.Sorted(maps.Keys(s.spans)) {
+			sp := s.spans[stage]
+			if sp.open > 0 || (err != nil && stage == exit.Stage) {
+				sp.open = 0
+				s.extend(rs, stage, sp, at)
+			}
+		}
+		if err == nil {
+			wall := seconds(at.Sub(rs.StartedAt))
+			rs.WallClockSeconds = &wall
+		}
 	})
 }
 

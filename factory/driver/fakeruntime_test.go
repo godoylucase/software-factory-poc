@@ -66,6 +66,42 @@ type fakeAttempt struct {
 	// before runs at the start of the Attempt, as something the agent does
 	// outside its worktree.
 	before func() error
+	// took advances the clock of the runtime by this much before the Attempt
+	// returns, as an agent that takes that long.
+	took time.Duration
+	// turns and tools are what the runtime reports of the agent: nil is not
+	// reported.
+	turns *int
+	tools map[string]int
+}
+
+// fakeStart is the time of the fake clock of the tests until something
+// advances it.
+var fakeStart = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+
+// fakeClock is the clock of the tests: it only moves when advance moves it,
+// so the durations of a Run do not depend on the real clock.
+type fakeClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func newFakeClock() *fakeClock {
+	return &fakeClock{now: fakeStart}
+}
+
+// Now returns the time of the clock.
+func (c *fakeClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+// advance moves the clock by d.
+func (c *fakeClock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
 }
 
 // fakeRuntime is the runtime of the tests. It answers each invocation of a
@@ -96,6 +132,8 @@ type fakeRuntime struct {
 	// protected is what ProtectedDirs returns: nothing unless a test says
 	// so.
 	protected []string
+	// clock is the clock that the took of an Attempt advances.
+	clock *fakeClock
 }
 
 // ProtectedDirs returns the directories the test chose.
@@ -118,11 +156,12 @@ func (r *fakeRuntime) checked() []string {
 	return slices.Clone(r.checks)
 }
 
-func newFakeRuntime() *fakeRuntime {
+func newFakeRuntime(clock *fakeClock) *fakeRuntime {
 	return &fakeRuntime{
 		attempts:  map[driver.Role][]fakeAttempt{},
 		fallbacks: map[driver.Role]fakeAttempt{},
 		tickets:   map[int][]fakeAttempt{},
+		clock:     clock,
 	}
 }
 
@@ -267,6 +306,7 @@ func (r *fakeRuntime) Invoke(ctx context.Context, inv driver.Invocation) (driver
 			return driver.Response{}, err
 		}
 	}
+	r.clock.advance(scripted.took)
 	if scripted.err != nil {
 		return driver.Response{Tokens: scripted.tokens}, scripted.err
 	}
@@ -274,7 +314,7 @@ func (r *fakeRuntime) Invoke(ctx context.Context, inv driver.Invocation) (driver
 		<-ctx.Done()
 		return driver.Response{}, ctx.Err()
 	}
-	return driver.Response{Report: []byte(scripted.report), Tokens: scripted.tokens}, nil
+	return driver.Response{Report: []byte(scripted.report), Tokens: scripted.tokens, Turns: scripted.turns, Tools: scripted.tools}, nil
 }
 
 // fakeTranscript is what the fake runtime writes in the transcript of the

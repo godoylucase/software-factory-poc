@@ -89,7 +89,7 @@ func (k *implementerAttempt) ask(ctx context.Context, a attempt) (attemptResult,
 // runGate runs the Gate of the ticket on the worktree of Attempt a, which
 // fails with it red.
 func (k *implementerAttempt) runGate(ctx context.Context, a attempt) (attemptResult, error) {
-	gate, err := k.r.gate(ctx, k.r.attemptAttrs(a.round, a.n), a.worktree, k.r.ws.GateDir(k.r.audit(a.round, a.n)))
+	gate, err := k.r.gate(ctx, a.round, a.n, a.worktree)
 	if err != nil {
 		return attemptResult{}, attemptErr(k.stage, a.n, "%v", err)
 	}

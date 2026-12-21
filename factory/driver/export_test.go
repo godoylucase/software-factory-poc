@@ -3,6 +3,7 @@ package driver
 import (
 	"context"
 	"log/slog"
+	"time"
 )
 
 // Summary is the Run Summary of a start of a Run, for the external tests of
@@ -24,13 +25,24 @@ const (
 const ClientContractDoc = clientContractDoc
 
 // LoadSummary is the Run Summary of this start of the Run of issue in mode,
-// direct or breakdown, with tickets: see loadSummary.
-func LoadSummary(ctx context.Context, gh GitHub, log *slog.Logger, mode string, issue int, tickets []int, claim func(resumes int) int) *Summary {
-	return loadSummary(ctx, gh, log, mode, issue, tickets, claim)
+// direct or breakdown, with tickets, started on clock at its time when
+// LoadSummary is called: see loadSummary.
+func LoadSummary(ctx context.Context, gh GitHub, log *slog.Logger, clock Clock, mode string, issue int, tickets []int, claim func(resumes int) int) *Summary {
+	return loadSummary(ctx, gh, log, clock, clock(), mode, issue, tickets, claim)
 }
 
 // AttemptEnded is the event of the end of Attempt a.
 func (s *summary) AttemptEnded(a RunAttempt) { s.attemptEnded(a) }
+
+// GateEnded is the event of the end of Gate g.
+func (s *summary) GateEnded(g RunGate) { s.gateEnded(g) }
+
+// WorkStarted is the event of the start of an Attempt or a Gate of stage at
+// at.
+func (s *summary) WorkStarted(stage Stage, at time.Time) { s.workStarted(stage, at) }
+
+// WorkEnded is the event of the end of an Attempt or a Gate of stage at at.
+func (s *summary) WorkEnded(stage Stage, at time.Time) { s.workEnded(stage, at) }
 
 // TokensSpent is the event of the tokens of an Attempt.
 func (s *summary) TokensSpent(role Role, runtime RuntimeName, model string, resume, attempt int, tokens *Tokens) {

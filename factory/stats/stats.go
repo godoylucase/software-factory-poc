@@ -1,6 +1,7 @@
 // Package stats measures many Runs together: which part of the finished Runs
-// were Autonomous Runs, which Interventions the others needed and how many
-// tokens each merged pull request cost. It only reads GitHub and git: it
+// were Autonomous Runs, which Interventions the others needed, how many
+// tokens each merged pull request cost and how long the finished Runs waited
+// for the HumanEngineer. It only reads GitHub and git: it
 // never writes in GitHub, in a ref of git or in .factory/.
 package stats
 
@@ -116,6 +117,9 @@ type run struct {
 	noCost string
 	// merged says the pull request of the Run was merged.
 	merged bool
+	// wait is how long a finished Run waited for the HumanEngineer; nil if
+	// it is unknown.
+	wait *time.Duration
 }
 
 // Report prints in w the autonomy and the cost of the Runs of gh: the Runs are the issues
@@ -200,6 +204,7 @@ func measure(ctx context.Context, gh GitHub, c Comment, opts Options) (run, bool
 		}
 	}
 	r.state = stateFinished
+	r.wait = humanWait(s)
 	r.interventions = resumes(s)
 	own, warnings := ownCommits(ctx, opts.Dir, c.Issue, pr.Number, commits)
 	r.interventions = append(r.interventions, own...)
@@ -253,6 +258,52 @@ func cost(s driver.RunSummary) (map[costKey]counts, string) {
 		out[k] = c
 	}
 	return out, ""
+}
+
+// humanWait returns how long the Run of s waited for the HumanEngineer: the
+// time between each exit and the next start, added up. It is unknown (nil)
+// if some exit lacks the time of its start or of its exit, as in a Run
+// Summary of a previous Driver, or if some start has no exit.
+func humanWait(s driver.RunSummary) *time.Duration {
+	if len(s.Exits) != s.Resumes+1 {
+		return nil
+	}
+	var wait time.Duration
+	for i, e := range s.Exits {
+		if e.StartedAt == nil || e.ExitedAt == nil {
+			return nil
+		}
+		if i > 0 {
+			wait += e.StartedAt.Sub(*s.Exits[i-1].ExitedAt)
+		}
+	}
+	return &wait
+}
+
+// renderWait prints in b how long each finished Run of runs waited for the
+// HumanEngineer, and the total of the ones whose wait is known.
+func renderWait(b *strings.Builder, runs []run) {
+	var total time.Duration
+	var known int
+	var lines []string
+	for _, r := range runs {
+		if r.state != stateFinished {
+			continue
+		}
+		if r.wait == nil {
+			lines = append(lines, fmt.Sprintf("- #%d: desconocida, su Run Summary no registra la hora de cada arranque y de cada salida\n", r.issue))
+			continue
+		}
+		known++
+		total += *r.wait
+		lines = append(lines, fmt.Sprintf("- #%d: %s\n", r.issue, *r.wait))
+	}
+	if len(lines) == 0 {
+		b.WriteString("Espera al HumanEngineer: ningún Run terminó.\n\n")
+		return
+	}
+	fmt.Fprintf(b, "Espera al HumanEngineer: %s en total, de %d Runs terminados con la espera conocida.\n%s\n",
+		total, known, strings.Join(lines, ""))
 }
 
 // resumes are the Interventions of the Resumes of s: one per Resume, of the
@@ -320,6 +371,7 @@ func render(w io.Writer, runs []run) error {
 	}
 
 	renderCost(&b, runs)
+	renderWait(&b, runs)
 
 	var lines, noDataLines, noCost, unverified []string
 	for _, r := range runs {

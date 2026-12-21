@@ -101,6 +101,13 @@ type Response struct {
 	// Tokens are the tokens of the Attempt, or nil if the runtime did not
 	// report them.
 	Tokens *Tokens
+	// Turns are the turns of the Attempt, or nil if the runtime did not report
+	// them.
+	Turns *int
+	// Tools are the tools the Attempt used, as the number of uses by name of
+	// tool, or nil if the runtime did not report them. Empty means it used
+	// none.
+	Tools map[string]int
 }
 
 // Tokens are the input and output tokens of one Attempt. The input comes in
