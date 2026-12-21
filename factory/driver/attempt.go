@@ -113,7 +113,7 @@ type attempt struct {
 func (r *run) end(ctx context.Context, round attemptRound, n int, res attemptResult, err error) {
 	attrs := r.attemptAttrs(round, n)
 	if res.outcome == "" {
-		attrs = append(attrs, slog.String("outcome", "error"), slog.String("error", err.Error()))
+		attrs = append(attrs, slog.String(attrOutcome, LogOutcomeError), slog.String(attrError, err.Error()))
 		r.log.InfoContext(ctx, MsgAttemptEnds, attrs...)
 		return
 	}
@@ -121,12 +121,12 @@ func (r *run) end(ctx context.Context, round attemptRound, n int, res attemptRes
 	if round.ticket != nil {
 		rec.Ticket = round.ticket.Number
 	}
-	attrs = append(attrs, slog.String("outcome", string(res.outcome)))
+	attrs = append(attrs, slog.String(attrOutcome, string(res.outcome)))
 	if f := res.failure; f != nil {
 		rec.Cause, rec.Target = f.cause(), f.target()
-		attrs = append(attrs, slog.String("cause", string(f.cause())))
+		attrs = append(attrs, slog.String(attrCause, string(f.cause())))
 		if f.target() != "" {
-			attrs = append(attrs, slog.String("target", f.target()))
+			attrs = append(attrs, slog.String(attrTarget, f.target()))
 		}
 	}
 	r.summary.attemptEnded(rec)
@@ -137,11 +137,11 @@ func (r *run) end(ctx context.Context, round attemptRound, n int, res attemptRes
 // round: its Stage, its Role, its ticket and its Resume.
 func (r *run) attemptAttrs(round attemptRound, n int) []any {
 	return []any{
-		slog.String("stage", string(round.stage)),
-		slog.String("role", string(round.role)),
-		slog.Int("ticket", r.ticketOf(round)),
-		slog.Int("attempt", n),
-		slog.Int("resume", r.resume),
+		slog.String(attrStage, string(round.stage)),
+		slog.String(attrRole, string(round.role)),
+		slog.Int(attrTicket, r.ticketOf(round)),
+		slog.Int(attrAttempt, n),
+		slog.Int(attrResume, r.resume),
 	}
 }
 

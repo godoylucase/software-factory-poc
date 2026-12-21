@@ -259,7 +259,7 @@ func buildDetail(ctx context.Context, checkout string, run Run, choices []Run, d
 		lines = lastStart(all)
 		d.Lock = lockHeld(ws.Lock())
 		for _, l := range lines {
-			d.Log = append(d.Log, LogEntry{Level: l.level, Msg: l.msg, Time: l.time.Local().Format("15:04:05")})
+			d.Log = append(d.Log, LogEntry{Level: l.Level, Msg: l.Msg, Time: l.Time.Local().Format("15:04:05")})
 		}
 	}
 	commits := runCommits(ctx, worktreeOf(run, checkout), baseRef(checkout), run.Issue)
@@ -390,9 +390,9 @@ func ticketStatus(in ticketInput) (TicketStatus, string) {
 func openWork(events []logLine) (role string, open bool) {
 	var attempt, gate bool
 	for _, e := range events {
-		switch e.msg {
+		switch e.Msg {
 		case driver.MsgAttemptStarts:
-			attempt, role = true, roleTitle(e.attrs["role"])
+			attempt, role = true, roleTitle(string(e.Role))
 		case driver.MsgAttemptEnds:
 			attempt = false
 		case driver.MsgGateStarts:
@@ -412,8 +412,8 @@ func openWork(events []logLine) (role string, open bool) {
 func implementationDone(events []logLine) bool {
 	done := false
 	for _, e := range events {
-		if e.msg == driver.MsgAttemptEnds && e.attrs["stage"] == string(driver.StageImplementation) {
-			done = e.attrs["outcome"] == "ok"
+		if e.Msg == driver.MsgAttemptEnds && e.Stage == driver.StageImplementation {
+			done = e.Outcome == string(driver.OutcomeOK)
 		}
 	}
 	return done
@@ -438,12 +438,11 @@ func roleTitle(role string) string {
 // ticketEvents are the lines of the Attempts and the Gates of ticket in
 // lines.
 func ticketEvents(lines []logLine, ticket int) []logLine {
-	want := strconv.Itoa(ticket)
 	var out []logLine
 	for _, l := range lines {
-		switch l.msg {
+		switch l.Msg {
 		case driver.MsgAttemptStarts, driver.MsgAttemptEnds, driver.MsgGateStarts, driver.MsgGateEnds:
-			if l.attrs["ticket"] == want {
+			if l.Ticket != nil && *l.Ticket == ticket {
 				out = append(out, l)
 			}
 		}
@@ -498,7 +497,7 @@ func causeOf(lines []logLine) stopCause {
 	if statusOf(last) != StatusStopped {
 		return stopOther
 	}
-	switch msg := last.msg; {
+	switch msg := last.Msg; {
 	case strings.Contains(msg, driver.MsgStopped+"preflight: ") && strings.Contains(msg, "no cumple el contrato del cliente"):
 		return stopContract
 	case strings.Contains(msg, driver.MsgStopped+"Stage "+string(driver.StagePublication)+": "):

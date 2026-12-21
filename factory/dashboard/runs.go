@@ -11,7 +11,6 @@ import (
 	"context"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -171,7 +170,7 @@ func readWorktree(wt string) []Run {
 func readRun(issue int, ws workspace.Issue) Run {
 	run := Run{Issue: issue, Status: StatusUnknown}
 	if last, ok := lastLogLine(ws.Log()); ok {
-		run.LastActivity, run.LastEvent = last.time, last.msg
+		run.LastActivity, run.LastEvent = last.Time, last.Msg
 		run.Status = statusOf(last)
 	}
 	if lockHeld(ws.Lock()) {
@@ -185,27 +184,23 @@ func readRun(issue int, ws workspace.Issue) Run {
 // other line is a start without exit.
 func statusOf(last logLine) Status {
 	switch {
-	case last.level == "ERROR" && strings.HasPrefix(last.msg, driver.MsgStoppedPrefix) && strings.Contains(last.msg, driver.MsgStopped):
+	case last.Level == "ERROR" && strings.HasPrefix(last.Msg, driver.MsgStoppedPrefix) && strings.Contains(last.Msg, driver.MsgStopped):
 		return StatusStopped
-	case strings.HasPrefix(last.msg, driver.MsgPRReady),
-		strings.HasPrefix(last.msg, driver.MsgPRAlreadyReady):
+	case strings.HasPrefix(last.Msg, driver.MsgPRReady),
+		strings.HasPrefix(last.Msg, driver.MsgPRAlreadyReady):
 		return StatusPRReady
 	default:
 		return StatusInterrupted
 	}
 }
 
-// logLine is a line of driver.log.
-type logLine struct {
-	time  time.Time
-	level string
-	msg   string
-	// attrs are the attributes after msg, by key; nil if it has none.
-	attrs map[string]string
-}
+// logLine is a line of driver.log, as the decoder of the Driver reads it in
+// the format it has: the Dashboard reads the log only through it.
+type logLine = driver.LogLine
 
-// readLog reads the lines of driver.log at path it can parse. It is empty if
-// the file is missing or cannot be read.
+// readLog reads the lines of driver.log at path it can parse, in JSON or in
+// the text of a previous Driver. It is empty if the file is missing or
+// cannot be read.
 func readLog(path string) []logLine {
 	f, err := os.Open(path) //nolint:gosec // a file of the .factory/ the Dashboard shows
 	if err != nil {
@@ -216,7 +211,7 @@ func readLog(path string) []logLine {
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
 	for sc.Scan() {
-		if l, ok := parseLine(sc.Text()); ok {
+		if l, ok := driver.ParseLogLine(sc.Text()); ok {
 			lines = append(lines, l)
 		}
 	}
@@ -269,74 +264,7 @@ func lastLogLine(path string) (logLine, bool) {
 }
 
 // parseLogBytes parses a line of driver.log without its newline, as a
-// bufio.Scanner gives it.
+// bufio.Scanner gives it, with the decoder of the Driver.
 func parseLogBytes(b []byte) (logLine, bool) {
-	return parseLine(string(bytes.TrimSuffix(b, []byte("\r"))))
-}
-
-// parseLine parses a line of the text format of log/slog: time=, level= and
-// msg=, in that order, and the attributes after msg. An attribute it cannot
-// parse ends the attributes, not the line.
-func parseLine(s string) (logLine, bool) {
-	rawTime, rest, ok := field(s, "time")
-	if !ok {
-		return logLine{}, false
-	}
-	t, err := time.Parse(time.RFC3339Nano, rawTime)
-	if err != nil {
-		return logLine{}, false
-	}
-	level, rest, ok := field(rest, "level")
-	if !ok {
-		return logLine{}, false
-	}
-	msg, rest, ok := field(rest, "msg")
-	if !ok {
-		return logLine{}, false
-	}
-	return logLine{time: t, level: level, msg: msg, attrs: parseAttrs(rest)}, true
-}
-
-// parseAttrs parses the attributes key=value of s, up to the first one it
-// cannot parse.
-func parseAttrs(s string) map[string]string {
-	var attrs map[string]string
-	for s != "" {
-		key, _, ok := strings.Cut(s, "=")
-		if !ok || key == "" || strings.ContainsAny(key, ` "`) {
-			break
-		}
-		var value string
-		value, s, ok = field(s, key)
-		if !ok {
-			break
-		}
-		if attrs == nil {
-			attrs = map[string]string{}
-		}
-		attrs[key] = value
-	}
-	return attrs
-}
-
-// field reads key=value at the start of s, with value quoted or bare, and
-// returns the value and what follows it.
-func field(s, key string) (value, rest string, ok bool) {
-	s, ok = strings.CutPrefix(s, key+"=")
-	if !ok {
-		return "", "", false
-	}
-	if strings.HasPrefix(s, `"`) {
-		quoted, err := strconv.QuotedPrefix(s)
-		if err != nil {
-			return "", "", false
-		}
-		value, err = strconv.Unquote(quoted)
-		if err != nil {
-			return "", "", false
-		}
-		return value, strings.TrimPrefix(s[len(quoted):], " "), true
-	}
-	value, rest, _ = strings.Cut(s, " ")
-	return value, rest, true
+	return driver.ParseLogLine(string(b))
 }

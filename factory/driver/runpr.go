@@ -90,11 +90,23 @@ func (r *run) pr() runPR {
 	return runPR{github: r.github, branch: r.branch(), base: r.cfg.GitHub.BaseBranch, issue: r.issue}
 }
 
+// syncPR is sync of the pull request of r with state, as the Operation that
+// opens or updates the pull request in stage.
+func (r *run) syncPR(ctx context.Context, stage Stage, state prState) (PullRequest, error) {
+	var pr PullRequest
+	err := r.operation(ctx, OpSyncPR, stage, 0, func() error {
+		var err error
+		pr, _, err = r.pr().sync(ctx, state)
+		return err
+	})
+	return pr, err
+}
+
 // sync finds the open pull request of the branch and regenerates its draft
 // body, without touching its title. Without one, it opens it in draft with
 // the title of the issue, but only if something is done: otherwise it opens
 // nothing and returns false.
-func (p runPR) sync(ctx context.Context, state prState) (PullRequest, bool, error) { //nolint:unparam // no Stage reads the bool yet
+func (p runPR) sync(ctx context.Context, state prState) (PullRequest, bool, error) {
 	body := draftBody(state)
 	pr, found, err := p.github.FindPullRequest(ctx, p.branch)
 	if err != nil {

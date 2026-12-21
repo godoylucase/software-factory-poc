@@ -172,7 +172,7 @@ func (r *run) endReview(ctx context.Context, worktree string, findings []finding
 	if err != nil {
 		return "", stageErr(StageReview, "no se pudo leer el commit del review: %v", err)
 	}
-	return commit, r.push(ctx, StageReview, worktree)
+	return commit, r.push(ctx, StageReview, 0, worktree)
 }
 
 // readOnlyRound is a round of role, which does not edit code (the Reviewer
@@ -209,7 +209,10 @@ func (r *run) reviewEntry(count int, fix implementerReport) ledgerEntry {
 // merge-base of worktree with the base branch of the config) and start, the commit worktree is
 // on, where a recreated worktree starts.
 func (r *run) fixedPoint(ctx context.Context, stage Stage, worktree string) (fixedPoint, start string, err error) {
-	if err := git(ctx, r.repoDir, "fetch", "--quiet", "origin"); err != nil {
+	err = r.operation(ctx, OpFetchBase, stage, 0, func() error {
+		return git(ctx, r.repoDir, "fetch", "--quiet", "origin")
+	})
+	if err != nil {
 		return "", "", stageErr(stage, "no se pudo hacer git fetch de origin: %v", err)
 	}
 	fixedPoint, err = gitOutput(ctx, worktree, "merge-base", "HEAD", r.cfg.baseRef())

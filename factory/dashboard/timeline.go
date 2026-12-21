@@ -32,11 +32,29 @@ type TimelineResume struct {
 	Steps  []TimelineStep
 }
 
-// TimelineStep is one row of the timeline: an Attempt, or a pass between
-// agents that comes before the Attempt that receives it.
+// TimelineStep is one row of the timeline: an Attempt, a pass between agents
+// that comes before the Attempt that receives it, or an Operation of the
+// Driver, between the Attempts in the order of the log.
 type TimelineStep struct {
-	Attempt *TimelineAttempt
-	Handoff *Handoff
+	Attempt   *TimelineAttempt
+	Handoff   *Handoff
+	Operation *TimelineOperation
+	// at is the index in the log of the first line of the Attempt of the row,
+	// or of the one it passes to; -1 if it has none.
+	at int
+}
+
+// TimelineOperation is one Operation of the Driver in the timeline.
+type TimelineOperation struct {
+	// Name is the name of the Operation as the page shows it.
+	Name string
+	// Stage and Ticket are the ones it runs in; empty and 0 if none, as the
+	// preflight.
+	Stage  string
+	Ticket int
+	// Outcome is its outcome in the log, "en curso" while it runs, or unknown.
+	Outcome  string
+	Duration string
 }
 
 // TimelineAttempt is one Attempt of the timeline, or a Gate that runs
@@ -159,12 +177,13 @@ func buildTimeline(attempts string, issue int, lines []logLine, summary *driver.
 	if attempts != "" {
 		readAttemptFolders(attempts, issue, row)
 	}
+	ops := readOperations(lines)
 	for i, l := range lines {
-		gate := l.msg == driver.MsgGateStarts || l.msg == driver.MsgGateEnds
-		if !gate && l.msg != driver.MsgAttemptStarts && l.msg != driver.MsgAttemptEnds {
+		gate := l.Msg == driver.MsgGateStarts || l.Msg == driver.MsgGateEnds
+		if !gate && l.Msg != driver.MsgAttemptStarts && l.Msg != driver.MsgAttemptEnds {
 			continue
 		}
-		k, ok := keyOf(l.attrs)
+		k, ok := keyOf(l)
 		// The Gate of an Attempt is part of its row; only a Gate outside an
 		// Attempt, whose Attempt is 0, has its own.
 		if !ok || gate != (k.attempt == 0) {
@@ -174,13 +193,13 @@ func buildTimeline(attempts string, issue int, lines []logLine, summary *driver.
 		if r.first < 0 {
 			r.first = i
 		}
-		if l.msg == driver.MsgAttemptStarts || l.msg == driver.MsgGateStarts {
-			r.started = l.time
+		if l.Msg == driver.MsgAttemptStarts || l.Msg == driver.MsgGateStarts {
+			r.started = l.Time
 			continue
 		}
-		r.ended, r.hasEnd = l.time, true
+		r.ended, r.hasEnd = l.Time, true
 		// A Gate that failed says which target did, as its cause.
-		r.outcome, r.cause, r.hasData = l.attrs["outcome"], cmp.Or(l.attrs["cause"], l.attrs["target"]), true
+		r.outcome, r.cause, r.hasData = l.Outcome, cmp.Or(l.Cause, l.Target), true
 	}
 	if summary != nil {
 		for _, a := range summary.Attempts {
@@ -199,13 +218,178 @@ func buildTimeline(attempts string, issue int, lines []logLine, summary *driver.
 		}
 		byResume[r.key.resume] = append(byResume[r.key.resume], r)
 	}
+	opsByResume := map[int][]*operationRow{}
+	for _, o := range ops {
+		opsByResume[o.resume] = append(opsByResume[o.resume], o)
+	}
+	resumes := slices.Sorted(maps.Keys(byResume))
+	for n := range opsByResume {
+		if _, ok := byResume[n]; !ok {
+			resumes = append(resumes, n)
+		}
+	}
+	slices.Sort(resumes)
 	t := Timeline{Time: runTime(lines, summary), Tokens: runTokens(rows, summary, alive)}
-	for _, n := range slices.Sorted(maps.Keys(byResume)) {
+	for _, n := range resumes {
 		attempts := byResume[n]
 		slices.SortFunc(attempts, compareRows)
-		t.Resumes = append(t.Resumes, TimelineResume{Number: n, Steps: steps(attempts, summary, alive)})
+		t.Resumes = append(t.Resumes, TimelineResume{
+			Number: n,
+			Steps:  withOperations(steps(attempts, summary, alive), opsByResume[n], alive),
+		})
 	}
 	return t
+}
+
+// operationRow is what the timeline gathers of one Operation of the Driver.
+type operationRow struct {
+	op     driver.Operation
+	stage  string
+	ticket int
+	resume int
+	// first is the index of its start line in the log.
+	first          int
+	started, ended time.Time
+	hasEnd         bool
+	outcome        string
+	durationMS     *int64
+}
+
+// operationKey pairs the end line of an Operation with its start.
+type operationKey struct {
+	op     driver.Operation
+	stage  string
+	ticket int
+	resume int
+}
+
+// readOperations are the Operations of lines, in the order they started,
+// each with its end if the log has it. An Operation without its Resume, as
+// the preflight, is of the Resume of its start of the Driver.
+func readOperations(lines []logLine) []*operationRow {
+	resumes := startResumes(lines)
+	var ops []*operationRow
+	open := map[operationKey][]*operationRow{}
+	for i, l := range lines {
+		if l.Operation == "" || (l.Msg != driver.MsgOperationStarts && l.Msg != driver.MsgOperationEnds) {
+			continue
+		}
+		k := operationKey{op: l.Operation, stage: string(l.Stage), resume: resumes[i]}
+		if l.Ticket != nil {
+			k.ticket = *l.Ticket
+		}
+		if l.Resume != nil {
+			k.resume = *l.Resume
+		}
+		if l.Msg == driver.MsgOperationStarts {
+			o := &operationRow{op: k.op, stage: k.stage, ticket: k.ticket, resume: k.resume, first: i, started: l.Time}
+			ops = append(ops, o)
+			open[k] = append(open[k], o)
+			continue
+		}
+		pending := open[k]
+		if len(pending) == 0 {
+			continue
+		}
+		o := pending[0]
+		open[k] = pending[1:]
+		o.ended, o.hasEnd, o.outcome, o.durationMS = l.Time, true, l.Outcome, l.DurationMS
+	}
+	return ops
+}
+
+// startResumes is the Resume of the start of the Driver of every line of
+// lines: the one its lines name or, if none does, the one after the previous
+// start.
+func startResumes(lines []logLine) []int {
+	out := make([]int, len(lines))
+	next := 0
+	for start := 0; start < len(lines); {
+		end := start
+		for end < len(lines)-1 && !isExit(lines[end]) {
+			end++
+		}
+		resume := next
+		for _, l := range lines[start : end+1] {
+			if l.Resume != nil {
+				resume = *l.Resume
+				break
+			}
+		}
+		for i := start; i <= end; i++ {
+			out[i] = resume
+		}
+		next, start = resume+1, end+1
+	}
+	return out
+}
+
+// withOperations puts ops, the Operations of a Resume in the order they
+// started, between steps, its Attempts, in the order of the log: an
+// Operation goes before the first row that started after it, and the ones
+// after every row go last.
+func withOperations(steps []TimelineStep, ops []*operationRow, alive bool) []TimelineStep {
+	out := make([]TimelineStep, 0, len(steps)+len(ops))
+	i := 0
+	for _, s := range steps {
+		for s.at >= 0 && i < len(ops) && ops[i].first < s.at {
+			out = append(out, TimelineStep{Operation: timelineOperation(ops[i], alive), at: ops[i].first})
+			i++
+		}
+		out = append(out, s)
+	}
+	for ; i < len(ops); i++ {
+		out = append(out, TimelineStep{Operation: timelineOperation(ops[i], alive), at: ops[i].first})
+	}
+	return out
+}
+
+// timelineOperation is o as the timeline shows it.
+func timelineOperation(o *operationRow, alive bool) *TimelineOperation {
+	op := &TimelineOperation{Name: operationName(o.op), Stage: o.stage, Ticket: o.ticket, Outcome: unknown, Duration: unknown}
+	if o.stage == "" {
+		op.Ticket = 0
+	}
+	switch {
+	case o.hasEnd && o.outcome != "":
+		op.Outcome = o.outcome
+	case !o.hasEnd && alive:
+		op.Outcome = "en curso"
+	}
+	switch {
+	case o.durationMS != nil:
+		op.Duration = formatDuration(time.Duration(*o.durationMS) * time.Millisecond)
+	case o.hasEnd:
+		op.Duration = formatDuration(o.ended.Sub(o.started))
+	}
+	return op
+}
+
+// operationName is the name of an Operation of the Driver as the page shows
+// it; an Operation it does not know shows as the log names it.
+func operationName(op driver.Operation) string {
+	switch op {
+	case driver.OpPreflight:
+		return "preflight"
+	case driver.OpFetchBase:
+		return "fetch de la base"
+	case driver.OpCreateWorktree:
+		return "crear un worktree"
+	case driver.OpRemoveWorktree:
+		return "borrar un worktree"
+	case driver.OpMergeTicket:
+		return "merge del ticket"
+	case driver.OpPush:
+		return "push"
+	case driver.OpPublishTicket:
+		return "publicar un ticket"
+	case driver.OpPublishRunSummary:
+		return "publicar el Run Summary"
+	case driver.OpSyncPR:
+		return "abrir o actualizar el PR"
+	default:
+		return string(op)
+	}
 }
 
 // readAttemptFolders adds to row the Attempts of the folders of every Resume
@@ -249,20 +433,11 @@ func folderKey(name string, issue int) (attemptKey, bool) {
 }
 
 // keyOf is the Attempt the attributes of a line of the log name.
-func keyOf(attrs map[string]string) (attemptKey, bool) {
-	var k attemptKey
-	var err error
-	k.stage, k.role = attrs["stage"], attrs["role"]
-	if k.ticket, err = strconv.Atoi(attrs["ticket"]); err != nil {
+func keyOf(l logLine) (attemptKey, bool) {
+	if l.Ticket == nil || l.Attempt == nil || l.Resume == nil || l.Stage == "" || l.Role == "" {
 		return attemptKey{}, false
 	}
-	if k.attempt, err = strconv.Atoi(attrs["attempt"]); err != nil {
-		return attemptKey{}, false
-	}
-	if k.resume, err = strconv.Atoi(attrs["resume"]); err != nil {
-		return attemptKey{}, false
-	}
-	return k, k.stage != "" && k.role != ""
+	return attemptKey{stage: string(l.Stage), role: string(l.Role), ticket: *l.Ticket, attempt: *l.Attempt, resume: *l.Resume}, true
 }
 
 // compareRows orders the Attempts of a Resume as they started in the log;
@@ -315,7 +490,7 @@ func steps(attempts []*attemptRow, summary *driver.RunSummary, alive bool) []Tim
 		k := r.key
 		if k.attempt == 0 {
 			// A Gate outside an Attempt receives nothing from an agent.
-			out = append(out, TimelineStep{Attempt: timelineAttempt(r, alive)})
+			out = append(out, TimelineStep{Attempt: timelineAttempt(r, alive), at: r.first})
 			continue
 		}
 		var h *Handoff
@@ -342,9 +517,9 @@ func steps(attempts []*attemptRow, summary *driver.RunSummary, alive bool) []Tim
 			implemented[k.ticket] = r
 		}
 		if h != nil {
-			out = append(out, TimelineStep{Handoff: h})
+			out = append(out, TimelineStep{Handoff: h, at: r.first})
 		}
-		out = append(out, TimelineStep{Attempt: timelineAttempt(r, alive)})
+		out = append(out, TimelineStep{Attempt: timelineAttempt(r, alive), at: r.first})
 	}
 	return out
 }
@@ -643,7 +818,7 @@ func runTime(lines []logLine, summary *driver.RunSummary) string {
 	if len(lines) == 0 {
 		return unknown
 	}
-	return formatDuration(lines[len(lines)-1].time.Sub(lines[0].time)) + " hasta el último evento"
+	return formatDuration(lines[len(lines)-1].Time.Sub(lines[0].Time)) + " hasta el último evento"
 }
 
 // formatDuration writes d in seconds, minutes and hours.

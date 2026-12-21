@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/godoylucase/software-factory-poc/factory/driver"
 	"github.com/godoylucase/software-factory-poc/factory/workspace"
 )
 
@@ -93,8 +94,15 @@ func TestFactory_LogsAFailedPreflightOnTheTerminalAndInDriverLog(t *testing.T) {
 	require.NoError(t, err)
 	for name, text := range map[string]string{"terminal": out, "driver.log": string(log)} {
 		require.Equal(t, 1, strings.Count(text, "`gh` no está autenticado"), "%s says it once:\n%s", name, text)
-		require.Contains(t, text, "level=ERROR", name)
 	}
+	require.Contains(t, out, "level=ERROR")
+	var levels []string
+	for raw := range strings.Lines(string(log)) {
+		l, ok := driver.ParseLogLine(raw)
+		require.True(t, ok, raw)
+		levels = append(levels, l.Level)
+	}
+	require.Contains(t, levels, "ERROR", "driver.log")
 }
 
 func TestFactory_AnInvalidIssueCreatesNoFile(t *testing.T) {

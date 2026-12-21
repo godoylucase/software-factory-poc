@@ -18,10 +18,31 @@ El exit code es 0 solo cuando el PR queda listo para review (o ya lo estaba). Si
 
 ## Log
 
-Todo lo que el **Driver** informa sale por un único logger (`log/slog`, formato texto): cada línea lleva su hora (`time=`), su nivel (`level=INFO`, `WARN` o `ERROR`) y el mensaje en español. El log se ve en la terminal y además se agrega al final de `.factory/issue-<n>/driver.log`, un archivo por issue que acumula todos los arranques: ninguno borra lo que escribió otro, y el **Driver** no lo rota ni lo borra.
+Todo lo que el **Driver** informa sale por un único logger (`log/slog`): cada línea lleva su hora (`time`), su nivel (`level`: `INFO`, `WARN` o `ERROR`), el mensaje en español (`msg`) y sus atributos. El log se ve en la terminal en formato texto (`time=… level=INFO msg=…`) y además se agrega al final de `.factory/issue-<n>/driver.log` con las mismas líneas en JSON, un objeto por línea, que se lee a mano con `jq`:
+
+```bash
+jq -c 'select(.msg == "termina la Operation") | {operation, stage, outcome, duration_ms}' .factory/issue-<n>/driver.log
+```
+
+`driver.log` es un archivo por issue que acumula todos los arranques: ninguno borra lo que escribió otro, y el **Driver** no lo rota ni lo borra. Por eso un mismo `driver.log` puede tener líneas en texto, de un **Driver** anterior a este formato, seguidas de líneas en JSON. El schema de una línea es el tipo `LogLine` de [`driver/logline.go`](../../driver/logline.go), con sus atributos (`stage`, `role`, `ticket`, `attempt`, `resume`, `operation`, `outcome`, `cause`, `target`, `error` y `duration_ms`), y `ParseLogLine` es su único decodificador: lee cada línea en el formato que tenga. Los mensajes y la lista de **Operations** están en [`driver/signals.go`](../../driver/signals.go). El [**Dashboard**](dashboard.md) lee el log solo a través de ese decodificador.
 
 - Con nivel `INFO`: el preflight en verde, el PR listo, cada ticket que arranca en un **Run** con **Breakdown**, y el comienzo y el final de cada **Attempt**. Las dos líneas de un **Attempt** llevan su **Stage**, su **Role**, su ticket (el propio issue en un **Direct Run** y en los **Stages** de review y PR), su número y su **Resume**, y la del final suma su resultado (`outcome`) y, si falló, su causa (`cause`) y, si la causa es el **Gate**, `target=factory-gate`. Un **Attempt** cortado antes de tener resultado, por ejemplo porque se canceló el **Run**, termina con `outcome=error` y el error.
 - Con nivel `INFO`, también el comienzo (`empieza el Gate`) y el final (`termina el Gate`) de cada **Gate** del ticket: el de cada **Attempt**, el que corre después del merge de un ticket y el final del PR. Llevan los mismos atributos que las líneas del **Attempt**: **Stage**, **Role**, ticket, número de **Attempt** y **Resume**. El **Gate** después del merge y el final no son de un **Attempt**, así que llevan `attempt=0`: el primero, `stage=integration`, `role=implementer` y el ticket mergeado; el final, `stage=pr`, `role=pr_writer` y el issue. La línea del final suma el resultado: `outcome=ok`, `outcome=failed` con `target=factory-gate` si quedó en rojo, o `outcome=error` y el error si no se pudo correr. Entre las dos líneas, el **Atomic Agent** ya devolvió su **Report** y lo que corre es el **Gate**. El preflight tiene sus propias líneas.
+- Con nivel `INFO`, también el comienzo (`empieza la Operation`) y el final (`termina la Operation`) de cada **Operation**, el trabajo del **Driver** entre un **Attempt** y otro. La lista es cerrada:
+
+  | `operation` | Qué hace el **Driver** |
+  | --- | --- |
+  | `preflight` | el [preflight](preflight.md) entero, con las **Operations** que corren adentro. |
+  | `fetch_base` | `git fetch` de `origin`, en el preflight y antes del review y del PR. |
+  | `create_worktree` | crea o recrea un worktree: el del preflight, el del **Run** o el de un ticket. |
+  | `remove_worktree` | borra un worktree: el del preflight, el de un ticket integrado o el del **Run** con el PR listo. |
+  | `merge_ticket` | mergea la punta de la rama de integración en la rama de un ticket; un merge con conflictos termina bien: los conflictos van al **Implementer**. |
+  | `push` | pushea la rama del **Run**. |
+  | `publish_ticket` | crea en GitHub el sub-issue de un ticket del **Breakdown**. |
+  | `publish_run_summary` | publica o actualiza el comentario del [**Run Summary**](auditoria.md#run-summary). |
+  | `sync_pr` | abre o actualiza el PR del **Run**: el cuerpo en draft o, en el **Stage** de PR, el título, el cuerpo final y el listo para review. |
+
+  Las dos líneas llevan `operation` y, si la **Operation** corre en un **Stage**, su `stage`, su `ticket` (el propio issue fuera de un ticket) y su `resume`; las del preflight y la del **Run Summary** no llevan ninguno. La línea del final suma `duration_ms`, la duración en milisegundos, y `outcome`: `ok`, o `error` si falló; la causa, si frena el **Run**, la dice la línea de nivel `ERROR`. Un **Attempt** y un **Gate** no son **Operations** y no llevan estas líneas. Un `driver.log` de un **Driver** anterior no tiene **Operations** hasta su próximo **Resume**.
 - Con nivel `WARN`: cada aviso que entra en el [**Run Summary**](auditoria.md#run-summary), el aviso de un **Run Summary** que no se pudo publicar, cada comentario de un autor sin permisos que [no entra en el **Brief**](resume.md#preguntas-y-respuestas) y cada aviso del contrato del cliente en el preflight.
 - Con nivel `ERROR`: la causa por la que frena el **Run**, incluida una falla del preflight.
 

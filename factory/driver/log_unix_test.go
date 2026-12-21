@@ -42,7 +42,7 @@ func TestRun_GoesOnIfDriverLogCannotBeWritten(t *testing.T) {
 	require.NoError(t, err)
 	pr := runPullRequest(t, env)
 	require.False(t, pr.Draft, "the Run still reaches the pull request ready")
-	logLine(t, <-written, "empieza el Attempt", "attempt=1")
+	logLine(t, asText(t, <-written), "empieza el Attempt", "attempt=1")
 	out := env.out.String()
 	require.Contains(t, logLine(t, out, "no se pudo escribir", "driver.log"), "level=WARN", "warns once on the terminal")
 	logLine(t, out, "termina el Attempt", "stage=pr")

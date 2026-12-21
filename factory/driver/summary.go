@@ -529,7 +529,9 @@ func (s *summary) publish(ctx context.Context) {
 	body, err := s.s.render()
 	s.mu.Unlock()
 	if err == nil {
-		err = s.github.UpsertComment(ctx, issue, SummaryMarker, body)
+		err = operation(ctx, s.log, OpPublishRunSummary, nil, func() error {
+			return s.github.UpsertComment(ctx, issue, SummaryMarker, body)
+		})
 	}
 	if err != nil {
 		s.log.WarnContext(ctx, fmt.Sprintf("no se pudo publicar el Run Summary en el issue #%d (%v); el Run sigue", issue, err))

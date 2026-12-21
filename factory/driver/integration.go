@@ -58,12 +58,15 @@ func (r *run) integrate(ctx context.Context, ts *tickets, ticket Issue, worktree
 		return stageErr(StageIntegration, "el commit del ticket #%d no avanza por fast-forward desde %s: %v", ticket.Number, in.tip, err)
 	}
 	// Without --force the remote takes the push only as a fast-forward.
-	if err := r.push(ctx, StageIntegration, in.worktree); err != nil {
+	if err := r.push(ctx, StageIntegration, ticket.Number, in.worktree); err != nil {
 		return err
 	}
 	ts.tip = in.head
 	ts.done[ticket.Number] = true
-	if err := r.worktrees.RemoveTicket(ctx, ticket.Number); err != nil {
+	err = r.operation(ctx, OpRemoveWorktree, StageIntegration, ticket.Number, func() error {
+		return r.worktrees.RemoveTicket(ctx, ticket.Number)
+	})
+	if err != nil {
 		return stageErr(StageIntegration, "el ticket #%d quedó integrado, pero no se pudo borrar su worktree %s: %v", ticket.Number, in.worktree, err)
 	}
 	return nil
@@ -257,6 +260,17 @@ func (r *run) recreateIntegration(ctx context.Context, in *integration) (string,
 // committing. It returns the paths the merge left in conflict, with the merge
 // left half way; empty if it merged without conflicts.
 func (r *run) startMerge(ctx context.Context, in *integration, worktree string) ([]string, error) {
+	var conflicts []string
+	err := r.operation(ctx, OpMergeTicket, StageIntegration, in.ticket.Number, func() error {
+		var err error
+		conflicts, err = r.merge(ctx, in, worktree)
+		return err
+	})
+	return conflicts, err
+}
+
+// merge is startMerge without its lines of the log.
+func (r *run) merge(ctx context.Context, in *integration, worktree string) ([]string, error) {
 	mergeErr := git(ctx, worktree, "merge", "--quiet", "--no-ff", "--no-commit", in.tip)
 	if mergeErr == nil {
 		return nil, nil

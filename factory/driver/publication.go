@@ -47,7 +47,12 @@ func (r *run) createTickets(ctx context.Context) error {
 			continue
 		}
 		body := strings.TrimRight(t.Body, "\n") + "\n\n" + ticketMarkerOf(n, t.ID) + "\n"
-		number, err := r.github.CreateSubIssue(ctx, n, NewIssue{Title: t.Title, Body: body, Labels: []string{readyLabel}})
+		var number int
+		err := r.operation(ctx, OpPublishTicket, StagePublication, 0, func() error {
+			var err error
+			number, err = r.github.CreateSubIssue(ctx, n, NewIssue{Title: t.Title, Body: body, Labels: []string{readyLabel}})
+			return err
+		})
 		if err != nil {
 			return stageStopErr(StagePublication, fmt.Sprintf("no se pudo crear el sub-issue del ticket %q: %v", t.ID, err), retry)
 		}

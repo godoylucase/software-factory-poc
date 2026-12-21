@@ -171,7 +171,10 @@ func findBreakdown(ctx context.Context, gh GitHub, repoDir string, issue int) (*
 // Agents read, with the config of the checkout. It returns the base.
 func checkBase(ctx context.Context, opts Options, cfg Config, runtimes map[RuntimeName]Runtime, wt *worktrees, log *runLog) (string, error) {
 	repoDir, gate := opts.RepoDir, cfg.Gate
-	if err := git(ctx, repoDir, "fetch", "--quiet", "--prune", "origin"); err != nil {
+	err := operation(ctx, log.Logger, OpFetchBase, nil, func() error {
+		return git(ctx, repoDir, "fetch", "--quiet", "--prune", "origin")
+	})
+	if err != nil {
 		return "", preflightErr("no se pudo hacer git fetch de origin: %v", err)
 	}
 	base := cfg.baseRef()
@@ -180,11 +183,22 @@ func checkBase(ctx context.Context, opts Options, cfg Config, runtimes map[Runti
 		base = runBranch
 	}
 
-	worktree, cleanup, err := wt.Preflight(ctx, base)
+	var worktree string
+	var cleanup func()
+	err = operation(ctx, log.Logger, OpCreateWorktree, nil, func() error {
+		var err error
+		worktree, cleanup, err = wt.Preflight(ctx, base)
+		return err
+	})
 	if err != nil {
 		return "", preflightWorktreeErr(base, err)
 	}
-	defer cleanup()
+	defer func() {
+		_ = operation(context.WithoutCancel(ctx), log.Logger, OpRemoveWorktree, nil, func() error {
+			cleanup()
+			return nil
+		})
+	}()
 
 	checkup := checkDirectory(ctx, worktree, cfg, runtimes).all()
 	for _, w := range checkup.Warnings {
