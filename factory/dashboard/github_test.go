@@ -470,8 +470,13 @@ func TestParallel_FailsWithoutRunningTheTasksOnceTheContextEnded(t *testing.T) {
 func TestParallel_GivesTheFirstErrorAndCancelsTheOthers(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		var canceled atomic.Int32
+		// A task can start before or after the failure: once the context is
+		// canceled, Parallel skips the tasks that did not start yet. What
+		// matters is that every task that started was canceled and that none
+		// is left running when Parallel returns.
+		var started, canceled atomic.Int32
 		wait := func(ctx context.Context) error {
+			started.Add(1)
 			<-ctx.Done()
 			canceled.Add(1)
 			return ctx.Err()
@@ -481,7 +486,8 @@ func TestParallel_GivesTheFirstErrorAndCancelsTheOthers(t *testing.T) {
 		err := dashboard.Parallel(t.Context(), wait, wait, fail, wait)
 
 		require.ErrorIs(t, err, errGitHubDown)
-		require.Equal(t, int32(3), canceled.Load())
+		require.Equal(t, started.Load(), canceled.Load(), "every task that started was canceled")
+		require.LessOrEqual(t, started.Load(), int32(3))
 	})
 }
 
