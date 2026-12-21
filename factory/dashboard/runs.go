@@ -85,6 +85,13 @@ type Run struct {
 	// LastEvent is the message of the last line of driver.log; empty if
 	// unknown.
 	LastEvent string
+	// LastDetail says what that line is about, as its Stage and its Role;
+	// empty if it says nothing.
+	LastDetail string
+	// Title is the title of the issue; empty if unknown.
+	Title string
+	// PR is the page of its pull request; empty if unknown.
+	PR string
 	// Others are the Runs of the same issue in the other worktrees, the
 	// most recent first; empty if only one worktree has its folder.
 	Others []Run
@@ -173,7 +180,7 @@ func readWorktree(wt string) []Run {
 func readRun(issue int, ws workspace.Issue) Run {
 	run := Run{Issue: issue, Status: StatusUnknown}
 	if last, ok := lastLogLine(ws.Log()); ok {
-		run.LastActivity, run.LastEvent = last.Time, last.Msg
+		run.LastActivity, run.LastEvent, run.LastDetail = last.Time, last.Msg, describe(last)
 		run.Status = statusOf(last)
 	}
 	if lockHeld(ws.Lock()) {

@@ -3,60 +3,63 @@
 <!doctype html>
 <html lang="es">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+{{template "head"}}
 <title>factory · #{{.Issue}} · {{if .Gate}}Gate{{else}}Attempt {{.Number}}{{end}}</title>
-<link rel="stylesheet" href="/static/dashboard.css">
 <script src="/static/events.js" defer></script>
 <script src="/static/attempt.js" defer></script>
 </head>
 <body>
+{{template "skip"}}
+<header class="topbar">
 {{template "brand"}}
-<main>
+<nav class="crumbs" aria-label="Dónde estás"><a href="/">Runs</a><a class="mono" href="/issues/{{.Issue}}{{$query}}">#{{.Issue}}</a><span aria-current="page">{{.Stage}} · {{if .Gate}}Gate{{else}}Attempt {{.Number}}{{end}}</span></nav>
+<div class="topbar-end">{{if not .Gate}}{{template "live"}}{{end}}</div>
+</header>
+<main id="main">
 {{with . -}}
-<p class="back"><a href="/issues/{{.Issue}}{{with .Worktree}}?worktree={{urlquery .}}{{end}}">← Issue #{{.Issue}}</a></p>
-{{if .Gate}}<h1>Gate</h1>{{else}}<h1>Attempt <span class="mono">{{.Number}}</span></h1>{{end}}
+<header class="run-head">
+<div class="run-head-text">
 <p class="summary">
-<span class="mono">Resume {{.Resume}}</span>
-<span class="mono">{{.Stage}}</span>
-{{with .Role}}<span>{{.}}</span>{{end}}
-<span class="mono">ticket #{{.Ticket}}</span>
-<span class="mono" title="{{.Worktree}}">{{.Folder}}</span>
+<span class="chip">{{.Stage}}</span>
+{{with .Role}}<span class="chip">{{.}}</span>{{end}}
+<span class="chip mono">ticket #{{.Ticket}}</span>
+<span class="chip mono">Resume {{.Resume}}</span>
 </p>
+{{if .Gate}}<h1>Gate</h1>{{else}}<h1>Attempt <span class="mono">{{.Number}}</span></h1>{{end}}
+<p class="worktrees">carpeta <span class="mono" title="{{.Worktree}}">{{.Folder}}</span></p>
+</div>
+</header>
 
 {{if .Gate -}}
 <section class="gate-only">
-{{range .Gates}}<h3 class="mono">{{.Name}}</h3>
-<pre class="log mono">{{.Log}}</pre>
-{{else}}<p class="empty">sin datos</p>{{end}}
+{{template "gates" .Gates}}
 </section>
 {{- else -}}
-<nav class="tabs" role="tablist">
-<button type="button" role="tab" data-tab="brief" aria-selected="true">Brief</button>
-<button type="button" role="tab" data-tab="report" aria-selected="false">Report</button>
-<button type="button" role="tab" data-tab="gate" aria-selected="false">Gate</button>
-<button type="button" role="tab" data-tab="transcript" aria-selected="false">transcript</button>
+<nav class="tabs" role="tablist" aria-label="Qué ver del Attempt">
+<button type="button" role="tab" data-tab="brief" aria-controls="tab-brief" aria-selected="{{eq .Tab "brief"}}">Brief</button>
+<button type="button" role="tab" data-tab="report" aria-controls="tab-report" aria-selected="{{eq .Tab "report"}}">Report</button>
+<button type="button" role="tab" data-tab="gate" aria-controls="tab-gate" aria-selected="{{eq .Tab "gate"}}">Gate</button>
+<button type="button" role="tab" data-tab="transcript" aria-controls="tab-transcript" aria-selected="{{eq .Tab "transcript"}}">Transcript</button>
 </nav>
 
-<section class="tab" data-tab="brief">
+<section class="tab" data-tab="brief" id="tab-brief" role="tabpanel" aria-label="Brief"{{if ne .Tab "brief"}} hidden{{end}}>
 {{with .Brief}}<pre class="doc mono">{{.}}</pre>{{else}}<p class="empty">sin datos</p>{{end}}
 </section>
 
-<section class="tab" data-tab="report" hidden>
-{{if .Report}}{{template "fields" .Report}}{{else if .ReportRaw}}<pre class="doc mono">{{.ReportRaw}}</pre>{{else}}<p class="empty">sin datos</p>{{end}}
+<section class="tab" data-tab="report" id="tab-report" role="tabpanel" aria-label="Report"{{if ne .Tab "report"}} hidden{{end}}>
+{{if .Report}}<div class="doc">{{template "fields" .Report}}</div>{{else if .ReportRaw}}<pre class="doc mono">{{.ReportRaw}}</pre>{{else}}<p class="empty">sin datos</p>{{end}}
 </section>
 
-<section class="tab" data-tab="gate" hidden>
-{{range .Gates}}<h3 class="mono">{{.Name}}</h3>
-<pre class="log mono">{{.Log}}</pre>
-{{else}}<p class="empty">sin datos</p>{{end}}
+<section class="tab" data-tab="gate" id="tab-gate" role="tabpanel" aria-label="Gate"{{if ne .Tab "gate"}} hidden{{end}}>
+{{template "gates" .Gates}}
 </section>
 
-<section class="tab" data-tab="transcript" hidden>
-<p class="transcript-options"><label><input type="checkbox" id="show-thinking"> ver el razonamiento</label></p>
+<section class="tab" data-tab="transcript" id="tab-transcript" role="tabpanel" aria-label="Transcript"{{if ne .Tab "transcript"}} hidden{{end}}>
+<div class="transcript-options"><label class="switch"><input type="checkbox" id="show-thinking"> ver el razonamiento</label></div>
 <div id="transcript" class="transcript" data-events="/issues/{{.Issue}}/attempts/{{.Resume}}/{{.Folder}}/events{{$query}}" data-src="/issues/{{.Issue}}/attempts/{{.Resume}}/{{.Folder}}/transcript{{$query}}">
 {{if not .HasTranscript}}<p class="empty">sin datos</p>{{end}}
 </div>
+<button type="button" class="button to-end" id="to-end" hidden>{{template "icon" "down"}}Ir al final</button>
 </section>
 {{- end}}
 {{- end}}
@@ -65,20 +68,27 @@
 </html>
 {{- end}}
 
+{{/* The logs of the targets of a Gate. */}}
+{{define "gates" -}}
+{{range .}}<h3 class="mono gate-name">{{.Name}}</h3>
+<pre class="log mono">{{.Log}}</pre>
+{{else}}<p class="empty">sin datos</p>{{end}}
+{{- end}}
+
 {{/* The fields of a Report, one inside the other. */}}
 {{define "fields" -}}
-<dl class="report">{{range .}}<dt>{{.Key}}</dt><dd>{{if .Fields}}{{template "fields" .Fields}}{{else}}{{.Value}}{{end}}</dd>{{end}}</dl>
+<dl class="report">{{range .}}<dt>{{.Key}}</dt><dd>{{if .Fields}}{{template "fields" .Fields}}{{else}}{{template "text" .Value}}{{end}}</dd>{{end}}</dl>
 {{- end}}
 
 {{/* A piece of the transcript, which the page adds at its end. */}}
 {{define "transcript" -}}
 {{range . -}}
 {{if eq .Kind "text" -}}
-<div class="entry entry-text" data-kind="text"><p class="text">{{.Text}}</p></div>
+<div class="entry entry-text" data-kind="text"><p class="text">{{template "text" .Text}}</p></div>
 {{else if eq .Kind "thinking" -}}
-<div class="entry entry-thinking" data-kind="thinking"><p class="text">{{.Text}}</p></div>
+<div class="entry entry-thinking" data-kind="thinking"><p class="text">{{template "text" .Text}}</p></div>
 {{else if eq .Kind "tool" -}}
-<details class="entry entry-tool" data-kind="tool" data-tool-id="{{.ToolID}}"><summary><span class="tool-name">{{.Tool}}</span> <span class="tool-hint">{{.Hint}}</span></summary><pre class="tool-input">{{.Input}}</pre>{{if .HasResult}}<pre class="tool-result{{if .IsError}} tool-error{{end}}" data-tool-id="{{.ToolID}}">{{.Result}}</pre>{{end}}</details>
+<details class="entry entry-tool{{if .IsError}} entry-error{{end}}" data-kind="tool" data-tool-id="{{.ToolID}}"><summary><span class="tool-name">{{.Tool}}</span> <span class="tool-hint">{{.Hint}}</span></summary><pre class="tool-input">{{.Input}}</pre>{{if .HasResult}}<pre class="tool-result{{if .IsError}} tool-error{{end}}" data-tool-id="{{.ToolID}}">{{.Result}}</pre>{{end}}</details>
 {{else -}}
 <details class="entry entry-tool" data-kind="result"><summary><span class="tool-name">resultado</span></summary><pre class="tool-result{{if .IsError}} tool-error{{end}}" data-tool-id="{{.ToolID}}">{{.Result}}</pre></details>
 {{end -}}

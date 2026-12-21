@@ -2,22 +2,35 @@
 <!doctype html>
 <html lang="es">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+{{template "head"}}
 <title>factory · Dashboard</title>
-<link rel="stylesheet" href="/static/dashboard.css">
 <script src="/static/events.js" defer></script>
 <script src="/static/dashboard.js" defer></script>
 </head>
 <body>
+{{template "skip"}}
+<header class="topbar">
 {{template "brand"}}
-<main>
+<nav class="crumbs" aria-label="Dónde estás"><span aria-current="page">Runs</span></nav>
+<div class="topbar-end">{{template "live"}}{{template "refresh"}}</div>
+</header>
+<main id="main">
+<div class="page-head">
+<div>
 <h1>Runs</h1>
-<p class="checkout">worktrees del repo de <code>{{.Checkout}}</code>
-<button type="button" id="github-refresh" class="refresh">Consultar GitHub</button></p>
+<p class="checkout" title="{{.Checkout}}">worktrees del repo de <code>{{.Checkout}}</code></p>
+</div>
+<label class="search">{{template "icon" "search"}}<span class="sr-only">Buscar un Run</span>
+<input type="search" id="search" placeholder="Buscar por título, número o worktree" autocomplete="off" spellcheck="false"><kbd>/</kbd></label>
+</div>
 <section id="runs" data-events="/events" data-src="/runs" data-refresh-src="/github/refresh">
 {{template "runs" .}}
 </section>
+<div class="blank" id="no-match" hidden>
+<p class="blank-title">Ningún Run coincide</p>
+<p>Probá con otra búsqueda o sacá el filtro.</p>
+<button type="button" class="button" id="clear-filters">Ver todos</button>
+</div>
 </main>
 </body>
 </html>
@@ -27,19 +40,19 @@
 <!doctype html>
 <html lang="es">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+{{template "head"}}
 <title>factory · #{{.Detail.Run.Issue}}</title>
-<link rel="stylesheet" href="/static/dashboard.css">
 <script src="/static/events.js" defer></script>
 <script src="/static/dashboard.js" defer></script>
 </head>
 <body>
+{{template "skip"}}
+<header class="topbar">
 {{template "brand"}}
-<main>
-<p class="back"><a href="/">← Runs</a></p>
-<h1>Issue <span class="mono">#{{.Detail.Run.Issue}}</span></h1>
-<p class="checkout"><button type="button" id="github-refresh" class="refresh">Consultar GitHub</button></p>
+<nav class="crumbs" aria-label="Dónde estás"><a href="/">Runs</a><span aria-current="page" class="mono">#{{.Detail.Run.Issue}}</span></nav>
+<div class="topbar-end">{{template "live"}}{{template "refresh"}}</div>
+</header>
+<main id="main">
 {{- $query := "" -}}{{with .Detail.Run.Worktree}}{{$query = printf "?worktree=%s" (urlquery .)}}{{end}}
 <section id="runs" data-events="/issues/{{.Detail.Run.Issue}}/events" data-src="/issues/{{.Detail.Run.Issue}}/detail{{$query}}" data-refresh-src="/issues/{{.Detail.Run.Issue}}/github/refresh{{$query}}">
 {{template "detail" .}}
@@ -50,44 +63,132 @@
 {{- end}}
 
 {{define "detail" -}}
-{{template "github" .}}
 {{with .Detail -}}
+<header class="run-head">
+<div class="run-head-text">
 <p class="summary">
 <span class="status status-{{statusClass .Run.Status}}">{{.Run.Status}}</span>
-<span class="mono">{{if .Direct}}Direct Run{{else}}Breakdown{{end}}</span>
-<span class="mono">bloqueo: {{if .Lock}}tomado por un Driver vivo{{else}}suelto{{end}}</span>
-{{with .PR}}<a class="mono" href="{{.URL}}">PR</a>{{end}}
+<span class="chip">{{if .Direct}}Direct Run{{else}}Breakdown{{end}}</span>
+<span class="chip{{if .Lock}} chip-live{{end}}">bloqueo: {{if .Lock}}tomado por un Driver vivo{{else}}suelto{{end}}</span>
 </p>
+<h1>{{issueName .Title .Run.Issue}}{{if .Title}} <span class="mono number">#{{.Run.Issue}}</span>{{end}}</h1>
 {{if gt (len .Choices) 1 -}}
-<p class="worktrees"><label>worktree:
+<p class="worktrees"><label>worktree
 <select class="worktree-select mono" aria-label="worktree del issue #{{.Run.Issue}}">
 {{- range .Choices}}<option value="/issues/{{.Issue}}?worktree={{urlquery .Worktree}}" title="{{.Worktree}}"{{if eq .Worktree $.Detail.Run.Worktree}} selected{{end}}>{{base .Worktree}} · {{.Status}}</option>{{end -}}
 </select></label></p>
 {{- else}}
-<p class="worktrees">worktree: <span class="mono" title="{{.Run.Worktree}}">{{with .Run.Worktree}}{{.}}{{else}}sin carpeta{{end}}</span></p>
+<p class="worktrees">worktree <span class="mono" title="{{.Run.Worktree}}">{{with .Run.Worktree}}{{.}}{{else}}sin carpeta{{end}}</span></p>
 {{- end}}
-
+</div>
+<div class="run-links">
+{{with .URL}}<a class="button" href="{{.}}" target="_blank" rel="noopener">Issue{{template "icon" "external"}}</a>{{end}}
+{{with .PR}}<a class="button" href="{{.URL}}" target="_blank" rel="noopener">{{template "icon" "pr"}}Pull request{{template "icon" "external"}}</a>{{end}}
+</div>
+</header>
+{{- end}}
+{{template "github" .}}
+{{with .Detail -}}
 {{with .Next -}}
-<section class="next">
-<h2>Próximo paso</h2>
+<section class="next" aria-labelledby="next-title">
+<div class="next-head">
+<h2 id="next-title">Próximo paso</h2>
 <p class="next-cause">{{.Cause}}</p>
-<p class="next-text">{{range segments .Text}}{{if .Code}}<code>{{.Text}}</code>{{else}}{{.Text}}{{end}}{{end}}</p>
+{{with .Detail}}<p class="next-detail">{{template "text" .}}</p>{{end}}
+</div>
+<div class="next-body">
+<p class="next-text">{{template "text" .Text}}</p>
 {{range .Commands -}}
-<p class="command"><code class="mono">{{.}}</code> <button type="button" class="copy" data-copy="{{.}}">copiar</button></p>
+<p class="command"><code class="mono">{{.}}</code> <button type="button" class="copy" data-copy="{{.}}">Copiar</button></p>
 {{end -}}
 {{range .Links -}}
 <p class="link"><a href="{{.URL}}">{{.Text}}</a></p>
 {{end -}}
+</div>
 </section>
 {{- end}}
 
-<h2>Tickets</h2>
+{{with .Phases -}}
+<section aria-label="Avance del Run">
+<ol class="phases">
+{{range .}}<li class="phase phase-{{.Class}}"{{if eq .Class "running"}} aria-current="step"{{end}}><span class="phase-mark" aria-hidden="true"></span><span class="phase-name">{{.Name}}</span><span class="phase-text">{{.Text}}{{with .Detail}} · {{.}}{{end}}</span></li>
+{{end}}</ol>
+</section>
+{{- end}}
+
+{{with .Timeline -}}
+<dl class="figures run-total">
+<div class="figure"><dt>Tiempo</dt><dd{{if eq .Time "sin datos"}} class="figure-unknown"{{end}}><span class="run-time" data-exact="{{.Time}}">{{.ShortTime}}</span>{{if .SoFar}} <small>hasta el último evento</small>{{end}}</dd></div>
+<div class="figure"><dt>Attempts</dt><dd>{{.Attempts}}{{with .Failed}} <small class="figure-warn">{{.}} sin ok</small>{{end}}</dd></div>
+<div class="figure"><dt>Tokens de entrada</dt><dd{{if eq .Summary.Input "sin datos"}} class="figure-unknown"{{end}}><span class="run-tokens" data-exact="{{.Tokens}}" title="nuevos / escritura de cache / lectura de cache / salida: {{.Tokens}}">{{.Summary.Input}}</span>{{with .Summary.Cached}} <small>{{.}} de cache</small>{{end}}</dd></div>
+<div class="figure"><dt>Tokens de salida</dt><dd{{if eq .Summary.Output "sin datos"}} class="figure-unknown"{{end}}>{{.Summary.Output}}</dd></div>
+</dl>
+{{- end}}
+
+{{if not .Direct}}{{template "tickets" .}}{{end}}
+
+<div class="section-head"><h2>Línea de tiempo</h2>
+<label class="switch"><input type="checkbox" id="show-operations" checked> ver las Operations del Driver</label></div>
+{{$direct := .Direct -}}
+{{with .Timeline -}}
+{{range .Resumes -}}
+{{$resume := .Number -}}
+<section class="panel resume-panel" data-key="resume-{{$resume}}">
+<h3 class="resume">Resume <span class="mono">{{.Number}}</span>{{with .Time}} <span class="resume-time">{{.}}</span>{{end}}</h3>
+<div class="scroll">
+<table class="timeline{{if $direct}} one-ticket{{end}}{{if not .HasCauses}} no-causes{{end}}">
+<thead>
+<tr><th scope="col">Stage</th><th scope="col">quién</th><th scope="col">ticket</th><th scope="col">Attempt</th><th scope="col">resultado</th><th scope="col">causa</th><th scope="col">tiempo</th><th scope="col">tokens <small>entrada → salida</small></th><th scope="col">turnos</th></tr>
+</thead>
+<tbody>
+{{range .Steps -}}
+{{with .Handoff -}}
+<tr class="handoff" data-resume="{{$resume}}"><td colspan="9"><details data-key="{{.Key}}"><summary>{{.From}} → <b>{{.What}}</b> → {{.To}}</summary>
+{{if .Findings}}<ol class="findings">
+{{range .Findings}}<li class="finding"><span class="axis mono">{{.Axis}}</span> <span class="where mono">{{.Where}}</span> <span class="what">{{template "text" .Summary}}</span></li>
+{{end}}</ol>{{else if .Report}}{{template "fields" .Report}}{{else if .ReportRaw}}<pre class="doc mono">{{.ReportRaw}}</pre>{{else if .Changes}}<ul class="changes">
+{{range .Changes}}<li class="change">{{template "text" .}}</li>
+{{end}}</ul>{{else}}<p class="empty">{{.Empty}}</p>{{end}}
+</details></td></tr>
+{{end -}}
+{{with .Attempt -}}
+<tr class="attempt" data-resume="{{$resume}}"><td class="stage">{{.Stage}}</td><td class="who">{{with .Role}}{{.}}{{else}}—{{end}}</td><td class="mono">#{{.Ticket}}</td><td class="mono">{{if .Page}}<a class="row-link" href="{{.Page}}{{with $.Detail.Run.Worktree}}?worktree={{urlquery .}}{{end}}" title="{{if .Gate}}ver el log del Gate{{else}}ver el Brief, el Report, el Gate y el transcript{{end}}">{{if .Gate}}Gate{{else}}{{.Number}}{{end}}</a>{{else if .Gate}}Gate{{else}}{{.Number}}{{end}}</td><td><span class="outcome outcome-{{outcomeClass .Outcome}}">{{.Outcome}}</span></td><td class="mono">{{with .Cause}}<span class="cause">{{.}}</span>{{else}}—{{end}}</td><td class="time">{{template "bar" .}}</td><td class="mono tokens"{{with .Tokens}} data-exact="{{.}}" title="nuevos / escritura de cache / lectura de cache / salida: {{.}}"{{end}}>{{if .Gate}}—{{else if and (eq .Summary.Input "sin datos") (eq .Summary.Output "sin datos")}}sin datos{{else}}{{.Summary.Input}} → {{.Summary.Output}}{{end}}</td><td class="mono turns">{{with .Turns}}{{.}}{{else}}—{{end}}</td></tr>
+{{end -}}
+{{with .Operation -}}
+<tr class="operation" data-resume="{{$resume}}"><td class="stage">{{with .Stage}}{{.}}{{else}}—{{end}}</td><td class="who" title="Operation del Driver">{{.Name}}</td><td class="mono">{{with .Ticket}}#{{.}}{{else}}—{{end}}</td><td class="mono">—</td><td><span class="outcome outcome-{{outcomeClass .Outcome}}">{{.Outcome}}</span></td><td class="mono">{{with .Cause}}<span class="cause">{{.}}</span>{{else}}—{{end}}</td><td class="time">{{template "bar" .}}</td><td class="mono">—</td><td class="mono">—</td></tr>
+{{end -}}
+{{end -}}
+</tbody>
+</table>
+</div>
+</section>
+{{else -}}
+<p class="empty">sin Attempts</p>
+{{end -}}
+{{- end}}
+
+{{if .Direct}}{{template "tickets" .}}{{end}}
+
+<div class="section-head"><h2>Log del último arranque</h2></div>
+{{if .Log -}}
+<pre class="log mono">{{range .Log}}<span class="log-line log-{{lower .Level}}"><span class="log-time">{{.Time}}</span> <span class="log-level">{{.Level}}</span> <span class="log-msg">{{.Msg}}{{with .Detail}} <span class="log-detail">{{.}}</span>{{end}}</span></span>{{end}}</pre>
+{{- else -}}
+<p class="empty">sin datos</p>
+{{- end}}
+{{- end}}
+{{- end}}
+
+{{/* The tickets of a Run. A Direct Run has one, the issue itself, which says
+     less than its timeline: it goes after it. */}}
+{{define "tickets" -}}
+<div class="section-head"><h2>{{if .Direct}}Ticket y commits{{else}}Tickets{{end}}</h2></div>
 {{if .TicketsUnknown -}}
 <p class="empty">Sin datos de GitHub, no se conocen los tickets del Breakdown.</p>
 {{- else -}}
-<table class="tickets">
+<div class="panel scroll">
+<table class="tickets{{if .Direct}} one-ticket{{end}}">
 <thead>
-<tr><th>ticket</th><th>id</th><th>estado</th><th>bloqueado por</th><th>commits</th></tr>
+<tr><th scope="col">ticket</th><th scope="col">id</th><th scope="col">estado</th><th scope="col">bloqueado por</th><th scope="col">commits</th></tr>
 </thead>
 <tbody>
 {{range .Tickets -}}
@@ -96,64 +197,49 @@
 <td class="mono">{{orUnknown .ID}}</td>
 <td><span class="status status-{{ticketClass .Status}}">{{.Status}}</span>{{with .ActiveRole}} <span class="active-role mono">{{.}}</span>{{end}}</td>
 <td class="mono">{{range $i, $b := .BlockedBy}}{{if $i}}, {{end}}#{{$b}}{{else}}—{{end}}</td>
-<td class="mono commits">{{range .Commits}}<span title="{{.Subject}}">{{.SHA}} {{.Subject}}</span><br>{{else}}—{{end}}</td>
+<td class="commits">{{range .Commits}}<span class="commit" title="{{.Subject}}"><code>{{.SHA}}</code> {{.Subject}}</span>{{else}}—{{end}}</td>
 </tr>
 {{end -}}
 </tbody>
 </table>
+</div>
+{{- end}}
 {{- end}}
 
-<h2>Línea de tiempo</h2>
-{{with .Timeline -}}
-<p class="run-total">Run: tiempo <span class="run-time mono">{{.Time}}</span> · tokens (nuevos / escritura de cache / lectura de cache / salida) <span class="run-tokens mono">{{.Tokens}}</span></p>
-{{range .Resumes -}}
-<h3 class="resume">Resume <span class="mono">{{.Number}}</span></h3>
-<table class="timeline">
-<thead>
-<tr><th>Stage</th><th>Role</th><th>ticket</th><th>Attempt</th><th>resultado</th><th>causa</th><th>tiempo</th><th>tokens (nuevos / escritura de cache / lectura de cache / salida)</th><th>turnos</th></tr>
-</thead>
-<tbody>
-{{- $resume := .Number}}
-{{range .Steps -}}
-{{with .Handoff -}}
-<tr class="handoff" data-resume="{{$resume}}"><td colspan="9"><details data-key="{{.Key}}"><summary>{{.From}} → {{.What}} → {{.To}}</summary>
-{{if .Findings}}<ol class="findings">
-{{range .Findings}}<li class="finding"><span class="axis mono">{{.Axis}}</span> <span class="where mono">{{.Where}}</span> <span class="what">{{.Summary}}</span></li>
-{{end}}</ol>{{else if .Report}}{{template "fields" .Report}}{{else if .ReportRaw}}<pre class="doc mono">{{.ReportRaw}}</pre>{{else if .Changes}}<ul class="changes">
-{{range .Changes}}<li class="change">{{.}}</li>
-{{end}}</ul>{{else}}<p class="empty">{{.Empty}}</p>{{end}}
-</details></td></tr>
-{{end -}}
-{{with .Attempt -}}
-<tr class="attempt" data-resume="{{$resume}}"><td class="mono">{{.Stage}}</td><td>{{with .Role}}{{.}}{{else}}—{{end}}</td><td class="mono">#{{.Ticket}}</td><td class="mono">{{if .Page}}<a href="{{.Page}}{{with $.Detail.Run.Worktree}}?worktree={{urlquery .}}{{end}}" title="{{if .Gate}}ver el log del Gate{{else}}ver el Brief, el Report, el Gate y el transcript{{end}}">{{if .Gate}}Gate{{else}}{{.Number}}{{end}}</a>{{else if .Gate}}Gate{{else}}{{.Number}}{{end}}</td><td class="mono">{{.Outcome}}</td><td class="mono">{{with .Cause}}{{.}}{{else}}—{{end}}</td><td class="mono">{{.Duration}}</td><td class="mono">{{with .Tokens}}{{.}}{{else}}—{{end}}</td><td class="mono turns">{{with .Turns}}{{.}}{{else}}—{{end}}</td></tr>
-{{end -}}
-{{with .Operation -}}
-<tr class="operation" data-resume="{{$resume}}"><td class="mono">{{with .Stage}}{{.}}{{else}}—{{end}}</td><td title="Operation del Driver">{{.Name}}</td><td class="mono">{{with .Ticket}}#{{.}}{{else}}—{{end}}</td><td class="mono">—</td><td class="mono">{{.Outcome}}</td><td class="mono">{{with .Cause}}{{.}}{{else}}—{{end}}</td><td class="mono">{{.Duration}}</td><td class="mono">—</td><td class="mono">—</td></tr>
-{{end -}}
-{{end -}}
-</tbody>
-</table>
-{{else -}}
-<p class="empty">sin Attempts</p>
-{{end -}}
+{{/* The time of a row of the timeline: its bar in the time of the Resume,
+     and how long it took. */}}
+{{define "bar" -}}
+<span class="time-cell">{{with .Bar}}<svg class="bar" aria-hidden="true"><rect class="bar-track" width="100%" height="100%"/><rect class="bar-fill" x="{{.X}}" width="{{.Width}}" height="100%"/></svg>{{else}}<svg class="bar" aria-hidden="true"></svg>{{end}}<span class="duration mono"{{with .Since}} data-since="{{.}}"{{end}}>{{.Duration}}</span></span>
 {{- end}}
 
-<h2>Log del último arranque</h2>
-{{if .Log -}}
-<pre class="log mono">{{range .Log}}{{.Time}} {{.Level}} {{.Msg}}
-{{end}}</pre>
-{{- else -}}
-<p class="empty">sin datos</p>
+{{/* A text with what it has between backticks as code. */}}
+{{define "text"}}{{range segments .}}{{if .Code}}<code>{{.Text}}</code>{{else}}{{.Text}}{{end}}{{end}}{{end}}
+
+{{/* What every page loads. */}}
+{{define "head" -}}
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="/static/brand/favicon.svg">
+<link rel="preload" href="/static/fonts/Figtree.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="preload" href="/static/fonts/BricolageGrotesque.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="stylesheet" href="/static/dashboard.css">
+<script src="/static/ui.js" defer></script>
 {{- end}}
-{{- end}}
-{{- end}}
+
+{{define "skip"}}<a class="skip" href="#main">Ir al contenido</a>{{end}}
+
+{{define "live"}}<span class="live" role="status"><span class="live-on">En vivo</span><span class="live-off">Reconectando…</span></span>{{end}}
+
+{{define "refresh"}}<button type="button" id="github-refresh" class="button refresh">{{template "icon" "refresh"}}<span>Consultar GitHub</span></button>{{end}}
+
+{{define "icon"}}<svg class="icon icon-{{.}}" aria-hidden="true"><use href="/static/icons/sprite.svg#{{.}}"/></svg>{{end}}
 
 {{/* The signature of the Dashboard: change it here only. */}}
 {{define "brand" -}}
-<header class="brand">
-<img src="/static/brand/sl.svg" alt="Soy Lugo" width="28" height="23">
+<a class="brand" href="/">
+<img src="/static/brand/sl.svg" alt="Soy Lugo" width="31" height="25">
 <span class="brand-name">factory</span>
-</header>
+</a>
 {{- end}}
 
 {{define "github" -}}
@@ -163,35 +249,46 @@
 {{- else if .Err -}}
 <p class="github github-warn">GitHub no respondió (<span class="mono">{{.Err}}</span>): la lista sigue con lo local y {{if .Fetched.IsZero}}todavía no hay datos de GitHub.{{else}}el último dato de GitHub es de {{when .Fetched}}.{{end}}</p>
 {{- else if not .Fetched.IsZero -}}
-<p class="github">datos de GitHub de {{when .Fetched}}</p>
+<p class="github" data-fetched="{{stamp .Fetched}}">datos de GitHub de {{when .Fetched}}</p>
 {{- else if .Asking -}}
-<p class="github">consultando GitHub…</p>
+<p class="github github-asking">consultando GitHub…</p>
 {{- end}}
 {{- end}}
 {{- end}}
 
 {{define "runs" -}}
-{{template "github" .}}
 {{if .Runs -}}
+<div class="tiles" role="group" aria-label="Filtrar por estado">
+{{range groups .Runs}}<button type="button" class="tile tile-{{.Key}}{{if not .Count}} tile-zero{{end}}" data-filter="{{.Key}}" data-count="{{.Count}}" aria-pressed="false"><span class="tile-count">{{.Count}}</span><span class="tile-label">{{.Label}}</span><span class="tile-hint">{{.Hint}}</span></button>
+{{end}}</div>
+{{template "github" .}}
+<div class="panel">
 <table class="runs">
 <thead>
-<tr><th>issue</th><th>estado</th><th>worktree</th><th>última actividad</th><th>último evento</th></tr>
+<tr><th scope="col">issue</th><th scope="col">estado</th><th scope="col">título y último evento</th><th scope="col">worktree</th><th scope="col">última actividad</th></tr>
 </thead>
 <tbody>
 {{range .Runs -}}
 {{/* One row per issue: the other worktrees of the issue wait in the
      selector of its detail. */}}
-<tr data-issue="{{.Issue}}">
+<tr data-issue="{{.Issue}}" data-group="{{groupOf .Status}}">
 <td class="mono"><a href="/issues/{{.Issue}}{{with .Worktree}}?worktree={{urlquery .}}{{end}}">#{{.Issue}}</a></td>
 <td><span class="status status-{{statusClass .Status}}">{{.Status}}</span></td>
+<td class="what-cell"><span class="run-title">{{issueName .Title .Issue}}</span><span class="event" title="{{orUnknown .LastEvent}}">{{orUnknown .LastEvent}}{{with .LastDetail}} <span class="event-detail">{{.}}</span>{{end}}</span></td>
 <td class="mono worktree" title="{{.Worktree}}">{{with .Worktree}}{{base .}}{{else}}sin carpeta{{end}}{{with .Others}} <span class="others">+{{len .}}</span>{{end}}</td>
-<td class="mono">{{when .LastActivity}}</td>
-<td class="mono event" title="{{orUnknown .LastEvent}}">{{orUnknown .LastEvent}}</td>
+<td class="activity"><time{{with stamp .LastActivity}} datetime="{{.}}"{{end}} title="{{when .LastActivity}}">{{when .LastActivity}}</time>{{with .PR}}<a class="pr-link" href="{{.}}" target="_blank" rel="noopener" title="Abrir el pull request">{{template "icon" "pr"}}<span class="sr-only">Abrir el pull request</span></a>{{end}}</td>
 </tr>
 {{end -}}
 </tbody>
 </table>
+</div>
 {{- else -}}
-<p class="empty">No hay Runs en la .factory/ de los worktrees de este repo.</p>
+{{template "github" .}}
+<div class="blank">
+<p class="blank-title">Todavía no hay nada corriendo</p>
+<p>No hay Runs en la .factory/ de los worktrees de este repo.</p>
+<p>Lanzá uno desde la raíz del repo y aparece acá solo:</p>
+<p class="command"><code class="mono">make factory ISSUE=&lt;n&gt;</code></p>
+</div>
 {{- end}}
 {{- end}}

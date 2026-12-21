@@ -83,6 +83,9 @@ type githubData struct {
 	// tickets are the sub-issues of the Runs with a Breakdown: they show in
 	// the detail of their issue, not in rows of their own.
 	tickets map[int]bool
+	// titles are the titles of the issues, by number; one it could not read
+	// is missing.
+	titles map[int]string
 }
 
 // addTickets adds to d the sub-issues subs of issue.
@@ -96,7 +99,7 @@ func (d *githubData) addTickets(issue int, subs []driver.SubIssue) {
 }
 
 func newGitHubData() *githubData {
-	return &githubData{prs: map[int]PullRequest{}, asking: map[int]bool{}, tickets: map[int]bool{}}
+	return &githubData{prs: map[int]PullRequest{}, asking: map[int]bool{}, tickets: map[int]bool{}, titles: map[int]string{}}
 }
 
 // githubParallel bounds the calls to GitHub of one query that go at the same
@@ -321,9 +324,50 @@ func parallel(ctx context.Context, tasks ...func(context.Context) error) error {
 	return g.Wait()
 }
 
+// titleCache keeps the titles of the issues, which almost never change, so
+// every issue is asked for its title once. Only the goroutine of the view of
+// the list uses it.
+type titleCache map[int]string
+
+// fill asks gh for the titles of issues it does not have, and returns the
+// ones of issues. A title is only for show: one that fails is asked for again
+// in the next query and does not fail this one.
+func (c titleCache) fill(ctx context.Context, gh GitHub, issues []int) map[int]string {
+	var missing []int
+	for _, n := range issues {
+		if _, ok := c[n]; !ok && !slices.Contains(missing, n) {
+			missing = append(missing, n)
+		}
+	}
+	found := make([]string, len(missing))
+	tasks := make([]func(context.Context) error, len(missing))
+	for i, n := range missing {
+		tasks[i] = func(ctx context.Context) error {
+			if is, err := gh.Issue(ctx, n); err == nil {
+				found[i] = is.Title
+			}
+			return nil
+		}
+	}
+	_ = parallel(ctx, tasks...) // the tasks never fail; a query out of time leaves titles missing
+	for i, n := range missing {
+		if found[i] != "" {
+			c[n] = found[i]
+		}
+	}
+	out := make(map[int]string, len(issues))
+	for _, n := range issues {
+		if t, ok := c[n]; ok {
+			out[n] = t
+		}
+	}
+	return out
+}
+
 // fetch reads from gh the issues with the labels of the factory, and the pull
-// request and the sub-issues of the Run of every issue of runs.
-func fetch(ctx context.Context, gh GitHub, base string, runs []Run) (*githubData, error) {
+// request and the sub-issues of the Run of every issue of runs, and the titles
+// of all of them that titles lacks.
+func fetch(ctx context.Context, gh GitHub, base string, runs []Run, titles titleCache) (*githubData, error) {
 	var needsInfo, ready []int
 	prs := make([]PullRequest, len(runs))
 	hasPR := make([]bool, len(runs))
@@ -362,6 +406,11 @@ func fetch(ctx context.Context, gh GitHub, base string, runs []Run) (*githubData
 		}
 		data.addTickets(r.Issue, subs[i])
 	}
+	issues := slices.Concat(needsInfo, ready)
+	for _, r := range runs {
+		issues = append(issues, r.Issue)
+	}
+	data.titles = titles.fill(ctx, gh, issues)
 	return data, nil
 }
 
@@ -400,6 +449,10 @@ func withGitHub(runs []Run, data *githubData) []Run {
 			known[issue] = true
 			out = append(out, Run{Issue: issue, Status: StatusReady})
 		}
+	}
+	for i := range out {
+		out[i].Title = data.titles[out[i].Issue]
+		out[i].PR = data.prs[out[i].Issue].URL
 	}
 	sortRuns(out)
 	return out

@@ -13,7 +13,7 @@ Se abre en el navegador y se actualiza sola. Solo muestra información: no puede
 
 ## Qué significa cada estado
 
-La lista pone arriba lo que te necesita.
+La lista pone arriba lo que te necesita. Los contadores del encabezado la filtran con un clic, y con `/` buscás por título o número.
 
 | Estado | Qué significa | Qué hacés |
 | --- | --- | --- |

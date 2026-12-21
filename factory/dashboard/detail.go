@@ -90,6 +90,9 @@ type Commit struct {
 type NextStep struct {
 	// Cause names why the Run needs the HumanEngineer.
 	Cause string
+	// Detail is why the Run stopped, as the Driver said it in the log; empty
+	// if it did not stop.
+	Detail string
 	// Text is what to do, as the section «Resume» says it.
 	Text string
 	// Commands are the commands to copy, in order.
@@ -121,6 +124,11 @@ const (
 // detail is what the detail page of an issue shows.
 type detail struct {
 	Run Run
+	// Title is the title of the issue, and URL its page on GitHub; empty if
+	// unknown.
+	Title, URL string
+	// Phases are the steps of the Run to its merge; empty if unknown.
+	Phases []Phase
 	// Choices are the Runs of the issue in every worktree, the shown one
 	// first.
 	Choices []Run
@@ -147,6 +155,8 @@ type LogEntry struct {
 	Level string
 	Msg   string
 	Time  string
+	// Detail says what the line is about; empty if it says nothing.
+	Detail string
 }
 
 // issueData is what the Dashboard last read from GitHub of one issue.
@@ -259,7 +269,7 @@ func buildDetail(ctx context.Context, checkout string, run Run, choices []Run, d
 		lines = lastStart(all)
 		d.Lock = lockHeld(ws.Lock())
 		for _, l := range lines {
-			d.Log = append(d.Log, LogEntry{Level: l.Level, Msg: l.Msg, Time: l.Time.Local().Format("15:04:05")})
+			d.Log = append(d.Log, LogEntry{Level: l.Level, Msg: l.Msg, Time: l.Time.Local().Format("15:04:05"), Detail: describe(l)})
 		}
 	}
 	commits := runCommits(ctx, worktreeOf(run, checkout), baseRef(checkout), run.Issue)
@@ -321,7 +331,14 @@ func buildDetail(ctx context.Context, checkout string, run Run, choices []Run, d
 		pr := data.pr
 		d.PR = &pr
 	}
+	if data != nil {
+		d.Title, d.URL = data.issue.Title, issueURL(data.repo, run.Issue)
+	}
 	d.Next = nextStep(d, lines, checkout)
+	if d.Next != nil {
+		d.Next.Detail = stopDetail(lines)
+	}
+	d.Phases = phases(d)
 	return d
 }
 
@@ -509,6 +526,20 @@ func causeOf(lines []logLine) stopCause {
 	default:
 		return stopOther
 	}
+}
+
+// stopDetail is why the last start in lines stopped, as the Driver said it in
+// its exit; empty if it did not stop.
+func stopDetail(lines []logLine) string {
+	if len(lines) == 0 {
+		return ""
+	}
+	last := lines[len(lines)-1]
+	if statusOf(last) != StatusStopped {
+		return ""
+	}
+	_, detail, _ := strings.Cut(last.Msg, driver.MsgStopped)
+	return detail
 }
 
 // nextStep is what the HumanEngineer does next with the Run of d, from the

@@ -51,6 +51,8 @@ type attemptView struct {
 	Gates []GateLog
 	// HasTranscript says that it has an events.jsonl.
 	HasTranscript bool
+	// Tab is the tab the page opens with.
+	Tab string
 }
 
 // ReportField is a field of a Report: its value, or its fields if it is an
@@ -105,6 +107,7 @@ func readAttempt(run Run, resume int, name string) (attemptView, bool) {
 	if info, err := os.Stat(filepath.Join(dir, workspace.TranscriptFile)); err == nil && info.Mode().IsRegular() {
 		v.HasTranscript = true
 	}
+	v.Tab = defaultTab(v)
 	return v, true
 }
 
@@ -213,8 +216,8 @@ type TranscriptEntry struct {
 	// Kind is "text", "thinking", "tool" or "result".
 	Kind string
 	Text string
-	// Tool is the name of the tool; Hint, a short view of its input; Input,
-	// its whole input.
+	// Tool is the name of the tool; Hint, a short view of its input, one line
+	// that shortHint cuts; Input, its whole input.
 	Tool, Hint, Input string
 	// ToolID names the tool its result belongs to.
 	ToolID string
@@ -328,11 +331,24 @@ func appendEvent(entries []TranscriptEntry, tools map[string]int, line []byte) [
 	return entries
 }
 
+// shortHint is hint, of an Attempt of the ticket of ws, with the paths of the
+// worktree the Atomic Agent works in from its root, so the name of a file is
+// not cut, and up to hintLength characters.
+func shortHint(hint string, ws workspace.Issue, ticket int) string {
+	for _, root := range []string{ws.RunWorktree(), ws.TicketWorktree(ticket)} {
+		hint = strings.ReplaceAll(hint, root+string(filepath.Separator), "")
+	}
+	if r := []rune(hint); len(r) > hintLength {
+		return string(r[:hintLength]) + "…"
+	}
+	return hint
+}
+
 // hintLength bounds the short view of the input of a tool.
 const hintLength = 120
 
-// toolHint is a short view of the input of a tool: its first text field, on
-// one line.
+// toolHint is a view of the input of a tool: its first text field, on one
+// line.
 func toolHint(input json.RawMessage) string {
 	dec := json.NewDecoder(bytes.NewReader(input))
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
@@ -347,11 +363,7 @@ func toolHint(input json.RawMessage) string {
 			return ""
 		}
 		if s, ok := v.(string); ok && s != "" {
-			s = strings.Join(strings.Fields(s), " ")
-			if r := []rune(s); len(r) > hintLength {
-				s = string(r[:hintLength]) + "…"
-			}
-			return s
+			return strings.Join(strings.Fields(s), " ")
 		}
 	}
 	return ""

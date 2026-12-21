@@ -22,14 +22,28 @@ type Timeline struct {
 	Resumes []TimelineResume
 	// Time is the time of the Run as the page shows it.
 	Time string
-	// Tokens are the tokens of the Run as the page shows them.
+	// Tokens are the tokens of the Run, count by count.
 	Tokens string
+	// Summary are its tokens for a glance.
+	Summary TokenSummary
+	// Attempts counts its Attempts, and Failed the ones that ended without
+	// ok.
+	Attempts, Failed int
 }
 
 // TimelineResume is a start of the Driver: the Resume Number, 0 the first.
 type TimelineResume struct {
 	Number int
 	Steps  []TimelineStep
+	// Time is how long it took; empty if unknown.
+	Time string
+}
+
+// HasCauses says whether some row of r has a cause to show.
+func (r TimelineResume) HasCauses() bool {
+	return slices.ContainsFunc(r.Steps, func(s TimelineStep) bool {
+		return (s.Attempt != nil && s.Attempt.Cause != "") || (s.Operation != nil && s.Operation.Cause != "")
+	})
 }
 
 // TimelineStep is one row of the timeline: an Attempt, a pass between agents
@@ -58,6 +72,9 @@ type TimelineOperation struct {
 	// or it is unknown.
 	Cause    string
 	Duration string
+	// Bar is its place in the time of its Resume; nil if unknown.
+	Bar *Bar
+	span
 }
 
 // TimelineAttempt is one Attempt of the timeline, or a Gate that runs
@@ -78,7 +95,13 @@ type TimelineAttempt struct {
 	// Cause is why it failed; empty if it did not or it is unknown.
 	Cause    string
 	Duration string
-	Tokens   string
+	// Bar is its place in the time of its Resume; nil if unknown.
+	Bar *Bar
+	span
+	// Tokens are its tokens, count by count, and Summary the same for a
+	// glance; both empty for a Gate.
+	Tokens  string
+	Summary TokenSummary
 	// Turns are its turns as the page shows them; empty for a Gate.
 	Turns string
 	// Page is the path of the page of the Attempt, with its Brief, its
@@ -284,14 +307,27 @@ func buildTimeline(attempts string, issue int, lines []logLine, summary *driver.
 		}
 	}
 	slices.Sort(resumes)
-	t := Timeline{Time: runTime(lines, summary), Tokens: runTokens(rows, summary)}
+	t := Timeline{Time: runTime(lines, summary)}
+	t.Tokens, t.Summary = runTokens(rows, summary)
+	for k, r := range rows {
+		if k.attempt == 0 {
+			continue
+		}
+		t.Attempts++
+		if r.hasData && r.outcome != string(driver.OutcomeOK) {
+			t.Failed++
+		}
+	}
+	now := time.Now()
 	for _, n := range resumes {
 		attempts := byResume[n]
 		slices.SortFunc(attempts, compareRows)
-		t.Resumes = append(t.Resumes, TimelineResume{
+		resume := TimelineResume{
 			Number: n,
 			Steps:  withOperations(steps(attempts, summary), opsByResume[n], alive),
-		})
+		}
+		resume.layOut(now)
+		t.Resumes = append(t.Resumes, resume)
 	}
 	return t
 }
@@ -404,6 +440,7 @@ func withOperations(steps []TimelineStep, ops []*operationRow, alive bool) []Tim
 func timelineOperation(o *operationRow, alive bool) *TimelineOperation {
 	k := o.key
 	op := &TimelineOperation{Name: operationName(k.op), Stage: k.stage, Ticket: k.ticket, Outcome: unknown, Cause: string(o.cause), Duration: unknown}
+	op.span = span{started: o.started, ended: o.ended, running: !o.hasEnd && alive}
 	if k.stage == "" {
 		op.Ticket = 0
 	}
@@ -758,12 +795,17 @@ func timelineAttempt(r *attemptRow) *TimelineAttempt {
 		Tokens:   attemptTokens(r.shownTokens()),
 		Turns:    unknown,
 		Page:     r.page,
+		Summary:  TokenSummary{Input: unknown, Output: unknown},
+		span:     span{started: r.started, ended: r.ended, running: r.running},
+	}
+	if t := r.shownTokens(); t != nil {
+		a.Summary = summarize(*t)
 	}
 	if r.turns != nil {
 		a.Turns = strconv.Itoa(*r.turns)
 	}
 	if r.key.attempt == 0 {
-		a.Gate, a.Role, a.Tokens, a.Turns = true, "", "", ""
+		a.Gate, a.Role, a.Tokens, a.Turns, a.Summary = true, "", "", "", TokenSummary{}
 	}
 	switch {
 	case r.hasData:
@@ -831,8 +873,9 @@ func readTokens(dir string) *driver.TokenCounts {
 // the end; without a transcript it can read, it leaves every count unknown,
 // as its row does. Otherwise, as an old folder may not have them, they are
 // the sum of the Run Summary. Either way, a count is unknown when some
-// Attempt or Role does not know it.
-func runTokens(rows map[attemptKey]*attemptRow, summary *driver.RunSummary) string {
+// Attempt or Role does not know it. They come count by count and for a
+// glance.
+func runTokens(rows map[attemptKey]*attemptRow, summary *driver.RunSummary) (string, TokenSummary) {
 	sum := zeroTokens()
 	added, running := false, false
 	for _, r := range rows {
@@ -857,9 +900,9 @@ func runTokens(rows map[attemptKey]*attemptRow, summary *driver.RunSummary) stri
 	}
 	switch {
 	case added && running:
-		return showTokens(sum) + " hasta ahora"
+		return showTokens(sum) + " hasta ahora", summarize(sum)
 	case added:
-		return showTokens(sum)
+		return showTokens(sum), summarize(sum)
 	}
 	return summaryTokens(summary)
 }
@@ -867,15 +910,15 @@ func runTokens(rows map[attemptKey]*attemptRow, summary *driver.RunSummary) stri
 // summaryTokens are the tokens of the Run Summary, the sum of every Role:
 // unknown without it or without Roles, and each count unknown when some Role
 // has it in null.
-func summaryTokens(summary *driver.RunSummary) string {
+func summaryTokens(summary *driver.RunSummary) (string, TokenSummary) {
 	if summary == nil || len(summary.Tokens) == 0 {
-		return unknown
+		return unknown, TokenSummary{Input: unknown, Output: unknown}
 	}
 	sum := zeroTokens()
 	for _, t := range summary.Tokens {
 		sum = sum.Add(t.TokenCounts)
 	}
-	return showTokens(sum)
+	return showTokens(sum), summarize(sum)
 }
 
 // runTime is the time of the Run: the wall clock of the Run Summary once
@@ -888,7 +931,20 @@ func runTime(lines []logLine, summary *driver.RunSummary) string {
 	if len(lines) == 0 {
 		return unknown
 	}
-	return formatDuration(lines[len(lines)-1].Time.Sub(lines[0].Time)) + " hasta el último evento"
+	return formatDuration(lines[len(lines)-1].Time.Sub(lines[0].Time)) + soFar
+}
+
+// soFar follows the time of a Run whose pull request is not ready yet.
+const soFar = " hasta el último evento"
+
+// ShortTime is the time of the Run without soFar, which SoFar says.
+func (t Timeline) ShortTime() string {
+	return strings.TrimSuffix(t.Time, soFar)
+}
+
+// SoFar says whether the time of the Run only counts up to its last event.
+func (t Timeline) SoFar() bool {
+	return strings.HasSuffix(t.Time, soFar)
 }
 
 // formatDuration writes d in seconds, minutes and hours.
