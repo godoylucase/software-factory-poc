@@ -347,6 +347,42 @@ func TestRuntime_Invoke_ReadsTheReportAndTheTokens(t *testing.T) {
 		"the uncached, cache creation and cache read tokens, each on its own")
 }
 
+func TestRuntime_Invoke_ReadsTheTurnsAndTheToolsOfTheStream(t *testing.T) {
+	t.Parallel()
+	f := newFakeClaude(t)
+	// stream-json sends one assistant event per block of content: a message
+	// with two tool_use blocks comes as two events, and a block of text as
+	// another one. num_turns is in the result event.
+	f.respond(t, `{"type":"system","subtype":"init","session_id":"s"}`+"\n"+
+		`{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"Miro el repo."}]}}`+"\n"+
+		`{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}}]}}`+"\n"+
+		`{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"t2","name":"Read","input":{}}]}}`+"\n"+
+		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1"}]}}`+"\n"+
+		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2"}]}}`+"\n"+
+		`{"type":"assistant","message":{"id":"m2","content":[{"type":"tool_use","id":"t3","name":"Bash","input":{}}]}}`+"\n"+
+		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t3"}]}}`+"\n"+
+		`{"type":"result","subtype":"success","is_error":false,"num_turns":4,"result":"{\"status\": \"done\"}",`+
+		`"usage":{"input_tokens":1,"output_tokens":2}}`+"\n")
+
+	res, err := newRuntime(f).Invoke(t.Context(), invocation(t, driver.RoleImplementer))
+
+	require.NoError(t, err)
+	require.Equal(t, new(4), res.Turns, "the num_turns of the result event")
+	require.Equal(t, map[string]int{"Bash": 2, "Read": 1}, res.Tools, "one tool_use per block, by name")
+}
+
+func TestRuntime_Invoke_WithoutToolsTheToolsAreNoneAndWithoutNumTurnsTheTurnsAreUnknown(t *testing.T) {
+	t.Parallel()
+	f := newFakeClaude(t)
+	f.respond(t, successResult+"\n")
+
+	res, err := newRuntime(f).Invoke(t.Context(), invocation(t, driver.RoleImplementer))
+
+	require.NoError(t, err)
+	require.Nil(t, res.Turns, "a result without num_turns does not report the turns")
+	require.Equal(t, map[string]int{}, res.Tools, "the stream says no tool was used")
+}
+
 func TestRuntime_Invoke_WritesEveryEventInTheTranscript(t *testing.T) {
 	t.Parallel()
 	f := newFakeClaude(t)

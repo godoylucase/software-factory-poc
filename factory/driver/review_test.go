@@ -50,11 +50,12 @@ var implementationDone = fakeAttempt{edits: featureEdits, report: doneReport}
 
 // prWritten is the record of the Attempt of the PR Writer that writes the
 // pull request.
-var prWritten = driver.RunAttempt{Stage: driver.StagePR, Attempt: 1, Role: driver.RolePRWriter, Outcome: "ok"}
+var prWritten = driver.RunAttempt{Stage: driver.StagePR, Attempt: 1, Role: driver.RolePRWriter, Outcome: "ok", Seconds: new(int64(0))}
 
-// reviewedBy returns the record of Attempt n of role in the Stage of review.
+// reviewedBy returns the record of Attempt n of role in the Stage of review,
+// which lasted nothing on the fake clock.
 func reviewedBy(role string, n int, outcome driver.Outcome) driver.RunAttempt {
-	return driver.RunAttempt{Stage: driver.StageReview, Attempt: n, Role: driver.Role(role), Outcome: outcome}
+	return driver.RunAttempt{Stage: driver.StageReview, Attempt: n, Role: driver.Role(role), Outcome: outcome, Seconds: new(int64(0))}
 }
 
 // failedReview returns the record of Attempt n of role in the Stage of

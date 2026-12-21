@@ -167,8 +167,8 @@ func TestRun_RunSummary(t *testing.T) {
 	require.Equal(t, "direct", data.Mode)
 	require.Equal(t, []int{42}, data.Tickets)
 	require.Equal(t, []driver.RunAttempt{
-		{Stage: driver.StageImplementation, Attempt: 1, Role: driver.RoleImplementer, Outcome: "ok"},
-		{Stage: driver.StageReview, Attempt: 1, Role: driver.RoleReviewer, Outcome: "ok"},
+		attemptWith(1, "ok"),
+		reviewedBy("reviewer", 1, "ok"),
 		prWritten,
 	}, data.Attempts)
 	require.Equal(t, implementerTokens(new(200), new(300), new(700), new(340)), data.Tokens[0],

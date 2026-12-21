@@ -184,7 +184,7 @@ func TestBrief_PromptOfThePRWriter(t *testing.T) {
 // prAttempt is the record of Attempt n of the PR Writer with outcome and, if
 // it failed, cause.
 func prAttempt(n int, outcome driver.Outcome, cause driver.FailureCause) driver.RunAttempt {
-	return driver.RunAttempt{Stage: driver.StagePR, Attempt: n, Role: driver.RolePRWriter, Outcome: outcome, Cause: cause}
+	return driver.RunAttempt{Stage: driver.StagePR, Attempt: n, Role: driver.RolePRWriter, Outcome: outcome, Cause: cause, Seconds: new(int64(0))}
 }
 
 // TestPR_Scenarios is the table of scenarios of the Stage of PR. Each row runs

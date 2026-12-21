@@ -17,7 +17,7 @@ import (
 
 // exit is the record of an exit of the Run in stage with cause.
 func exit(stage string, cause driver.ExitCause) driver.RunExit {
-	return driver.RunExit{Stage: driver.Stage(stage), Cause: cause}
+	return driver.RunExit{Stage: driver.Stage(stage), Cause: cause, StartedAt: new(fakeStart), ExitedAt: new(fakeStart)}
 }
 
 // gateExit is the record of an exit from stage because the Gate, make
@@ -36,7 +36,7 @@ var reviewerBlocked = fakeAttempt{report: `{"status": "blocked", "summary": "x",
 // `make factory` that starts with nothing scripted: the Reviewer finds nothing
 // and the PR Writer writes a valid pull request unless the test scripts them.
 func freshRuntime(env *preflightEnv) *fakeRuntime {
-	env.runtime = newFakeRuntime()
+	env.runtime = newFakeRuntime(env.clock)
 	env.runtime.fallbacks[driver.RoleReviewer] = fakeAttempt{report: noFindingsReport}
 	env.runtime.fallbacks[driver.RolePRWriter] = fakeAttempt{report: prWriterReport}
 	return env.runtime
@@ -269,27 +269,28 @@ func TestResume_RecreatesTheWorktreeFromTheBranch(t *testing.T) {
 
 func TestResume_RunSummaryMeasuresTheWallClockFromTheFirstStart(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		env := newPreflightEnv(t)
-		env.runtime.script(driver.RoleImplementer, fakeAttempt{edits: featureEdits, report: openQuestionReport})
-		start := time.Now()
-		require.Error(t, driver.Run(t.Context(), env.opts))
-		first := summaryOf(t, env)
-		require.Nil(t, first.WallClockSeconds, "null until the pull request is ready")
-		require.True(t, first.StartedAt.Equal(start), "the first start")
-		require.Contains(t, runSummaries(env)[0], "Tiempo de reloj hasta el PR listo: todavía no")
+	env := newPreflightEnv(t)
+	env.runtime.script(driver.RoleImplementer, fakeAttempt{edits: featureEdits, report: openQuestionReport})
+	require.Error(t, driver.Run(t.Context(), env.opts))
+	first := summaryOf(t, env)
+	require.Nil(t, first.WallClockSeconds, "null until the pull request is ready")
+	require.Equal(t, fakeStart, first.StartedAt, "the first start")
+	require.Contains(t, runSummaries(env)[0], "Tiempo de reloj hasta el PR listo: todavía no")
 
-		time.Sleep(2 * time.Hour)
-		answerOpenQuestion(t, env)
-		freshRuntime(env).script(driver.RoleImplementer, implementationDone)
-		require.NoError(t, driver.Run(t.Context(), env.opts))
+	env.clock.advance(2 * time.Hour)
+	answerOpenQuestion(t, env)
+	freshRuntime(env).script(driver.RoleImplementer, implementationDone)
+	require.NoError(t, driver.Run(t.Context(), env.opts))
 
-		summary := summaryOf(t, env)
-		require.True(t, summary.StartedAt.Equal(start), "keeps the first start")
-		require.NotNil(t, summary.WallClockSeconds)
-		require.Equal(t, int64(2*60*60), *summary.WallClockSeconds, "from the first start to the pull request ready")
-		require.Contains(t, runSummaries(env)[0], "Tiempo de reloj hasta el PR listo: 2h0m0s")
-	})
+	summary := summaryOf(t, env)
+	require.Equal(t, fakeStart, summary.StartedAt, "keeps the first start")
+	require.NotNil(t, summary.WallClockSeconds)
+	require.Equal(t, int64(2*60*60), *summary.WallClockSeconds, "from the first start to the pull request ready")
+	require.Contains(t, runSummaries(env)[0], "Tiempo de reloj hasta el PR listo: 2h0m0s")
+	require.Equal(t, []driver.RunExit{
+		{Stage: driver.StageImplementation, Cause: driver.ExitOpenQuestion, StartedAt: new(fakeStart), ExitedAt: new(fakeStart)},
+		{Stage: driver.StagePR, Cause: driver.ExitPRReady, StartedAt: new(fakeStart.Add(2 * time.Hour)), ExitedAt: new(fakeStart.Add(2 * time.Hour))},
+	}, summary.Exits, "the start and the exit of each invocation")
 }
 
 func TestResume_RunSummaryStartsOverIfThePreviousOneCannotBeRead(t *testing.T) {

@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -24,6 +23,8 @@ type summaryWorld struct {
 	// claimed is the count of Resumes the Run Summary gave to claim.
 	claimed int
 	summary *driver.Summary
+	// clock is the clock of the Run Summary, which starts at fakeStart.
+	clock *fakeClock
 }
 
 // syncBuffer is a buffer safe for the writes of the log from several
@@ -50,8 +51,15 @@ func (b *syncBuffer) String() string {
 // if resume is negative.
 func newSummaryWorld(t *testing.T, gh *fakeGitHub, mode string, tickets []int, resume int) *summaryWorld {
 	t.Helper()
-	w := &summaryWorld{github: gh, log: &syncBuffer{}}
-	w.summary = driver.LoadSummary(t.Context(), gh, slog.New(slog.NewTextHandler(w.log, nil)), mode, issueNumber, tickets,
+	return newSummaryWorldAt(t, gh, newFakeClock(), mode, tickets, resume)
+}
+
+// newSummaryWorldAt is newSummaryWorld on clock, which tells the start of
+// this invocation.
+func newSummaryWorldAt(t *testing.T, gh *fakeGitHub, clock *fakeClock, mode string, tickets []int, resume int) *summaryWorld {
+	t.Helper()
+	w := &summaryWorld{github: gh, log: &syncBuffer{}, clock: clock}
+	w.summary = driver.LoadSummary(t.Context(), gh, slog.New(slog.NewTextHandler(w.log, nil)), clock.Now, mode, issueNumber, tickets,
 		func(resumes int) int {
 			w.claimed = resumes
 			if resume < 0 {
@@ -188,17 +196,18 @@ func TestSummary_AWarningGoesToTheRunSummaryAndToTheLog(t *testing.T) {
 
 func TestSummary_TheExitWithThePullRequestReadyRecordsTheWallClock(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		w := newSummaryWorld(t, githubWithIssue(), "direct", []int{issueNumber}, 0)
-		time.Sleep(90 * time.Second)
+	w := newSummaryWorld(t, githubWithIssue(), "direct", []int{issueNumber}, 0)
+	w.clock.advance(90 * time.Second)
 
-		w.summary.Exited(nil)
+	w.summary.Exited(nil)
 
-		got := w.published(t)
-		require.Equal(t, []driver.RunExit{{Stage: driver.StagePR, Cause: "pr_ready"}}, got.Exits)
-		require.NotNil(t, got.WallClockSeconds)
-		require.Equal(t, int64(90), *got.WallClockSeconds)
-	})
+	got := w.published(t)
+	require.Equal(t, []driver.RunExit{{
+		Stage: driver.StagePR, Cause: "pr_ready",
+		StartedAt: new(fakeStart), ExitedAt: new(fakeStart.Add(90 * time.Second)),
+	}}, got.Exits)
+	require.NotNil(t, got.WallClockSeconds)
+	require.Equal(t, int64(90), *got.WallClockSeconds)
 }
 
 func TestSummary_TheExitWithAnErrorRecordsItsStageAndItsCause(t *testing.T) {
@@ -210,12 +219,139 @@ func TestSummary_TheExitWithAnErrorRecordsItsStageAndItsCause(t *testing.T) {
 	w.summary.Exited(errors.New("otra cosa"))
 
 	got := w.published(t)
+	at := new(fakeStart)
 	require.Equal(t, []driver.RunExit{
-		{Stage: driver.StageReview, Cause: driver.ExitBlocked},
-		{Stage: driver.StageImplementation, Cause: driver.ExitCause(driver.CauseGate), Target: "factory-gate"},
-		{Cause: driver.ExitError},
+		{Stage: driver.StageReview, Cause: driver.ExitBlocked, StartedAt: at, ExitedAt: at},
+		{Stage: driver.StageImplementation, Cause: driver.ExitCause(driver.CauseGate), Target: "factory-gate", StartedAt: at, ExitedAt: at},
+		{Cause: driver.ExitError, StartedAt: at, ExitedAt: at},
 	}, got.Exits)
 	require.Nil(t, got.WallClockSeconds)
+}
+
+func TestSummary_EachExitRecordsTheStartItExitedFromAndTheExitInUTC(t *testing.T) {
+	t.Parallel()
+	gh := githubWithIssue()
+	// The clock of the machine is not in UTC.
+	clock := &fakeClock{now: fakeStart.In(time.FixedZone("ART", -3*60*60))}
+	first := newSummaryWorldAt(t, gh, clock, "direct", []int{issueNumber}, 0)
+	clock.advance(10 * time.Minute)
+	first.summary.Exited(driver.StopErr(driver.StageImplementation, driver.ExitOpenQuestion))
+	first.published(t)
+	clock.advance(2 * time.Hour)
+
+	second := newSummaryWorldAt(t, gh, clock, "direct", []int{issueNumber}, -1)
+	clock.advance(5 * time.Minute)
+	second.summary.Exited(nil)
+	got := second.published(t)
+
+	require.Len(t, got.Exits, 2)
+	require.Equal(t, fakeStart, *got.Exits[0].StartedAt)
+	require.Equal(t, fakeStart.Add(10*time.Minute), *got.Exits[0].ExitedAt)
+	require.Equal(t, fakeStart.Add(130*time.Minute), *got.Exits[1].StartedAt)
+	require.Equal(t, fakeStart.Add(135*time.Minute), *got.Exits[1].ExitedAt)
+	for _, e := range got.Exits {
+		require.Equal(t, time.UTC, e.StartedAt.Location(), "the start in UTC")
+		require.Equal(t, time.UTC, e.ExitedAt.Location(), "the exit in UTC")
+	}
+}
+
+func TestSummary_RecordsTheGates(t *testing.T) {
+	t.Parallel()
+	w := newSummaryWorld(t, githubWithIssue(), "breakdown", []int{101}, 0)
+	gates := []driver.RunGate{
+		{Stage: driver.StageImplementation, Ticket: 101, Attempt: 1, Seconds: 30, Outcome: "failed", Target: "factory-gate"},
+		{Stage: driver.StageIntegration, Ticket: 101, Seconds: 31, Outcome: "ok"},
+	}
+	for _, g := range gates {
+		w.summary.GateEnded(g)
+	}
+
+	require.Equal(t, gates, w.published(t).Gates)
+}
+
+func TestSummary_AStageLastsFromItsFirstStartToItsLastEnd(t *testing.T) {
+	t.Parallel()
+	w := newSummaryWorld(t, githubWithIssue(), "breakdown", []int{101, 102}, 0)
+	at := func(minutes int) time.Time { return fakeStart.Add(time.Duration(minutes) * time.Minute) }
+	// Two tickets in parallel: 1 to 5 and 2 to 9, eleven minutes of Attempts
+	// in eight minutes of wall clock; then the review, from 10 to 12.
+	w.summary.WorkStarted(driver.StageImplementation, at(1))
+	w.summary.WorkStarted(driver.StageImplementation, at(2))
+	w.summary.WorkEnded(driver.StageImplementation, at(5))
+	w.summary.WorkEnded(driver.StageImplementation, at(9))
+	w.summary.WorkStarted(driver.StageReview, at(10))
+	w.summary.WorkEnded(driver.StageReview, at(12))
+
+	require.Equal(t, []driver.RunStage{
+		{Stage: driver.StageImplementation, Seconds: 8 * 60},
+		{Stage: driver.StageReview, Seconds: 2 * 60},
+	}, w.published(t).Stages)
+}
+
+func TestSummary_AStageCutByAnExitLastsUntilTheExit(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		// end is when the Attempt of the review ends, or zero if it does
+		// not.
+		end  time.Duration
+		err  error
+		want int64
+	}{
+		"an Attempt that does not end": {err: errors.New("se canceló"), want: 10 * 60},
+		"the Stage that stops the Run": {end: 4 * time.Minute, err: driver.StopErr(driver.StageReview, driver.ExitBlocked), want: 10 * 60},
+		"the pull request ready":       {end: 4 * time.Minute, want: 4 * 60},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newSummaryWorld(t, githubWithIssue(), "direct", []int{issueNumber}, 2)
+			w.summary.WorkStarted(driver.StageReview, fakeStart)
+			if tt.end != 0 {
+				w.summary.WorkEnded(driver.StageReview, fakeStart.Add(tt.end))
+			}
+			w.clock.advance(10 * time.Minute)
+
+			w.summary.Exited(tt.err)
+
+			require.Equal(t, []driver.RunStage{{Stage: driver.StageReview, Resume: 2, Seconds: tt.want}}, w.published(t).Stages)
+		})
+	}
+}
+
+func TestSummary_AResumeOnARunSummaryOfAPreviousDriverKeepsItsRowsInNull(t *testing.T) {
+	t.Parallel()
+	gh := githubWithIssue()
+	old := driver.SummaryMarker + "\n```json\n" +
+		`{"mode":"direct","issue":42,"started_at":"2026-11-30T10:00:00Z",` +
+		`"attempts":[{"stage":"implementation","resume":0,"attempt":1,"role":"implementer","outcome":"open_question"}],` +
+		`"exits":[{"stage":"implementation","cause":"open_question"}],"resumes":0}` + "\n```\n"
+	require.NoError(t, gh.UpsertComment(t.Context(), issueNumber, driver.SummaryMarker, old))
+	w := newSummaryWorld(t, gh, "direct", []int{issueNumber}, -1)
+
+	w.summary.WorkStarted(driver.StageImplementation, fakeStart)
+	w.summary.GateEnded(driver.RunGate{Stage: driver.StageImplementation, Resume: 1, Attempt: 1, Outcome: "ok"})
+	w.summary.AttemptEnded(driver.RunAttempt{
+		Stage: driver.StageImplementation, Resume: 1, Attempt: 1, Role: driver.RoleImplementer, Outcome: "ok",
+		Seconds: new(int64(60)), Turns: new(3), Tools: map[string]int{"Bash": 1},
+	})
+	w.summary.WorkEnded(driver.StageImplementation, fakeStart.Add(time.Minute))
+	w.summary.Exited(nil)
+	got := w.published(t)
+
+	require.Len(t, got.Attempts, 2)
+	require.Nil(t, got.Attempts[0].Seconds, "the old row stays in null")
+	require.Nil(t, got.Attempts[0].Turns)
+	require.Nil(t, got.Attempts[0].Tools)
+	require.Equal(t, new(int64(60)), got.Attempts[1].Seconds, "the new row has its values")
+	require.Equal(t, new(3), got.Attempts[1].Turns)
+	require.Equal(t, map[string]int{"Bash": 1}, got.Attempts[1].Tools)
+	require.Len(t, got.Gates, 1)
+	require.Equal(t, []driver.RunStage{{Stage: driver.StageImplementation, Resume: 1, Seconds: 60}}, got.Stages)
+	require.Len(t, got.Exits, 2)
+	require.Nil(t, got.Exits[0].StartedAt, "the old exit stays in null")
+	require.Nil(t, got.Exits[0].ExitedAt)
+	require.NotNil(t, got.Exits[1].StartedAt, "the new exit has its times")
+	require.NotNil(t, got.Exits[1].ExitedAt)
 }
 
 func TestSummary_AccumulatesThePreviousRunSummary(t *testing.T) {

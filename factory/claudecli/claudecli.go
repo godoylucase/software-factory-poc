@@ -199,7 +199,7 @@ func (r *Runtime) Invoke(ctx context.Context, inv driver.Invocation) (driver.Res
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = waitDelay
 	cmd.Stdin = strings.NewReader(inv.Brief)
-	stdout := &events{transcript: inv.Transcript}
+	stdout := &events{transcript: inv.Transcript, tools: map[string]int{}}
 	if stdout.transcript == nil {
 		stdout.transcript = io.Discard
 	}
@@ -222,7 +222,11 @@ func (r *Runtime) Invoke(ctx context.Context, inv driver.Invocation) (driver.Res
 		// claude exit first: the Attempt is still a cut.
 		if ctx.Err() == nil {
 			stdout.flush()
-			return parse(inv.Role, stdout.result, stdout.report, runErr, strings.TrimSpace(stderr.String()))
+			res, err := parse(inv.Role, stdout.result, stdout.report, runErr, strings.TrimSpace(stderr.String()))
+			if err == nil {
+				res.Tools = stdout.tools
+			}
+			return res, err
 		}
 		// The cut still kills what claude left in its process group.
 		cut(context.WithoutCancel(ctx), cmd.Process.Pid, exited)
@@ -241,6 +245,13 @@ func (r *Runtime) Invoke(ctx context.Context, inv driver.Invocation) (driver.Res
 // `claude -p --output-format stream-json`: the Report, the usage and the error.
 const resultType = "result"
 
+// assistantType is the type of the events of the model, and toolUseType the
+// type of a block of their content that uses a tool.
+const (
+	assistantType = "assistant"
+	toolUseType   = "tool_use"
+)
+
 // events is the stdout of `claude -p --output-format stream-json`: one event
 // per line. It writes each line in the transcript as it arrives and keeps the
 // last result event, which is not always the last line, and the last
@@ -258,6 +269,10 @@ type events struct {
 	// subagent ends after the structured output, and that turn may end in a
 	// result without one.
 	report json.RawMessage
+	// tools count the tool_use blocks of the assistant events by name of
+	// tool. stream-json sends one assistant event per block of content, so
+	// each block counts once.
+	tools map[string]int
 }
 
 func (e *events) Write(p []byte) (int, error) {
@@ -288,8 +303,24 @@ func (e *events) line(line []byte) {
 	var ev struct {
 		Type             string          `json:"type"`
 		StructuredOutput json.RawMessage `json:"structured_output"`
+		Message          *struct {
+			Content []struct {
+				Type string `json:"type"`
+				Name string `json:"name"`
+			} `json:"content"`
+		} `json:"message"`
 	}
-	if json.Unmarshal(line, &ev) != nil || ev.Type != resultType {
+	if json.Unmarshal(line, &ev) != nil {
+		return
+	}
+	if ev.Type == assistantType && ev.Message != nil {
+		for _, block := range ev.Message.Content {
+			if block.Type == toolUseType {
+				e.tools[block.Name]++
+			}
+		}
+	}
+	if ev.Type != resultType {
 		return
 	}
 	e.result = line
@@ -303,6 +334,8 @@ func (e *events) line(line []byte) {
 type output struct {
 	Subtype string `json:"subtype"`
 	IsError bool   `json:"is_error"`
+	// NumTurns are the turns of the invocation; nil if it did not say.
+	NumTurns *int `json:"num_turns"`
 	// APIErrorStatus is the HTTP status of the error of the API that ended
 	// claude; nil if there was none.
 	APIErrorStatus *int   `json:"api_error_status"`
@@ -382,7 +415,7 @@ func parse(role driver.Role, result []byte, report json.RawMessage, runErr error
 	// produce one), the result is the Report as is: the Driver validates it
 	// against the schema and counts a Report out of schema as a failed
 	// Attempt, which is not an error of the adapter.
-	res := driver.Response{Report: []byte(out.Result), Tokens: tokens}
+	res := driver.Response{Report: []byte(out.Result), Tokens: tokens, Turns: out.NumTurns}
 	if hasStructuredOutput(report) {
 		res.Report = report
 	}

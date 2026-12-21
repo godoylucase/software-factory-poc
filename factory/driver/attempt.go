@@ -109,19 +109,21 @@ type attempt struct {
 	invoked  invoked
 }
 
-// end records the end of Attempt n of round: its result in the Run Summary
-// and in the log or, if it got no outcome, err, the error that stopped the
-// Run, in the log only.
-func (r *run) end(ctx context.Context, round attemptRound, n int, res attemptResult, err error) {
+// end records the end of Attempt n of round, which started at started and
+// whose agent left inv: its result in the Run Summary, with its duration, its
+// turns and its tools, and in the log or, if it got no outcome, err, the
+// error that stopped the Run, in the log only.
+func (r *run) end(ctx context.Context, round attemptRound, n int, started time.Time, inv invoked, res attemptResult, err error) {
+	lasted := r.endWork(round.stage, started)
 	attrs := r.attemptAttrs(round, n)
 	if res.outcome == "" {
 		attrs = append(attrs, slog.String(AttrOutcome, string(LogOutcomeError)), slog.String(AttrError, err.Error()))
 		r.log.InfoContext(ctx, MsgAttemptEnds, attrs...)
 		return
 	}
-	rec := RunAttempt{Stage: round.stage, Resume: r.resume, Attempt: n, Role: round.role, Outcome: res.outcome}
-	if round.ticket != nil {
-		rec.Ticket = round.ticket.Number
+	rec := RunAttempt{
+		Stage: round.stage, Resume: r.resume, Ticket: round.ticketNumber(), Attempt: n, Role: round.role,
+		Outcome: res.outcome, Seconds: &lasted, Turns: inv.turns, Tools: inv.tools,
 	}
 	attrs = append(attrs, slog.String(AttrOutcome, string(res.outcome)))
 	if f := res.failure; f != nil {
@@ -157,6 +159,32 @@ func (r *run) audit(round attemptRound, n int) workspace.Attempt {
 		N:      n,
 		Resume: r.resume,
 	}
+}
+
+// ticketNumber is the sub-issue of round in a Run with a Breakdown, as the Run
+// Summary records it: 0 without ticket, for the issue of the Run.
+func (round attemptRound) ticketNumber() int {
+	if round.ticket != nil {
+		return round.ticket.Number
+	}
+	return 0
+}
+
+// startWork reads the clock and records in the Run Summary that an Attempt or
+// a Gate of stage started; it returns when.
+func (r *run) startWork(stage Stage) time.Time {
+	started := r.clock()
+	r.summary.workStarted(stage, started)
+	return started
+}
+
+// endWork reads the clock and records in the Run Summary that an Attempt or a
+// Gate of stage that started at started ended; it returns how many seconds it
+// lasted.
+func (r *run) endWork(stage Stage, started time.Time) int64 {
+	ended := r.clock()
+	r.summary.workEnded(stage, ended)
+	return seconds(ended.Sub(started))
 }
 
 // ticketOf is the number of the ticket of round: its sub-issue in a Run with
@@ -235,12 +263,13 @@ func (r *run) runAttempt(ctx context.Context, round attemptRound, worktree strin
 	}
 	dir := r.ws.AttemptDir(r.audit(round, n))
 	r.log.InfoContext(ctx, MsgAttemptStarts, r.attemptAttrs(round, n)...)
+	started := r.startWork(round.stage)
 	inv, err := r.invoke(ctx, round, n, dir, worktree, brief, def.Schema)
 	var res attemptResult
 	if err == nil {
 		res, err = r.classify(ctx, attempt{round: round, n: n, dir: dir, worktree: worktree, invoked: inv}, def.Schema)
 	}
-	r.end(ctx, round, n, res, err)
+	r.end(ctx, round, n, started, inv, res, err)
 	if err != nil {
 		return nil, err
 	}
@@ -378,6 +407,10 @@ type invoked struct {
 	// moved says what the agent changed of HEAD or the branch; empty if
 	// nothing.
 	moved string
+	// turns and tools are what the runtime reported of the agent; nil if it
+	// did not.
+	turns *int
+	tools map[string]int
 }
 
 // invoke runs Attempt n of round on worktree with brief: it keeps the audit
@@ -439,7 +472,7 @@ func (r *run) invoke(ctx context.Context, round attemptRound, n int, dir, worktr
 	if err != nil {
 		return invoked{}, attemptErr(stage, n, "%v", err)
 	}
-	inv := invoked{report: res.Report, timedOut: timedOut, timeout: settings.Timeout}
+	inv := invoked{report: res.Report, timedOut: timedOut, timeout: settings.Timeout, turns: res.Turns, tools: res.Tools}
 	if invokeErr != nil && !timedOut {
 		inv.runtimeErr = invokeErr
 	}

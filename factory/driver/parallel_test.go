@@ -70,6 +70,7 @@ var fixesGate = fakeAttempt{edits: map[string]string{"Makefile": scriptedMakefil
 func integrationAttempt(n int, outcome driver.Outcome, cause driver.FailureCause) driver.RunAttempt {
 	return driver.RunAttempt{
 		Stage: driver.StageIntegration, Ticket: 101, Attempt: n, Role: driver.RoleImplementer, Outcome: outcome, Cause: cause,
+		Seconds: new(int64(0)),
 	}
 }
 
