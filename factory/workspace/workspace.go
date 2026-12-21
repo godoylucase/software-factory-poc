@@ -4,8 +4,13 @@
 // it, so a change of the layout is a change of this package and the compiler
 // keeps the two in step.
 //
+// .factory/ also keeps, in stats/, the cache of make factory-stats: it is not
+// audit, only cmd/stats writes and reads it, and it can be deleted at any
+// time.
+//
 // It only names: it does not read nor write the disk, does not run git and
-// has no state. What it names is audit: the Driver never reads it to decide.
+// has no state. What it names of a Run is audit: the Driver never reads it to
+// decide.
 //
 //	.factory/
 //	├── stats/                               # the cache of make factory-stats
@@ -24,7 +29,8 @@ import (
 	"strings"
 )
 
-// factoryDir is the folder of the checkout with the audit of every Run.
+// factoryDir is the folder of the checkout with the audit of every Run and,
+// in statsDir, the cache of make factory-stats, which is not audit.
 const factoryDir = ".factory"
 
 // issueDirPrefix starts the name of the folder of an issue: its number
@@ -71,7 +77,9 @@ const (
 // statsDir is the folder of Root with the cache of make factory-stats.
 const statsDir = "stats"
 
-// Root is the folder of the audit of every Run in checkout.
+// Root is the folder of the audit of every Run in checkout. It also holds
+// StatsDir, the cache of make factory-stats, which is not audit and only
+// cmd/stats uses.
 func Root(checkout string) string {
 	return filepath.Join(checkout, factoryDir)
 }

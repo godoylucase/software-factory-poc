@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/godoylucase/software-factory-poc/factory/driver"
 	"github.com/godoylucase/software-factory-poc/factory/stats"
 	"github.com/godoylucase/software-factory-poc/factory/workspace"
 )
@@ -175,14 +176,45 @@ func TestReport_DeletingTheCacheChangesNothing(t *testing.T) {
 	mergedWithOwnCommit(gh)
 	dir := filepath.Join(t.TempDir(), "stats")
 	opts := stats.Options{CacheDir: dir}
-	cached, _ := reportWithCache(t, gh, opts)
 	_, _ = reportWithCache(t, gh, opts)
+	gh.calls = 0
+	cached, _ := reportWithCache(t, gh, opts)
+	require.Equal(t, 1, gh.calls, "la segunda corrida sale de la caché")
 	require.NoError(t, os.RemoveAll(dir))
 
 	out, warnings := reportWithCache(t, gh, opts)
 
 	require.Empty(t, warnings)
 	require.Equal(t, cached, out)
+	require.FileExists(t, filepath.Join(dir, stats.CacheFile))
+}
+
+func TestReport_CacheMeasuresAgainARunWithoutDataOrClosedWithoutPR(t *testing.T) {
+	t.Parallel()
+	gh := newFakeGitHub(t)
+	gh.run(10, summary(day, 0, "pr_ready"), merged(20))
+	gh.commitErrs[20] = errGitHubDown
+	gh.run(11, summary(day, 0), merged(21))
+	gh.run(12, summary(day, 0, "blocked"), noPR)
+	gh.issues[12] = driver.StateClosed
+	opts := stats.Options{CacheDir: t.TempDir()}
+	first, warnings := reportWithCache(t, gh, opts)
+	require.Empty(t, warnings)
+	require.Contains(t, first, "- #10 sin datos")
+	require.Contains(t, first, "- #11 sin datos")
+	require.Contains(t, first, "- #12 (sin PR): issue cerrado sin PR\n")
+	gh.calls = 0
+
+	second, _ := reportWithCache(t, gh, opts)
+
+	// The comments, the PR and the commits of #10, the PR of #11 and the PR
+	// and the issue of #12.
+	require.Equal(t, 6, gh.calls)
+	require.Equal(t, first, second)
+
+	delete(gh.commitErrs, 20)
+	out, _ := reportWithCache(t, gh, opts)
+	require.Equal(t, report(t, gh, stats.Options{}), out)
 }
 
 func TestReport_SinceFiltersTheSameWithCache(t *testing.T) {

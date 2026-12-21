@@ -179,7 +179,7 @@ func measure(ctx context.Context, gh GitHub, c Comment, opts Options, cached *ca
 	}
 	r.tokens, r.noCost = cost(s)
 	if pr, own, ok := cached.get(c); ok {
-		finish(&r, s, PullRequest{Number: pr, State: PullRequestMerged}, true, own, nil)
+		finish(&r, s, &PullRequest{Number: pr, State: PullRequestMerged}, own, nil)
 		return r, true
 	}
 	cached.forget(c)
@@ -230,31 +230,35 @@ func measureFromGitHub(ctx context.Context, gh GitHub, c Comment, s driver.RunSu
 	}
 
 	var commits []Commit
+	var finished *PullRequest
 	if hasPR {
 		commits, err = gh.PullRequestCommits(ctx, pr.Number)
 		if err != nil {
 			r.noData = fmt.Sprintf("no se pudieron leer los commits de su PR #%d (%v)", pr.Number, err)
 			return nil
 		}
+		finished = &pr
 	}
 	own, warnings := ownCommits(ctx, opts.Dir, c.Issue, pr.Number, commits)
-	finish(r, s, pr, hasPR, own, warnings)
+	finish(r, s, finished, own, warnings)
 	return own
 }
 
 // finish completes r as a finished Run with Run Summary s, the pull request
-// pr, if hasPR, and the own commits own of the pull request, with their
-// warnings.
-func finish(r *run, s driver.RunSummary, pr PullRequest, hasPR bool, own []intervention, warnings []string) {
-	r.pr = pr.Number
-	r.merged = hasPR && pr.State == PullRequestMerged
+// pr, nil if it has none, and the own commits own of the pull request, with
+// their warnings.
+func finish(r *run, s driver.RunSummary, pr *PullRequest, own []intervention, warnings []string) {
+	if pr != nil {
+		r.pr = pr.Number
+		r.merged = pr.State == PullRequestMerged
+	}
 	r.state = stateFinished
 	r.wait, r.waitUnknown = humanWait(s)
 	r.interventions = resumes(s)
 	r.interventions = append(r.interventions, own...)
 	r.warnings = warnings
 	switch {
-	case !hasPR:
+	case pr == nil:
 		r.interventions = append(r.interventions, intervention{what: kindIssueClosed, kind: kindIssueClosed})
 	case pr.State == PullRequestClosed:
 		r.interventions = append(r.interventions, intervention{what: kindPRClosed, kind: kindPRClosed})

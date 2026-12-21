@@ -89,7 +89,7 @@ func (c *cache) get(cm Comment) (int, []intervention, bool) {
 	if c.dir == "" || cm.ID == 0 {
 		return 0, nil, false
 	}
-	r, ok := c.runs[strconv.FormatInt(cm.ID, 10)]
+	r, ok := c.runs[cacheKey(cm)]
 	if !ok || r.UpdatedAt != cm.UpdatedAt {
 		return 0, nil, false
 	}
@@ -110,13 +110,16 @@ func (c *cache) put(cm Comment, pr int, own []intervention) {
 	for i, in := range own {
 		r.OwnCommits[i] = cachedIntervention{What: in.what, Kind: in.kind}
 	}
-	c.runs[strconv.FormatInt(cm.ID, 10)] = r
+	c.runs[cacheKey(cm)] = r
 	c.changed = true
 }
 
 // forget drops the Run of the comment cm, measured again without keeping it.
 func (c *cache) forget(cm Comment) {
-	key := strconv.FormatInt(cm.ID, 10)
+	if c.dir == "" || cm.ID == 0 {
+		return
+	}
+	key := cacheKey(cm)
 	if _, ok := c.runs[key]; ok {
 		delete(c.runs, key)
 		c.changed = true
@@ -131,16 +134,29 @@ func (c *cache) save() {
 	}
 	data, err := json.Marshal(cacheFile{Version: cacheVersion, Runs: c.runs})
 	if err == nil {
-		err = writeFile(c.dir, data)
+		err = writeCacheFile(c.dir, data)
 	}
 	if err != nil {
 		c.warn("no se pudo guardar la caché en %s (%v)", c.dir, err)
 	}
 }
 
-// writeFile writes data as the CacheFile of dir, replacing it whole, so a
-// measurement that is cut does not leave it half written.
-func writeFile(dir string, data []byte) error {
+func (c *cache) warn(format string, args ...any) {
+	if c.warnings == nil {
+		return
+	}
+	_, _ = fmt.Fprintf(c.warnings, "factory-stats: "+format+"\n", args...)
+}
+
+// cacheKey is the key of the Run of the comment cm in the cache: the id of
+// the comment.
+func cacheKey(cm Comment) string {
+	return strconv.FormatInt(cm.ID, 10)
+}
+
+// writeCacheFile writes data as the CacheFile of dir, replacing it whole, so
+// a measurement that is cut does not leave it half written.
+func writeCacheFile(dir string, data []byte) error {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
@@ -157,11 +173,4 @@ func writeFile(dir string, data []byte) error {
 		return err
 	}
 	return os.Rename(tmp.Name(), filepath.Join(dir, CacheFile))
-}
-
-func (c *cache) warn(format string, args ...any) {
-	if c.warnings == nil {
-		return
-	}
-	_, _ = fmt.Fprintf(c.warnings, "factory-stats: "+format+"\n", args...)
 }
