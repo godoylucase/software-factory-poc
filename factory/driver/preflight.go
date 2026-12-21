@@ -92,6 +92,9 @@ func preflight(ctx context.Context, opts Options, log *runLog) (runSetup, error)
 	if err := checkOutsidePaths(opts.RepoDir, issue, bd); err != nil {
 		return runSetup{}, err
 	}
+	if err := checkProtectedPaths(issue, bd, runtime, env.ready[runtime].ProtectedDirs()); err != nil {
+		return runSetup{}, err
+	}
 
 	wt := newWorktrees(opts.RepoDir, opts.Issue)
 	base, err := checkBase(ctx, opts, cfg, env.ready, wt, log)
@@ -228,7 +231,7 @@ func preflightWorktreeErr(base string, err error) error {
 // backticks and in code blocks alike. A slash command (/to-tickets) has a
 // single segment, and the slashes of a link (https://…) do not start a
 // segment.
-var absolutePath = regexp.MustCompile("(?:^|[\\s`'\"(\\[<=:])" +
+var absolutePath = regexp.MustCompile(pathStart +
 	"(~(?:/[^/\\s`'\"()\\[\\]<>]+)+|/[^/\\s`'\"()\\[\\]<>]+(?:/[^/\\s`'\"()\\[\\]<>]+)+)")
 
 // ignoredPrefixes are the folders whose paths never count as from outside:
@@ -247,6 +250,37 @@ func checkOutsidePaths(repoDir string, issue Issue, bd *breakdown) error {
 	if err != nil {
 		return preflightErr("no se pudo resolver la ruta del checkout %s: %v", repoDir, err)
 	}
+	found := findPaths(issue, bd, func(text string) []string { return outsidePaths(text, checkout) })
+	if len(found) > 0 {
+		return preflightErr("hay rutas absolutas de afuera del checkout, que los Atomic Agents no pueden leer: %s. "+
+			"Lo que un ticket necesita para construirse tiene que estar en el repo, o en la rama del Run, antes de correr la factory: "+
+			"traelo, nombralo con una ruta relativa al repo y volvé a correr", strings.Join(found, "; "))
+	}
+	return nil
+}
+
+// checkProtectedPaths rejects an issue, or a ticket of its Breakdown, that
+// names a path under one of dirs, the ProtectedDirs of runtime: an Atomic
+// Agent of runtime cannot edit it, so the Run would stop when a Role has to.
+// It checks the same documents as checkOutsidePaths.
+func checkProtectedPaths(issue Issue, bd *breakdown, runtime RuntimeName, dirs []string) error {
+	if len(dirs) == 0 {
+		return nil
+	}
+	found := findPaths(issue, bd, func(text string) []string { return protectedPaths(text, dirs) })
+	if len(found) > 0 {
+		return preflightErr("hay rutas que los Atomic Agents del runtime %s no pueden editar: %s. "+
+			"Ese cambio lo hace el HumanEngineer, antes del Run o en un PR aparte: "+
+			"sacalo del spec y volvé a correr", runtime, strings.Join(found, "; "))
+	}
+	return nil
+}
+
+// findPaths returns, for the issue and for each ticket of its Breakdown that
+// is still to build, the paths that paths finds in its body, as
+// «<document>: <path>, <path>». The tickets still to build are those of the
+// local Breakdown not yet published and the open sub-issues.
+func findPaths(issue Issue, bd *breakdown, paths func(text string) []string) []string {
 	type doc struct{ name, body string }
 	docs := []doc{{fmt.Sprintf("el issue #%d", issue.Number), issue.Body}}
 	if bd != nil {
@@ -263,19 +297,40 @@ func checkOutsidePaths(repoDir string, issue Issue, bd *breakdown) error {
 			}
 		}
 	}
-
 	var found []string
 	for _, d := range docs {
-		if paths := outsidePaths(d.body, checkout); len(paths) > 0 {
-			found = append(found, d.name+": "+strings.Join(paths, ", "))
+		if ps := paths(d.body); len(ps) > 0 {
+			found = append(found, d.name+": "+strings.Join(ps, ", "))
 		}
 	}
-	if len(found) > 0 {
-		return preflightErr("hay rutas absolutas de afuera del checkout, que los Atomic Agents no pueden leer: %s. "+
-			"Lo que un ticket necesita para construirse tiene que estar en el repo, o en la rama del Run, antes de correr la factory: "+
-			"traelo, nombralo con una ruta relativa al repo y volvé a correr", strings.Join(found, "; "))
+	return found
+}
+
+// pathStart is what may come right before a path that text names: the start
+// of a line, a blank, an opening mark, = or :.
+const pathStart = "(?:^|[\\s`'\"(\\[<=:])"
+
+// pathRest is the rest of a path after its first characters: up to a blank or
+// a closing mark.
+const pathRest = "[^\\s`'\"()\\[\\]<>]*"
+
+// protectedPaths returns the paths relative to the repo that text names under
+// one of dirs, with or without a leading ./, once each and in the order of
+// text.
+func protectedPaths(text string, dirs []string) []string {
+	quoted := make([]string, len(dirs))
+	for i, d := range dirs {
+		quoted[i] = regexp.QuoteMeta(d)
 	}
-	return nil
+	re := regexp.MustCompile(pathStart + "((?:\\./)?(?:" + strings.Join(quoted, "|") + ")" + pathRest + ")")
+	var paths []string
+	for _, m := range re.FindAllStringSubmatch(text, -1) {
+		p := strings.TrimRight(m[1], ".,;:!?")
+		if !slices.Contains(paths, p) {
+			paths = append(paths, p)
+		}
+	}
+	return paths
 }
 
 // outsidePaths returns the paths text names that exist outside checkout, as

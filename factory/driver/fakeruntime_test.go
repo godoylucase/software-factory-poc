@@ -93,6 +93,14 @@ type fakeRuntime struct {
 	checkup driver.Checkup
 	// checks are the directories of every Check, in order.
 	checks []string
+	// protected is what ProtectedDirs returns: nothing unless a test says
+	// so.
+	protected []string
+}
+
+// ProtectedDirs returns the directories the test chose.
+func (r *fakeRuntime) ProtectedDirs() []string {
+	return r.protected
 }
 
 // Check records dir and returns the checkup the test chose.

@@ -47,7 +47,7 @@ En el reporte decí primero que se mergeó sin CI en verde, qué mostraba el CI 
 
 ## 4. Merge
 
-Pasá el SHA completo que verificaste:
+Llegás acá con el resultado de cada check o target del paso 3 ya leído y en verde: el merge va en un comando propio, nunca encadenado a la verificación. Pasá el SHA completo que verificaste:
 
 ```bash
 gh pr merge <n> --squash --match-head-commit <sha>

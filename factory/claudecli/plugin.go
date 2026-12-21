@@ -25,6 +25,13 @@ const pluginMarketplace = "mattpocock/skills"
 // with. Another version works, but Runtime.Check warns about it.
 const TestedPluginVersion = "1.3.1"
 
+// ProtectedDirs implements driver.Runtime. claude -p denies an edit under
+// .claude/ of the worktree even with acceptEdits and an allow rule for the
+// path: it asks for approval, and an Atomic Agent has no one to ask.
+func (r *Runtime) ProtectedDirs() []string {
+	return []string{".claude/"}
+}
+
 // installedPlugin is a plugin as `claude plugin list --json` prints it. One
 // plugin may appear once per scope it is installed in.
 type installedPlugin struct {

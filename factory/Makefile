@@ -47,8 +47,10 @@ fmt-check: $(GOLANGCI_LINT)
 	if [ -n "$$out" ]; then echo "$$out"; echo "ERROR: archivos sin formatear; corré 'make fmt'"; exit 1; fi
 
 ## lint: golangci-lint con .golangci.yml
+# --allow-parallel-runners: dos targets que lintean a la vez (check y
+# test-factory-standalone, por ejemplo) no fallan por el lock de golangci-lint.
 lint: $(GOLANGCI_LINT)
-	@$(GOLANGCI_LINT) run ./...
+	@$(GOLANGCI_LINT) run --allow-parallel-runners ./...
 
 ## test: tests unitarios
 test:
