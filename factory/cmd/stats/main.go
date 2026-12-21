@@ -1,7 +1,9 @@
 // Command stats prints the measurement of the Runs of a repository: which
 // part of the finished Runs were Autonomous Runs, the Interventions of the
 // others and the cost in tokens per merged pull request, by runtime and
-// model. It only reads GitHub and the git checkout of the repo. It is meant
+// model. It only reads GitHub and the git checkout of the repo, and keeps the
+// measurement of the Runs with their pull request merged in a cache in
+// .factory/stats/ of the checkout, which can be deleted. It is meant
 // to be run with `make factory-stats` from the root of the repo.
 package main
 
@@ -18,6 +20,7 @@ import (
 	"github.com/godoylucase/software-factory-poc/factory/driver"
 	"github.com/godoylucase/software-factory-poc/factory/ghcli"
 	"github.com/godoylucase/software-factory-poc/factory/stats"
+	"github.com/godoylucase/software-factory-poc/factory/workspace"
 )
 
 const usage = "uso: make factory-stats [SINCE=<AAAA-MM-DD>]"
@@ -44,7 +47,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, newGitHub
 		_, _ = fmt.Fprintln(stderr, usage)
 		return 2
 	}
-	opts := stats.Options{Dir: *dir}
+	opts := stats.Options{Dir: *dir, CacheDir: workspace.StatsDir(*dir), Warnings: stderr}
 	if *since != "" {
 		// In UTC, as the started_at of the Run Summary, so the Runs in do
 		// not depend on the time zone of the machine.

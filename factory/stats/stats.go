@@ -2,7 +2,8 @@
 // were Autonomous Runs, which Interventions the others needed, how many
 // tokens each merged pull request cost and how long the finished Runs waited
 // for the HumanEngineer. It only reads GitHub and git: it
-// never writes in GitHub, in a ref of git or in .factory/.
+// never writes in GitHub nor in a ref of git. Its only write is its cache,
+// in Options.CacheDir, which can be deleted at any time.
 package stats
 
 import (
@@ -44,8 +45,13 @@ type Commit struct {
 
 // Comment is a comment of an issue.
 type Comment struct {
+	// ID is the id of the comment in GitHub; 0 if it is unknown, and then
+	// the cache does not keep its Run.
+	ID    int64
 	Issue int
 	Body  string
+	// UpdatedAt is the updated_at of the comment, as GitHub writes it.
+	UpdatedAt string
 }
 
 // PullRequest is a pull request as the measurement reads it.
@@ -70,6 +76,13 @@ type Options struct {
 	// Dir is the git checkout where the measurement redoes the merges of the
 	// pull requests; empty is the current directory.
 	Dir string
+	// CacheDir is the folder of the cache of the Runs with their pull request
+	// merged, which no longer change; empty measures every Run without
+	// cache. Deleting it does not change the measurement.
+	CacheDir string
+	// Warnings is where the cache warns that it could not be read or
+	// written; nil discards the warnings.
+	Warnings io.Writer
 }
 
 // The kinds of Intervention that are not the cause of the exit before a
@@ -131,6 +144,7 @@ func Report(ctx context.Context, gh GitHub, opts Options, w io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("no se pudieron listar los comentarios del repo: %w", err)
 	}
+	cached := loadCache(opts.CacheDir, opts.Warnings)
 	seen := map[int]bool{}
 	var runs []run
 	for _, c := range comments {
@@ -138,17 +152,20 @@ func Report(ctx context.Context, gh GitHub, opts Options, w io.Writer) error {
 			continue
 		}
 		seen[c.Issue] = true
-		if r, ok := measure(ctx, gh, c, opts); ok {
+		if r, ok := measure(ctx, gh, c, opts, cached); ok {
 			runs = append(runs, r)
 		}
 	}
+	cached.save()
 	slices.SortFunc(runs, func(a, b run) int { return cmp.Compare(a.issue, b.issue) })
 	return render(w, runs)
 }
 
 // measure reads the Run of the Run Summary comment c; false if it started
-// before opts.Since.
-func measure(ctx context.Context, gh GitHub, c Comment, opts Options) (run, bool) {
+// before opts.Since. A Run with its pull request merged and without warnings
+// is kept in cached, and a Run that cached has is not read again from GitHub
+// nor from git.
+func measure(ctx context.Context, gh GitHub, c Comment, opts Options, cached *cache) (run, bool) {
 	r := run{issue: c.Issue}
 	s, err := driver.ParseRunSummary(c.Body)
 	if err != nil {
@@ -161,12 +178,28 @@ func measure(ctx context.Context, gh GitHub, c Comment, opts Options) (run, bool
 		return run{}, false
 	}
 	r.tokens, r.noCost = cost(s)
+	if pr, own, ok := cached.get(c); ok {
+		finish(&r, s, &PullRequest{Number: pr, State: PullRequestMerged}, own, nil)
+		return r, true
+	}
+	cached.forget(c)
+	own := measureFromGitHub(ctx, gh, c, s, opts, &r)
+	if r.state == stateFinished && r.merged && len(r.warnings) == 0 {
+		cached.put(c, r.pr, own)
+	}
+	return r, true
+}
+
+// measureFromGitHub reads in r the Run of the Run Summary comment c, with
+// Run Summary s, from GitHub and git, and returns the Interventions of the
+// own commits of its pull request.
+func measureFromGitHub(ctx context.Context, gh GitHub, c Comment, s driver.RunSummary, opts Options, r *run) []intervention {
 	pr, hasPR, err := gh.LastPullRequest(ctx, workspace.RunBranch(c.Issue))
 	if err != nil {
 		// Its tokens still add up, as the ones of a Run whose pull request
 		// was not merged.
 		r.noData = fmt.Sprintf("no se pudo leer su PR (%v)", err)
-		return r, true
+		return nil
 	}
 	if hasPR {
 		r.pr = pr.Number
@@ -174,50 +207,63 @@ func measure(ctx context.Context, gh GitHub, c Comment, opts Options) (run, bool
 		switch pr.State {
 		case PullRequestOpen:
 			r.state = stateInProgress
-			return r, true
+			return nil
 		case PullRequestMerged, PullRequestClosed:
 			if len(s.Exits) == 0 {
 				r.noData = fmt.Sprintf("el Run Summary no registra ninguna salida aunque su PR #%d está %s", pr.Number, prStateName(pr.State))
-				return r, true
+				return nil
 			}
 		default:
 			r.noData = fmt.Sprintf("su PR #%d está en un estado desconocido (%s)", pr.Number, pr.State)
-			return r, true
+			return nil
 		}
 	} else {
 		issue, err := gh.Issue(ctx, c.Issue)
 		if err != nil {
 			r.noData = fmt.Sprintf("no se pudo leer el issue (%v)", err)
-			return r, true
+			return nil
 		}
 		if issue.State != driver.StateClosed {
 			r.state = stateInProgress
-			return r, true
+			return nil
 		}
 	}
 
 	var commits []Commit
+	var finished *PullRequest
 	if hasPR {
 		commits, err = gh.PullRequestCommits(ctx, pr.Number)
 		if err != nil {
 			r.noData = fmt.Sprintf("no se pudieron leer los commits de su PR #%d (%v)", pr.Number, err)
-			return r, true
+			return nil
 		}
+		finished = &pr
+	}
+	own, warnings := ownCommits(ctx, opts.Dir, c.Issue, pr.Number, commits)
+	finish(r, s, finished, own, warnings)
+	return own
+}
+
+// finish completes r as a finished Run with Run Summary s, the pull request
+// pr, nil if it has none, and the own commits own of the pull request, with
+// their warnings.
+func finish(r *run, s driver.RunSummary, pr *PullRequest, own []intervention, warnings []string) {
+	if pr != nil {
+		r.pr = pr.Number
+		r.merged = pr.State == PullRequestMerged
 	}
 	r.state = stateFinished
 	r.wait, r.waitUnknown = humanWait(s)
 	r.interventions = resumes(s)
-	own, warnings := ownCommits(ctx, opts.Dir, c.Issue, pr.Number, commits)
 	r.interventions = append(r.interventions, own...)
 	r.warnings = warnings
 	switch {
-	case !hasPR:
+	case pr == nil:
 		r.interventions = append(r.interventions, intervention{what: kindIssueClosed, kind: kindIssueClosed})
 	case pr.State == PullRequestClosed:
 		r.interventions = append(r.interventions, intervention{what: kindPRClosed, kind: kindPRClosed})
 	}
-	r.autonomous = hasPR && pr.State == PullRequestMerged && len(r.interventions) == 0
-	return r, true
+	r.autonomous = r.merged && len(r.interventions) == 0
 }
 
 func prStateName(state string) string {

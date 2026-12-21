@@ -95,9 +95,22 @@ func (f *fakeGitHub) run(issue int, s driver.RunSummary, pr stats.PullRequest) {
 // runBody adds the Run of issue: its Run Summary comment, with body, and its
 // pull request, if pr is not zero.
 func (f *fakeGitHub) runBody(issue int, body string, pr stats.PullRequest) {
-	f.comments = append(f.comments, stats.Comment{Issue: issue, Body: body})
+	f.comments = append(f.comments, stats.Comment{
+		ID: int64(1000 + len(f.comments)), Issue: issue, Body: body, UpdatedAt: "2026-12-01T10:00:00Z",
+	})
 	if pr.Number != 0 {
 		f.prs[workspace.RunBranch(issue)] = pr
+	}
+}
+
+// edit changes the comments of issue to s, with updatedAt, as when the
+// Driver updates its Run Summary.
+func (f *fakeGitHub) edit(issue int, s driver.RunSummary, updatedAt string) {
+	for i, c := range f.comments {
+		if c.Issue == issue {
+			f.comments[i].Body = f.comment(s)
+			f.comments[i].UpdatedAt = updatedAt
+		}
 	}
 }
 
