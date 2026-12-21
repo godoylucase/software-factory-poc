@@ -231,7 +231,8 @@ func TestSummary_TheExitWithAnErrorRecordsItsStageAndItsCause(t *testing.T) {
 func TestSummary_EachExitRecordsTheStartItExitedFromAndTheExitInUTC(t *testing.T) {
 	t.Parallel()
 	gh := githubWithIssue()
-	clock := newFakeClock()
+	// The clock of the machine is not in UTC.
+	clock := &fakeClock{now: fakeStart.In(time.FixedZone("ART", -3*60*60))}
 	first := newSummaryWorldAt(t, gh, clock, "direct", []int{issueNumber}, 0)
 	clock.advance(10 * time.Minute)
 	first.summary.Exited(driver.StopErr(driver.StageImplementation, driver.ExitOpenQuestion))
@@ -248,7 +249,10 @@ func TestSummary_EachExitRecordsTheStartItExitedFromAndTheExitInUTC(t *testing.T
 	require.Equal(t, fakeStart.Add(10*time.Minute), *got.Exits[0].ExitedAt)
 	require.Equal(t, fakeStart.Add(130*time.Minute), *got.Exits[1].StartedAt)
 	require.Equal(t, fakeStart.Add(135*time.Minute), *got.Exits[1].ExitedAt)
-	require.Equal(t, time.UTC, got.Exits[1].ExitedAt.Location())
+	for _, e := range got.Exits {
+		require.Equal(t, time.UTC, e.StartedAt.Location(), "the start in UTC")
+		require.Equal(t, time.UTC, e.ExitedAt.Location(), "the exit in UTC")
+	}
 }
 
 func TestSummary_RecordsTheGates(t *testing.T) {

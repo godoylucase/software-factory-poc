@@ -84,17 +84,23 @@ var fakeStart = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 type fakeClock struct {
 	mu  sync.Mutex
 	now time.Time
+	// step is how much each read moves the clock, after it returns: zero
+	// unless a test needs what happens between two reads, as a Gate, to take
+	// time.
+	step time.Duration
 }
 
 func newFakeClock() *fakeClock {
 	return &fakeClock{now: fakeStart}
 }
 
-// Now returns the time of the clock.
+// Now returns the time of the clock, and then moves it by step.
 func (c *fakeClock) Now() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.now
+	now := c.now
+	c.now = c.now.Add(c.step)
+	return now
 }
 
 // advance moves the clock by d.

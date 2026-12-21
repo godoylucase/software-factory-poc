@@ -245,7 +245,7 @@ func TestReport_TheWaitOfAStartWithoutExitIsUnknown(t *testing.T) {
 	out := report(t, gh, stats.Options{})
 
 	require.Contains(t, out, "Espera al HumanEngineer: 0s en total, de 0 Runs terminados con la espera conocida.\n"+
-		"- #10: desconocida, su Run Summary no registra la hora de cada arranque y de cada salida\n")
+		"- #10: desconocida, algún arranque no registró su salida (2 salidas para 3 arranques)\n")
 }
 
 func TestReport_TheWaitWithoutFinishedRuns(t *testing.T) {

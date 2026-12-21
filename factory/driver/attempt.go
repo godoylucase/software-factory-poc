@@ -112,21 +112,16 @@ type attempt struct {
 // turns and its tools, and in the log or, if it got no outcome, err, the
 // error that stopped the Run, in the log only.
 func (r *run) end(ctx context.Context, round attemptRound, n int, started time.Time, inv invoked, res attemptResult, err error) {
-	ended := r.clock()
-	r.summary.workEnded(round.stage, ended)
+	lasted := r.endWork(round.stage, started)
 	attrs := r.attemptAttrs(round, n)
 	if res.outcome == "" {
 		attrs = append(attrs, slog.String("outcome", "error"), slog.String("error", err.Error()))
 		r.log.InfoContext(ctx, MsgAttemptEnds, attrs...)
 		return
 	}
-	lasted := seconds(ended.Sub(started))
 	rec := RunAttempt{
-		Stage: round.stage, Resume: r.resume, Attempt: n, Role: round.role, Outcome: res.outcome,
-		Seconds: &lasted, Turns: inv.turns, Tools: inv.tools,
-	}
-	if round.ticket != nil {
-		rec.Ticket = round.ticket.Number
+		Stage: round.stage, Resume: r.resume, Ticket: round.ticketNumber(), Attempt: n, Role: round.role,
+		Outcome: res.outcome, Seconds: &lasted, Turns: inv.turns, Tools: inv.tools,
 	}
 	attrs = append(attrs, slog.String("outcome", string(res.outcome)))
 	if f := res.failure; f != nil {
@@ -162,6 +157,32 @@ func (r *run) audit(round attemptRound, n int) workspace.Attempt {
 		N:      n,
 		Resume: r.resume,
 	}
+}
+
+// ticketNumber is the sub-issue of round in a Run with a Breakdown, as the Run
+// Summary records it: 0 without ticket, for the issue of the Run.
+func (round attemptRound) ticketNumber() int {
+	if round.ticket != nil {
+		return round.ticket.Number
+	}
+	return 0
+}
+
+// startWork reads the clock and records in the Run Summary that an Attempt or
+// a Gate of stage started; it returns when.
+func (r *run) startWork(stage Stage) time.Time {
+	started := r.clock()
+	r.summary.workStarted(stage, started)
+	return started
+}
+
+// endWork reads the clock and records in the Run Summary that an Attempt or a
+// Gate of stage that started at started ended; it returns how many seconds it
+// lasted.
+func (r *run) endWork(stage Stage, started time.Time) int64 {
+	ended := r.clock()
+	r.summary.workEnded(stage, ended)
+	return seconds(ended.Sub(started))
 }
 
 // ticketOf is the number of the ticket of round: its sub-issue in a Run with
@@ -240,8 +261,7 @@ func (r *run) runAttempt(ctx context.Context, round attemptRound, worktree strin
 	}
 	dir := r.ws.AttemptDir(r.audit(round, n))
 	r.log.InfoContext(ctx, MsgAttemptStarts, r.attemptAttrs(round, n)...)
-	started := r.clock()
-	r.summary.workStarted(round.stage, started)
+	started := r.startWork(round.stage)
 	inv, err := r.invoke(ctx, round, n, dir, worktree, brief, def.Schema)
 	var res attemptResult
 	if err == nil {

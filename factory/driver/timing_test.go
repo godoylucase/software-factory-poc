@@ -59,6 +59,40 @@ func TestRun_RecordsTheTimesTheTurnsAndTheToolsOfEachAttemptAndEachGate(t *testi
 	require.Equal(t, new(int64(300)), summary.WallClockSeconds)
 }
 
+// TestRun_TheSecondsOfAnAttemptIncludeTheSecondsOfItsGate runs a Direct Run
+// on a clock that each read moves one second, so every Gate lasts the second
+// between its start and its end. The Attempt reads the clock when it starts
+// and when it ends, and its Gate reads it twice in between: the Attempt lasts
+// what its agent took, the second until its Gate starts, its Gate and the
+// second until it ends.
+func TestRun_TheSecondsOfAnAttemptIncludeTheSecondsOfItsGate(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.clock.step = time.Second
+	env.runtime.script(driver.RoleImplementer,
+		fakeAttempt{edits: gateRedEdits, report: doneReport, took: 2 * time.Minute},
+		fakeAttempt{removals: []string{"fail-test-integration"}, report: doneReport, took: 3 * time.Minute},
+	)
+
+	err := driver.Run(t.Context(), env.opts)
+
+	require.NoError(t, err)
+	summary := summaryOf(t, env)
+	require.Len(t, summary.Gates, 3)
+	for _, g := range summary.Gates {
+		require.Equal(t, int64(1), g.Seconds, "the Gate %+v lasts the second between its two reads of the clock", g)
+	}
+	var implementation []int64
+	for _, a := range summary.Attempts {
+		if a.Stage == driver.StageImplementation {
+			implementation = append(implementation, *a.Seconds)
+		}
+	}
+	gate := summary.Gates[0].Seconds
+	require.Equal(t, []int64{120 + 1 + gate + 1, 180 + 1 + gate + 1}, implementation,
+		"each Attempt lasts what its agent took and its Gate")
+}
+
 // TestRun_AStageWithTicketsInParallelLastsLessThanItsAttempts runs two
 // tickets in parallel that take ten minutes each: the implementation lasts
 // twenty minutes of wall clock, not thirty.

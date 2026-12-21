@@ -289,7 +289,7 @@ func exitOf(err error) RunExit {
 func (e RunExit) render() string {
 	out := fmt.Sprintf("`%s`", e.Cause)
 	if e.Target != "" {
-		out += fmt.Sprintf(" (`make %s`)", e.Target)
+		out += " (" + makeTarget(e.Target) + ")"
 	}
 	if e.Stage != "" {
 		out += " en " + string(e.Stage)
@@ -325,9 +325,9 @@ func (s RunSummary) render() (string, error) {
 		for _, a := range s.Attempts {
 			cause := string(a.Cause)
 			if a.Target != "" {
-				cause += " (`make " + a.Target + "`)"
+				cause += " (" + makeTarget(a.Target) + ")"
 			}
-			fmt.Fprintf(&b, "| %d | %s | #%d | %d | %s | %s | %s | %s | %s |\n", a.Resume, a.Stage, s.ticketOr(a.Ticket), a.Attempt, a.Role,
+			fmt.Fprintf(&b, "| %d | %s | #%d | %d | %s | %s | %s | %s | %s |\n", a.Resume, a.Stage, s.ticketOrIssue(a.Ticket), a.Attempt, a.Role,
 				a.Outcome, cause, durationOrNull(a.Seconds), countOrNull(a.Turns))
 		}
 		b.WriteString("\n")
@@ -379,55 +379,68 @@ func (s RunSummary) render() (string, error) {
 	return b.String(), nil
 }
 
-// ticketOr returns ticket, or the issue of the Run if ticket is 0.
-func (s RunSummary) ticketOr(ticket int) int {
+// ticketOrIssue returns ticket, or the issue of the Run if ticket is 0.
+func (s RunSummary) ticketOrIssue(ticket int) int {
 	if ticket != 0 {
 		return ticket
 	}
 	return s.Issue
 }
 
-// renderGates writes in b the section of the Gates: unknown in a Run Summary
-// of a previous Driver.
+// renderGates writes in b the section of the Gates.
 func (s RunSummary) renderGates(b *strings.Builder) {
-	b.WriteString("### Gates\n\n")
-	switch {
-	case s.Gates == nil:
-		b.WriteString("Sin registrar: el Run Summary es de un Driver anterior.\n\n")
-		return
-	case len(s.Gates) == 0:
-		b.WriteString("Todavía ninguno.\n\n")
+	if !renderSection(b, "Gates", s.Gates == nil, len(s.Gates)) {
 		return
 	}
 	b.WriteString("| Resume | Stage | Ticket | Attempt | Resultado | Target | Duración |\n| --- | --- | --- | --- | --- | --- | --- |\n")
 	for _, g := range s.Gates {
-		target := ""
-		if g.Target != "" {
-			target = "`make " + g.Target + "`"
-		}
-		fmt.Fprintf(b, "| %d | %s | #%d | %d | %s | %s | %s |\n", g.Resume, g.Stage, s.ticketOr(g.Ticket), g.Attempt, g.Outcome, target,
-			time.Duration(g.Seconds)*time.Second)
+		fmt.Fprintf(b, "| %d | %s | #%d | %d | %s | %s | %s |\n", g.Resume, g.Stage, s.ticketOrIssue(g.Ticket), g.Attempt, g.Outcome,
+			makeTarget(g.Target), duration(g.Seconds))
 	}
 	b.WriteString("\n")
 }
 
-// renderStages writes in b the section of the Stages: unknown in a Run
-// Summary of a previous Driver.
+// renderStages writes in b the section of the Stages.
 func (s RunSummary) renderStages(b *strings.Builder) {
-	b.WriteString("### Stages\n\n")
-	switch {
-	case s.Stages == nil:
-		b.WriteString("Sin registrar: el Run Summary es de un Driver anterior.\n\n")
-		return
-	case len(s.Stages) == 0:
-		b.WriteString("Todavía ninguna.\n\n")
+	if !renderSection(b, "Stages", s.Stages == nil, len(s.Stages)) {
 		return
 	}
 	b.WriteString("| Resume | Stage | Duración |\n| --- | --- | --- |\n")
 	for _, st := range s.Stages {
-		fmt.Fprintf(b, "| %d | %s | %s |\n", st.Resume, st.Stage, time.Duration(st.Seconds)*time.Second)
+		fmt.Fprintf(b, "| %d | %s | %s |\n", st.Resume, st.Stage, duration(st.Seconds))
 	}
 	b.WriteString("\n")
+}
+
+// renderSection writes in b the heading of the section title, whose list has
+// rows and is unknown (nil) in a Run Summary of a previous Driver. When the
+// list is unknown or empty it also writes so, and it returns whether the
+// rows are left to write.
+func renderSection(b *strings.Builder, title string, unknown bool, rows int) bool {
+	fmt.Fprintf(b, "### %s\n\n", title)
+	switch {
+	case unknown:
+		b.WriteString("Sin registrar: el Run Summary es de un Driver anterior.\n\n")
+		return false
+	case rows == 0:
+		b.WriteString("Todavía ninguno.\n\n")
+		return false
+	}
+	return true
+}
+
+// makeTarget returns target as the make command that runs it, or "" if there
+// is no target.
+func makeTarget(target string) string {
+	if target == "" {
+		return ""
+	}
+	return "`make " + target + "`"
+}
+
+// duration returns seconds as a duration.
+func duration(seconds int64) string {
+	return (time.Duration(seconds) * time.Second).String()
 }
 
 // durationOrNull returns seconds as a duration, or null if it is unknown.
@@ -435,7 +448,7 @@ func durationOrNull(seconds *int64) string {
 	if seconds == nil {
 		return "null"
 	}
-	return (time.Duration(*seconds) * time.Second).String()
+	return duration(*seconds)
 }
 
 func (s RunSummary) renderExits() string {
@@ -470,14 +483,14 @@ type summary struct {
 
 	mu sync.Mutex
 	s  RunSummary
-	// spans are the Stages of this start that have started some Attempt or
-	// Gate, by Stage.
-	spans map[Stage]*span
+	// stageWindows are the Stages of this start that have started some
+	// Attempt or Gate, by Stage.
+	stageWindows map[Stage]*stageWindow
 }
 
-// span is the time of a Stage in this start: from the start of its first
-// Attempt or Gate to the end of the last one.
-type span struct {
+// stageWindow is the wall-clock time of a Stage in this start: from the start
+// of its first Attempt or Gate to the end of the last one.
+type stageWindow struct {
 	start, end time.Time
 	// open counts the Attempts and Gates that started and did not end yet.
 	open int
@@ -504,7 +517,7 @@ func loadSummary(ctx context.Context, gh GitHub, log *slog.Logger, clock Clock, 
 	fresh := newRunSummary(mode, issue, tickets, started)
 	s, warning := previousSummary(ctx, gh, fresh)
 	s.Resumes = claim(s.Resumes)
-	sum := &summary{github: gh, log: log, clock: clock, started: started.UTC(), s: s, spans: map[Stage]*span{}}
+	sum := &summary{github: gh, log: log, clock: clock, started: started.UTC(), s: s, stageWindows: map[Stage]*stageWindow{}}
 	if warning != "" {
 		sum.warn(warning)
 	}
@@ -574,12 +587,12 @@ func (s *summary) gateEnded(g RunGate) {
 // workStarted records that an Attempt or a Gate of stage started at at.
 func (s *summary) workStarted(stage Stage, at time.Time) {
 	s.record(func(*RunSummary) {
-		sp, ok := s.spans[stage]
+		w, ok := s.stageWindows[stage]
 		if !ok {
-			sp = &span{start: at, end: at, row: -1}
-			s.spans[stage] = sp
+			w = &stageWindow{start: at, end: at, row: -1}
+			s.stageWindows[stage] = w
 		}
-		sp.open++
+		w.open++
 	})
 }
 
@@ -587,26 +600,26 @@ func (s *summary) workStarted(stage Stage, at time.Time) {
 // workStarted ended at at.
 func (s *summary) workEnded(stage Stage, at time.Time) {
 	s.record(func(rs *RunSummary) {
-		if sp, ok := s.spans[stage]; ok {
-			sp.open = max(sp.open-1, 0)
-			s.extend(rs, stage, sp, at)
+		if w, ok := s.stageWindows[stage]; ok {
+			w.open = max(w.open-1, 0)
+			s.extend(rs, stage, w, at)
 		}
 	})
 }
 
-// extend makes sp, the span of stage, last until at, if it ends before it,
-// and writes it in the stages of rs.
-func (s *summary) extend(rs *RunSummary, stage Stage, sp *span, at time.Time) {
-	if at.After(sp.end) {
-		sp.end = at
+// extend makes w, the stageWindow of stage, last until at, if it ends before
+// it, and writes it in the stages of rs.
+func (s *summary) extend(rs *RunSummary, stage Stage, w *stageWindow, at time.Time) {
+	if at.After(w.end) {
+		w.end = at
 	}
-	row := RunStage{Stage: stage, Resume: rs.Resumes, Seconds: seconds(sp.end.Sub(sp.start))}
-	if sp.row < 0 {
+	row := RunStage{Stage: stage, Resume: rs.Resumes, Seconds: seconds(w.end.Sub(w.start))}
+	if w.row < 0 {
 		rs.Stages = append(rs.Stages, row)
-		sp.row = len(rs.Stages) - 1
+		w.row = len(rs.Stages) - 1
 		return
 	}
-	rs.Stages[sp.row] = row
+	rs.Stages[w.row] = row
 }
 
 // seconds returns d in whole seconds.
@@ -702,11 +715,11 @@ func (s *summary) exited(err error) {
 		started := s.started
 		exit.StartedAt, exit.ExitedAt = &started, &at
 		rs.Exits = append(rs.Exits, exit)
-		for _, stage := range slices.Sorted(maps.Keys(s.spans)) {
-			sp := s.spans[stage]
-			if sp.open > 0 || (err != nil && stage == exit.Stage) {
-				sp.open = 0
-				s.extend(rs, stage, sp, at)
+		for _, stage := range slices.Sorted(maps.Keys(s.stageWindows)) {
+			w := s.stageWindows[stage]
+			if w.open > 0 || (err != nil && stage == exit.Stage) {
+				w.open = 0
+				s.extend(rs, stage, w, at)
 			}
 		}
 		if err == nil {

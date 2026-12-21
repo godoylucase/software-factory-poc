@@ -50,14 +50,11 @@ func runGate(ctx context.Context, dir string, gate GateConfig, logDir string) (*
 func (r *run) gate(ctx context.Context, round attemptRound, n int, dir string) (*gateFailure, error) {
 	attrs := r.attemptAttrs(round, n)
 	r.log.InfoContext(ctx, MsgGateStarts, attrs...)
-	started := r.clock()
-	r.summary.workStarted(round.stage, started)
+	started := r.startWork(round.stage)
 	failure, err := runGate(ctx, dir, r.cfg.Gate, r.ws.GateDir(r.audit(round, n)))
-	ended := r.clock()
-	r.summary.workEnded(round.stage, ended)
-	rec := RunGate{Stage: round.stage, Resume: r.resume, Attempt: n, Seconds: seconds(ended.Sub(started)), Outcome: OutcomeOK}
-	if round.ticket != nil {
-		rec.Ticket = round.ticket.Number
+	rec := RunGate{
+		Stage: round.stage, Resume: r.resume, Ticket: round.ticketNumber(), Attempt: n,
+		Seconds: r.endWork(round.stage, started), Outcome: OutcomeOK,
 	}
 	end := slices.Clip(attrs)
 	switch {
