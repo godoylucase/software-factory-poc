@@ -31,6 +31,11 @@ type fakeGitHub struct {
 	comments map[int][]string
 	// err, if set, is what every call returns.
 	err error
+	// hold, if set, makes every call wait until it is closed or the context
+	// of the call ends: a GitHub that does not answer.
+	hold chan struct{}
+	// inFlight are the calls going on; mostInFlight, the most at once.
+	inFlight, mostInFlight int
 	// calls counts the calls of OpenIssuesWithLabel, one per refresh and
 	// label.
 	calls int
@@ -48,7 +53,62 @@ func newFakeGitHub() *fakeGitHub {
 	}
 }
 
-func (f *fakeGitHub) FindComment(_ context.Context, issue int, marker string) (string, bool, error) {
+// enter starts a call: it waits while the GitHub does not answer. Every call
+// to enter has its call to leave.
+func (f *fakeGitHub) enter(ctx context.Context) error {
+	f.mu.Lock()
+	f.inFlight++
+	f.mostInFlight = max(f.mostInFlight, f.inFlight)
+	hold := f.hold
+	f.mu.Unlock()
+	if hold == nil {
+		return nil
+	}
+	select {
+	case <-hold:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// leave ends a call.
+func (f *fakeGitHub) leave() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.inFlight--
+}
+
+// hang makes the GitHub stop answering until answer.
+func (f *fakeGitHub) hang() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.hold = make(chan struct{})
+}
+
+// answer makes the GitHub answer again, the calls that wait included.
+func (f *fakeGitHub) answer() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.hold != nil {
+		close(f.hold)
+		f.hold = nil
+	}
+}
+
+// mostAtOnce is the most calls that went on at once.
+func (f *fakeGitHub) mostAtOnce() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.mostInFlight
+}
+
+func (f *fakeGitHub) FindComment(ctx context.Context, issue int, marker string) (string, bool, error) {
+	err := f.enter(ctx)
+	defer f.leave()
+	if err != nil {
+		return "", false, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {
@@ -77,7 +137,12 @@ func (f *fakeGitHub) adapter(cfg driver.GitHubConfig) dashboard.GitHub {
 	return f
 }
 
-func (f *fakeGitHub) OpenIssuesWithLabel(_ context.Context, label string) ([]int, error) {
+func (f *fakeGitHub) OpenIssuesWithLabel(ctx context.Context, label string) ([]int, error) {
+	err := f.enter(ctx)
+	defer f.leave()
+	if err != nil {
+		return nil, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
@@ -87,7 +152,12 @@ func (f *fakeGitHub) OpenIssuesWithLabel(_ context.Context, label string) ([]int
 	return f.labels[label], nil
 }
 
-func (f *fakeGitHub) PullRequest(_ context.Context, head, base string) (dashboard.PullRequest, bool, error) {
+func (f *fakeGitHub) PullRequest(ctx context.Context, head, base string) (dashboard.PullRequest, bool, error) {
+	err := f.enter(ctx)
+	defer f.leave()
+	if err != nil {
+		return dashboard.PullRequest{}, false, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {
@@ -97,7 +167,12 @@ func (f *fakeGitHub) PullRequest(_ context.Context, head, base string) (dashboar
 	return pr, ok, nil
 }
 
-func (f *fakeGitHub) Issue(_ context.Context, number int) (driver.Issue, error) {
+func (f *fakeGitHub) Issue(ctx context.Context, number int) (driver.Issue, error) {
+	err := f.enter(ctx)
+	defer f.leave()
+	if err != nil {
+		return driver.Issue{}, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {
@@ -110,7 +185,12 @@ func (f *fakeGitHub) Issue(_ context.Context, number int) (driver.Issue, error) 
 	return is, nil
 }
 
-func (f *fakeGitHub) SubIssues(_ context.Context, issue int) ([]driver.SubIssue, error) {
+func (f *fakeGitHub) SubIssues(ctx context.Context, issue int) ([]driver.SubIssue, error) {
+	err := f.enter(ctx)
+	defer f.leave()
+	if err != nil {
+		return nil, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {

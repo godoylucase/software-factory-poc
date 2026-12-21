@@ -34,9 +34,25 @@ func newServerWith(t *testing.T, checkout string, gh *fakeGitHub) *httptest.Serv
 	return srv
 }
 
+// askingGitHub is what the page says while its first query to GitHub runs.
+const askingGitHub = "consultando GitHub…"
+
 // get does a GET of path on srv with the headers of headers, and returns its
-// status and body.
+// status and body. The Dashboard asks GitHub in the background: while the
+// page says it is asking, get asks again, so the tests read what GitHub says.
 func get(t *testing.T, srv *httptest.Server, path string, headers map[string]string) (int, string) {
+	t.Helper()
+	for {
+		status, body := getOnce(t, srv, path, headers)
+		if !strings.Contains(body, askingGitHub) {
+			return status, body
+		}
+	}
+}
+
+// getOnce does a GET of path on srv with the headers of headers, and returns
+// its status and body.
+func getOnce(t *testing.T, srv *httptest.Server, path string, headers map[string]string) (int, string) {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+path, http.NoBody)
 	require.NoError(t, err)

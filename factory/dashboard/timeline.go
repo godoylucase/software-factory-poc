@@ -138,6 +138,9 @@ type attemptRow struct {
 	started, ended  time.Time
 	outcome, cause  string
 	hasEnd, hasData bool
+	// tokens are the ones of its tokens.json, read once; nil if it is
+	// missing, cannot be read or is null.
+	tokens *driver.TokenCounts
 }
 
 // buildTimeline is the timeline of the Run of issue, from the folder of its
@@ -191,6 +194,9 @@ func buildTimeline(attempts string, issue int, lines []logLine, summary *driver.
 
 	byResume := map[int][]*attemptRow{}
 	for _, r := range rows {
+		if r.key.attempt != 0 {
+			r.tokens = readTokens(r.dir)
+		}
 		byResume[r.key.resume] = append(byResume[r.key.resume], r)
 	}
 	t := Timeline{Time: runTime(lines, summary), Tokens: runTokens(rows, summary, alive)}
@@ -517,7 +523,7 @@ func timelineAttempt(r *attemptRow, alive bool) *TimelineAttempt {
 		Outcome:  unknown,
 		Cause:    r.cause,
 		Duration: unknown,
-		Tokens:   attemptTokens(r.dir),
+		Tokens:   attemptTokens(r.tokens),
 		Page:     r.page,
 	}
 	if r.key.attempt == 0 {
@@ -554,10 +560,9 @@ func zeroTokens() driver.TokenCounts {
 	return driver.TokenCounts{UncachedInput: new(int), CacheWrite: new(int), CacheRead: new(int), Output: new(int)}
 }
 
-// attemptTokens are the tokens of tokens.json in dir as the page shows them:
-// unknown if it is missing, cannot be read or is null.
-func attemptTokens(dir string) string {
-	tokens := readTokens(dir)
+// attemptTokens are the tokens of the tokens.json of an Attempt as the page
+// shows them: unknown if they are nil.
+func attemptTokens(tokens *driver.TokenCounts) string {
 	if tokens == nil {
 		return unknown
 	}
@@ -598,7 +603,7 @@ func runTokens(rows map[attemptKey]*attemptRow, summary *driver.RunSummary, aliv
 			running = true
 			continue
 		}
-		t := readTokens(r.dir)
+		t := r.tokens
 		if t == nil {
 			complete = false
 			break

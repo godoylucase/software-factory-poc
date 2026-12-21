@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -100,8 +101,10 @@ func Listen(ctx context.Context, port int) (net.Listener, error) {
 
 // NewHandler serves the Dashboard of the checkout for a server that listens
 // on addr (host:port of 127.0.0.1). It rereads .factory/ on every request and
-// asks the GitHub that newGitHub builds for the repository of factory.json
-// once a minute, or when the page forces it with POST /github/refresh. It
+// asks the GitHub that newGitHub builds for the repository of factory.json in
+// the background once a minute, so a request shows the last data it has
+// without waiting for GitHub. Only the page that forces the query, with POST
+// /github/refresh or the one of an issue, waits for its answer. It
 // rejects a request whose Host or Origin is not its own, so another site open
 // in the browser cannot read it.
 func NewHandler(checkout, addr string, newGitHub NewGitHub) http.Handler {
@@ -165,13 +168,12 @@ func NewHandler(checkout, addr string, newGitHub NewGitHub) http.Handler {
 		renderTemplate(w, "attempt", attemptPage{Attempt: a, RefreshMS: refreshInterval.Milliseconds()})
 	})
 	mux.HandleFunc("GET /issues/{issue}/attempts/{resume}/{attempt}/transcript", func(w http.ResponseWriter, r *http.Request) {
-		a, ok := attempt(r, checkout)
+		dir, ok := attemptPath(r, checkout)
 		from, err := strconv.ParseInt(cmp.Or(r.URL.Query().Get("from"), "0"), 10, 64)
 		if !ok || err != nil || from < 0 {
 			http.NotFound(w, r)
 			return
 		}
-		dir := attemptDir(a.Worktree, a.Issue, a.Resume, a.Folder)
 		entries, next := readTranscript(filepath.Join(dir, workspace.TranscriptFile), from)
 		w.Header().Set("X-Transcript-Next", strconv.FormatInt(next, 10))
 		renderTemplate(w, "transcript", entries)
@@ -264,6 +266,35 @@ func attempt(r *http.Request, checkout string) (attemptView, bool) {
 		return attemptView{}, false
 	}
 	return readAttempt(run, resume, r.PathValue("attempt"))
+}
+
+// attemptPath is the folder of the Attempt of the path of r, in the worktree
+// of its query or, without one, in checkout; false if there is no such
+// folder. It does not read the Runs: workspace builds the folder from the
+// issue, the Resume and the name of an Attempt folder, which cannot leave the
+// .factory/ of the worktree, so a piece of a transcript costs only its read.
+func attemptPath(r *http.Request, checkout string) (string, bool) {
+	issue, ok := pathNumber(r, "issue")
+	if !ok || issue == 0 {
+		return "", false
+	}
+	resume, ok := pathNumber(r, "resume")
+	if !ok {
+		return "", false
+	}
+	name := r.PathValue("attempt")
+	if _, ok := folderKey(name, issue); !ok {
+		return "", false
+	}
+	worktree := cmp.Or(r.URL.Query().Get("worktree"), checkout)
+	if !filepath.IsAbs(worktree) {
+		return "", false
+	}
+	dir := attemptDir(worktree, issue, resume, name)
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return "", false
+	}
+	return dir, true
 }
 
 // pathNumber is the number of the wildcard name of the path of r, written

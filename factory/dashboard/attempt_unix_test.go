@@ -113,6 +113,45 @@ func TestHandler_TranscriptShowsTextsToolsAndThinkingApart(t *testing.T) {
 	}, got)
 }
 
+// The test takes git out of the PATH of the process with t.Setenv, so it
+// cannot run beside the others.
+func TestHandler_TranscriptIsReadWithoutGit(t *testing.T) {
+	checkout := t.TempDir()
+	// The Run is in a worktree that only the query names: without git, the
+	// Dashboard does not know the worktrees of the repo.
+	worktree := t.TempDir()
+	directRun(t, worktree)
+	writeAudit(t, worktree, 42, firstAttempt(t, workspace.TranscriptFile), events(textEvent))
+	get := getter(t, checkout)
+	t.Setenv("PATH", "")
+
+	status, body, header := get(attemptPath + "/transcript?from=0&worktree=" + url.QueryEscape(worktree))
+
+	require.Equal(t, http.StatusOK, status)
+	require.Equal(t, []string{"text: Leo el código."}, transcriptOf(body))
+	require.Equal(t, strconv.Itoa(len(events(textEvent))), header.Get("X-Transcript-Next"))
+}
+
+func TestHandler_TranscriptOfAnAttemptWithoutFolderIsNotFound(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	directRun(t, repo)
+	get := getter(t, repo)
+
+	for _, path := range []string{
+		"/issues/42/attempts/0/implementation-9/transcript",
+		"/issues/42/attempts/1/implementation-1/transcript",
+		"/issues/42/attempts/0/notes-1/transcript",
+		"/issues/7/attempts/0/implementation-1/transcript",
+		"/issues/42/attempts/0/implementation-1/transcript?worktree=" + url.QueryEscape(t.TempDir()),
+		"/issues/42/attempts/0/implementation-1/transcript?worktree=relative",
+		"/issues/42/attempts/0/implementation-1/transcript?from=-1",
+	} {
+		status, _, _ := get(path)
+		require.Equal(t, http.StatusNotFound, status, path)
+	}
+}
+
 func TestHandler_TranscriptFoldsEveryToolAndHidesTheThinking(t *testing.T) {
 	t.Parallel()
 	repo := newRepo(t)
