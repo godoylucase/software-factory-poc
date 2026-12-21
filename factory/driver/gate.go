@@ -59,12 +59,12 @@ func (r *run) gate(ctx context.Context, round attemptRound, n int, dir string) (
 	end := slices.Clip(attrs)
 	switch {
 	case err != nil:
-		end = append(end, slog.String("outcome", "error"), slog.String("error", err.Error()))
+		end = append(end, slog.String(AttrOutcome, string(LogOutcomeError)), slog.String(AttrError, err.Error()))
 	case failure != nil:
 		rec.Outcome, rec.Target = OutcomeFailed, failure.target
-		end = append(end, slog.String("outcome", string(OutcomeFailed)), slog.String("target", failure.target))
+		end = append(end, slog.String(AttrOutcome, string(OutcomeFailed)), slog.String(AttrTarget, failure.target))
 	default:
-		end = append(end, slog.String("outcome", string(OutcomeOK)))
+		end = append(end, slog.String(AttrOutcome, string(OutcomeOK)))
 	}
 	if err == nil {
 		r.summary.gateEnded(rec)

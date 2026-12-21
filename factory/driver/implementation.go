@@ -106,10 +106,10 @@ func (r *run) publishImplementation(ctx context.Context, worktree string, report
 	if err := r.record(ctx, worktree, implementationEntry(r.issue, report)); err != nil {
 		return PullRequest{}, stageErr(StageImplementation, "%v", err)
 	}
-	if err := r.push(ctx, StageImplementation, worktree); err != nil {
+	if err := r.push(ctx, StageImplementation, 0, worktree); err != nil {
 		return PullRequest{}, err
 	}
-	pr, _, err := r.pr().sync(ctx, r.directPRState(true))
+	pr, err := r.syncPR(ctx, StageImplementation, r.directPRState(true))
 	return pr, err
 }
 

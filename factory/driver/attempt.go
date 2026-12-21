@@ -14,10 +14,12 @@ import (
 	"github.com/godoylucase/software-factory-poc/factory/workspace"
 )
 
-// Outcome is how an Attempt ended, as the Run Summary records it.
+// Outcome is how an Attempt ended, as the Run Summary records it, and how an
+// Attempt, a Gate or an Operation ended, as driver.log records it.
 type Outcome string
 
-// The outcomes of an Attempt.
+// The outcomes of an Attempt. A Gate and an Operation end with OutcomeOK,
+// OutcomeFailed or LogOutcomeError.
 const (
 	OutcomeOK     Outcome = "ok"
 	OutcomeFailed Outcome = "failed"
@@ -115,7 +117,7 @@ func (r *run) end(ctx context.Context, round attemptRound, n int, started time.T
 	lasted := r.endWork(round.stage, started)
 	attrs := r.attemptAttrs(round, n)
 	if res.outcome == "" {
-		attrs = append(attrs, slog.String("outcome", "error"), slog.String("error", err.Error()))
+		attrs = append(attrs, slog.String(AttrOutcome, string(LogOutcomeError)), slog.String(AttrError, err.Error()))
 		r.log.InfoContext(ctx, MsgAttemptEnds, attrs...)
 		return
 	}
@@ -123,12 +125,12 @@ func (r *run) end(ctx context.Context, round attemptRound, n int, started time.T
 		Stage: round.stage, Resume: r.resume, Ticket: round.ticketNumber(), Attempt: n, Role: round.role,
 		Outcome: res.outcome, Seconds: &lasted, Turns: inv.turns, Tools: inv.tools,
 	}
-	attrs = append(attrs, slog.String("outcome", string(res.outcome)))
+	attrs = append(attrs, slog.String(AttrOutcome, string(res.outcome)))
 	if f := res.failure; f != nil {
 		rec.Cause, rec.Target = f.cause(), f.target()
-		attrs = append(attrs, slog.String("cause", string(f.cause())))
+		attrs = append(attrs, slog.String(AttrCause, string(f.cause())))
 		if f.target() != "" {
-			attrs = append(attrs, slog.String("target", f.target()))
+			attrs = append(attrs, slog.String(AttrTarget, f.target()))
 		}
 	}
 	r.summary.attemptEnded(rec)
@@ -139,11 +141,11 @@ func (r *run) end(ctx context.Context, round attemptRound, n int, started time.T
 // round: its Stage, its Role, its ticket and its Resume.
 func (r *run) attemptAttrs(round attemptRound, n int) []any {
 	return []any{
-		slog.String("stage", string(round.stage)),
-		slog.String("role", string(round.role)),
-		slog.Int("ticket", r.ticketOf(round)),
-		slog.Int("attempt", n),
-		slog.Int("resume", r.resume),
+		slog.String(AttrStage, string(round.stage)),
+		slog.String(AttrRole, string(round.role)),
+		slog.Int(AttrTicket, r.ticketOf(round)),
+		slog.Int(AttrAttempt, n),
+		slog.Int(AttrResume, r.resume),
 	}
 }
 

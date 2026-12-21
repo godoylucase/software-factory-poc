@@ -37,7 +37,8 @@ func (r *run) publishTickets(ctx context.Context) error {
 
 // createTickets creates the tickets of the local Breakdown that have no
 // sub-issue, adds the missing dependencies and marks the Breakdown as
-// published.
+// published. Each write of a ticket is the Operation that publishes it: its
+// sub-issue, and then its dependencies, once every sub-issue exists.
 func (r *run) createTickets(ctx context.Context) error {
 	n := r.issue.Number
 	retry := fmt.Sprintf("volvé a correr `make factory ISSUE=%d`: el Resume completa la publicación sin duplicar sub-issues", n)
@@ -47,7 +48,9 @@ func (r *run) createTickets(ctx context.Context) error {
 			continue
 		}
 		body := strings.TrimRight(t.Body, "\n") + "\n\n" + ticketMarkerOf(n, t.ID) + "\n"
-		number, err := r.github.CreateSubIssue(ctx, n, NewIssue{Title: t.Title, Body: body, Labels: []string{readyLabel}})
+		number, err := operationValue(ctx, r.log.Logger, OpPublishTicket, r.stageAttrs(StagePublication, 0), func() (int, error) {
+			return r.github.CreateSubIssue(ctx, n, NewIssue{Title: t.Title, Body: body, Labels: []string{readyLabel}})
+		})
 		if err != nil {
 			return stageStopErr(StagePublication, fmt.Sprintf("no se pudo crear el sub-issue del ticket %q: %v", t.ID, err), retry)
 		}
@@ -55,15 +58,27 @@ func (r *run) createTickets(ctx context.Context) error {
 	}
 	for _, t := range bd.tickets {
 		sub := bd.published[t.ID]
+		var missing []string
 		for _, b := range t.BlockedBy {
-			blocker := bd.published[b].Number
-			if slices.Contains(sub.BlockedBy, blocker) {
-				continue
+			if !slices.Contains(sub.BlockedBy, bd.published[b].Number) {
+				missing = append(missing, b)
 			}
-			if err := r.github.AddDependency(ctx, sub.Number, blocker); err != nil {
-				return stageStopErr(StagePublication, fmt.Sprintf("no se pudo marcar #%d (ticket %q) como bloqueado por #%d (ticket %q): %v",
-					sub.Number, t.ID, blocker, b, err), retry)
+		}
+		if len(missing) == 0 {
+			continue
+		}
+		err := r.operation(ctx, OpPublishTicket, StagePublication, 0, func() error {
+			for _, b := range missing {
+				blocker := bd.published[b].Number
+				if err := r.github.AddDependency(ctx, sub.Number, blocker); err != nil {
+					return fmt.Errorf("no se pudo marcar #%d (ticket %q) como bloqueado por #%d (ticket %q): %w",
+						sub.Number, t.ID, blocker, b, err)
+				}
 			}
+			return nil
+		})
+		if err != nil {
+			return stageStopErr(StagePublication, err.Error(), retry)
 		}
 	}
 	body := fmt.Sprintf("%s\nBreakdown publicado en %d sub-issues: %s. Desde ahora manda GitHub: el Driver no vuelve a crear tickets del Breakdown ni a marcar sus bloqueos.\n",

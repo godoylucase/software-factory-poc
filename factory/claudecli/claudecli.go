@@ -135,6 +135,11 @@ func (r *Runtime) isolation(ctx context.Context, dir string) ([]string, error) {
 	return flags, nil
 }
 
+// thinkingSummaries are the settings that ask claude for the summarized
+// reasoning: without them the API omits it, and the thinking blocks of the
+// transcript arrive with their signature and no text.
+const thinkingSummaries = `{"showThinkingSummaries":true}`
+
 // waitDelay is how long Invoke waits for the output of claude once claude has
 // exited: a descendant that keeps the output open does not hold Invoke longer.
 const waitDelay = 5 * time.Second
@@ -164,7 +169,7 @@ func (r *Runtime) Invoke(ctx context.Context, inv driver.Invocation) (driver.Res
 		}
 		return driver.Response{}, fmt.Errorf("claude (%s): %w", inv.Role, err)
 	}
-	args := make([]string, 0, 17+len(isolation)+len(perms.allowed)+len(perms.disallowed))
+	args := make([]string, 0, 19+len(isolation)+len(perms.allowed)+len(perms.disallowed))
 	args = append(args,
 		"-p",
 		"--output-format", "stream-json", "--verbose",
@@ -174,6 +179,7 @@ func (r *Runtime) Invoke(ctx context.Context, inv driver.Invocation) (driver.Res
 	args = append(args,
 		"--model", inv.Model,
 		"--effort", inv.Effort,
+		"--settings", thinkingSummaries,
 		"--json-schema", string(schema),
 		"--permission-prompts", "none",
 		"--permission-mode", perms.mode,

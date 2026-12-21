@@ -41,7 +41,7 @@ _Evitar_: AI stage, smart stage
 _Evitar_: Hybrid stage
 
 **Operation**:
-Trabajo determinista del **Driver** dentro de un **Stage**, como crear un worktree, mergear un ticket, pushear la rama o publicar en GitHub, que el log registra con su comienzo, su fin y su duración. Un **Attempt** y un **Gate** no son Operations.
+Trabajo determinista del **Driver**, como crear un worktree, mergear un ticket, pushear la rama o publicar en GitHub, que el log registra con su comienzo, su fin y su duración. Casi todas corren dentro de un **Stage**; el preflight y la publicación del **Run Summary** corren fuera de ellos. Una Operation puede contener otras, como el preflight contiene el fetch de la base y su worktree. Un **Attempt** y un **Gate** no son Operations.
 _Evitar_: Step, paso, substep, span
 
 **Atomic Agent**:
