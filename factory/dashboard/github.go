@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/godoylucase/software-factory-poc/factory/driver"
 	"github.com/godoylucase/software-factory-poc/factory/workspace"
 )
@@ -112,59 +114,125 @@ type GitHubStatus struct {
 	Asking bool
 }
 
-// githubView keeps the last data of GitHub of one kind, T, and asks for it
-// again in the background once a minute, or right away when forced. A
-// request never waits for GitHub unless it forces the query. Its zero value
-// is ready to use, once checkout and newGitHub are set.
+// background runs the goroutines of a Handler until close, which stops them
+// and waits for them.
+type background struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+
+	// mu guards closed, so no goroutine starts once close began.
+	mu     sync.Mutex
+	closed bool
+}
+
+func newBackground() *background {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &background{ctx: ctx, cancel: cancel}
+}
+
+// start runs f in a goroutine, with a context that ends on close. It is false,
+// and does not run f, once close began.
+func (b *background) start(f func(ctx context.Context)) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return false
+	}
+	b.wg.Go(func() { f(b.ctx) })
+	return true
+}
+
+// close ends the context of the goroutines and waits for them to return.
+func (b *background) close() {
+	b.mu.Lock()
+	b.closed = true
+	b.mu.Unlock()
+	b.cancel()
+	b.wg.Wait()
+}
+
+// githubView keeps the last data of GitHub of one kind, T. From the first
+// request that reads it, a goroutine of its own asks GitHub with fetch once a
+// minute, and right away when a request forces it. A request never waits for
+// GitHub unless it forces the query.
 type githubView[T any] struct {
 	checkout  string
 	newGitHub NewGitHub
-
-	// queries serializes the queries: a forced one that arrives during
-	// another waits for it, and asks again.
-	queries sync.Mutex
+	fetch     fetcher[T]
+	bg        *background
+	// force asks the goroutine of the view for a query: it closes the
+	// channel it receives once the query ends.
+	force chan chan struct{}
 
 	// mu guards the fields below.
-	mu    sync.Mutex
-	asked time.Time
-	// pending are the queries started that did not end.
-	pending int
-	data    T
-	status  GitHubStatus
+	mu sync.Mutex
+	// started says that the goroutine of the view runs.
+	started bool
+	// asking says that a query to GitHub is going on, or about to start.
+	asking bool
+	data   T
+	status GitHubStatus
 }
 
 // fetcher reads from gh, the GitHub of the repository of cfg, the data of a
 // githubView.
 type fetcher[T any] func(ctx context.Context, gh GitHub, cfg driver.GitHubConfig) (T, error)
 
-// read returns the last data of GitHub. If it never asked, or a minute went
-// by since the last query, it asks with fetch in the background, without
-// waiting for the answer, unless a query is already going on. If force, it
-// asks and waits for the answer.
-func (v *githubView[T]) read(ctx context.Context, force bool, fetch fetcher[T]) (T, GitHubStatus) {
-	if force {
-		v.mu.Lock()
-		cfg, ok := v.config()
-		if ok {
-			v.asked = time.Now()
-			v.pending++
+func newGitHubView[T any](checkout string, newGitHub NewGitHub, bg *background, fetch fetcher[T]) *githubView[T] {
+	return &githubView[T]{checkout: checkout, newGitHub: newGitHub, fetch: fetch, bg: bg, force: make(chan chan struct{})}
+}
+
+// read returns the last data of GitHub, without waiting for it. The first
+// read with a valid factory.json starts the goroutine of the view. If force,
+// it asks that goroutine for a query and waits for its answer.
+func (v *githubView[T]) read(ctx context.Context, force bool) (T, GitHubStatus) {
+	v.mu.Lock()
+	if !v.started {
+		if _, ok := v.config(); ok {
+			v.started = v.bg.start(v.run)
+			v.asking = v.started
 		}
-		v.mu.Unlock()
-		if ok {
-			v.refresh(ctx, cfg, fetch)
-		}
+	}
+	started := v.started
+	data, status := v.data, v.statusLocked()
+	v.mu.Unlock()
+	if !force || !started {
+		return data, status
+	}
+	done := make(chan struct{})
+	select {
+	case v.force <- done:
+	case <-ctx.Done():
+		return v.last()
+	case <-v.bg.ctx.Done():
 		return v.last()
 	}
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if v.pending == 0 && (v.asked.IsZero() || time.Since(v.asked) >= githubInterval) {
-		if cfg, ok := v.config(); ok {
-			v.asked = time.Now()
-			v.pending++
-			go v.refresh(context.WithoutCancel(ctx), cfg, fetch)
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+	return v.last()
+}
+
+// run asks GitHub right away, then once a minute and on every query forced,
+// until ctx ends. A forced query starts the minute again.
+func (v *githubView[T]) run(ctx context.Context) {
+	ticker := time.NewTicker(githubInterval)
+	defer ticker.Stop()
+	v.refresh(ctx)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			v.refresh(ctx)
+		case done := <-v.force:
+			v.refresh(ctx)
+			ticker.Reset(githubInterval)
+			close(done)
 		}
 	}
-	return v.data, v.statusLocked()
 }
 
 // config is the config of GitHub of factory.json. Without a valid one it
@@ -174,7 +242,7 @@ func (v *githubView[T]) config() (driver.GitHubConfig, bool) {
 	cfg, err := driver.LoadConfig(filepath.Join(v.checkout, configFile))
 	if err != nil {
 		var zero T
-		v.data, v.status, v.asked = zero, GitHubStatus{ConfigErr: err.Error()}, time.Now()
+		v.data, v.status = zero, GitHubStatus{ConfigErr: err.Error()}
 		return driver.GitHubConfig{}, false
 	}
 	v.status.ConfigErr = ""
@@ -191,22 +259,27 @@ func (v *githubView[T]) last() (T, GitHubStatus) {
 // statusLocked is what the page says about GitHub. v.mu is held.
 func (v *githubView[T]) statusLocked() GitHubStatus {
 	s := v.status
-	s.Asking = v.pending > 0
+	s.Asking = v.asking
 	return s
 }
 
-// refresh asks GitHub, the repository of cfg, keeping the last data if it
-// fails, and ends one of the pending queries.
-func (v *githubView[T]) refresh(ctx context.Context, cfg driver.GitHubConfig, fetch fetcher[T]) {
-	v.queries.Lock()
-	defer v.queries.Unlock()
+// refresh asks GitHub, the repository of factory.json, keeping the last data
+// if it fails.
+func (v *githubView[T]) refresh(ctx context.Context) {
+	v.mu.Lock()
+	cfg, ok := v.config()
+	v.asking = ok
+	v.mu.Unlock()
+	if !ok {
+		return
+	}
 	now := time.Now()
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), githubTimeout)
+	ctx, cancel := context.WithTimeout(ctx, githubTimeout)
 	defer cancel()
-	data, err := fetch(ctx, v.newGitHub(cfg), cfg)
+	data, err := v.fetch(ctx, v.newGitHub(cfg), cfg)
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	v.pending--
+	v.asking = false
 	if err != nil {
 		v.status.Err = err.Error()
 		return
@@ -216,40 +289,20 @@ func (v *githubView[T]) refresh(ctx context.Context, cfg driver.GitHubConfig, fe
 
 // parallel runs every task, at most githubParallel at a time. The first one
 // that fails cancels the context of the others, and its error is the one
-// parallel returns.
+// parallel returns. A task that would start once ctx ended does not run, and
+// gives the error of ctx.
 func parallel(ctx context.Context, tasks ...func(context.Context) error) error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	var (
-		once  sync.Once
-		first error
-		wg    sync.WaitGroup
-	)
-	fail := func(err error) {
-		once.Do(func() {
-			first = err
-			cancel()
-		})
-	}
-	slots := make(chan struct{}, githubParallel)
+	g, ctx := errgroup.WithContext(ctx)
+	g.SetLimit(githubParallel)
 	for _, task := range tasks {
-		select {
-		case slots <- struct{}{}:
-		case <-ctx.Done():
-			fail(ctx.Err())
-		}
-		if ctx.Err() != nil {
-			break
-		}
-		wg.Go(func() {
-			defer func() { <-slots }()
-			if err := task(ctx); err != nil {
-				fail(err)
+		g.Go(func() error {
+			if err := ctx.Err(); err != nil {
+				return err
 			}
+			return task(ctx)
 		})
 	}
-	wg.Wait()
-	return first
+	return g.Wait()
 }
 
 // fetch reads from gh the issues with the labels of the factory, and the pull

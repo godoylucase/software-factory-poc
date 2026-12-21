@@ -1,11 +1,13 @@
 package dashboard_test
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -133,7 +135,7 @@ func TestHandler_AsksGitHubOnceAMinute(t *testing.T) {
 		writeConfig(t, checkout, validConfig)
 		gh := newFakeGitHub()
 		gh.label("ready-for-agent", 4)
-		h := dashboard.NewHandler(checkout, addr, gh.adapter)
+		h := newHandler(t, checkout, gh)
 
 		serve(t, h, http.MethodGet, "/")
 		synctest.Wait()
@@ -159,6 +161,59 @@ func TestHandler_AsksGitHubOnceAMinute(t *testing.T) {
 	})
 }
 
+func TestHandler_AsksGitHubEveryMinuteWithoutRequests(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		checkout := t.TempDir()
+		writeConfig(t, checkout, validConfig)
+		gh := newFakeGitHub()
+		gh.label("ready-for-agent", 4)
+		h := newHandler(t, checkout, gh)
+		serve(t, h, http.MethodGet, "/runs")
+		synctest.Wait()
+		asked := gh.callCount()
+
+		gh.label("ready-for-agent", 4, 5)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		afterOne := gh.callCount()
+		time.Sleep(time.Minute)
+		synctest.Wait()
+
+		require.Greater(t, afterOne, asked, "a minute later, GitHub is asked with no request")
+		require.Greater(t, gh.callCount(), afterOne, "and again the next minute")
+		_, body := serve(t, h, http.MethodGet, "/runs")
+		require.Equal(t, [][2]string{{"4", "listo"}, {"5", "listo"}}, rows(t, body))
+		require.NotContains(t, body, askingGitHub, "the request finds the data ready")
+	})
+}
+
+func TestHandler_CloseStopsTheQueriesToGitHub(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		checkout := t.TempDir()
+		writeConfig(t, checkout, validConfig)
+		gh := newFakeGitHub()
+		gh.hang()
+		h := dashboard.NewHandler(checkout, addr, gh.adapter)
+		serve(t, h, http.MethodGet, "/runs")
+		serve(t, h, http.MethodGet, "/issues/6")
+		synctest.Wait()
+
+		h.Close()
+		asked := gh.callCount()
+		gh.answer()
+		time.Sleep(10 * time.Minute)
+		synctest.Wait()
+
+		require.Equal(t, asked, gh.callCount(), "once closed, GitHub is not asked again")
+		status, _ := serve(t, h, http.MethodPost, "/github/refresh")
+		synctest.Wait()
+		require.Equal(t, http.StatusOK, status, "the page still answers with what it has")
+		require.Equal(t, asked, gh.callCount(), "not even by a request")
+	})
+}
+
 func TestHandler_TheButtonForcesTheQueryToGitHub(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -166,7 +221,7 @@ func TestHandler_TheButtonForcesTheQueryToGitHub(t *testing.T) {
 		writeConfig(t, checkout, validConfig)
 		gh := newFakeGitHub()
 		gh.label("ready-for-agent", 4)
-		h := dashboard.NewHandler(checkout, addr, gh.adapter)
+		h := newHandler(t, checkout, gh)
 		_, page := serve(t, h, http.MethodGet, "/")
 		require.Contains(t, page, `id="github-refresh"`, "the page has the button")
 		asked := gh.callCount()
@@ -195,7 +250,7 @@ func TestHandler_ForcingGitHubFromAnotherOriginIsRejected(t *testing.T) {
 	checkout := t.TempDir()
 	writeConfig(t, checkout, validConfig)
 	gh := newFakeGitHub()
-	h := dashboard.NewHandler(checkout, addr, gh.adapter)
+	h := newHandler(t, checkout, gh)
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+addr+"/github/refresh", http.NoBody)
 	req.Header.Set("Origin", "http://evil.example")
 	rec := httptest.NewRecorder()
@@ -214,7 +269,7 @@ func TestHandler_KeepsTheLocalListWhenGitHubFails(t *testing.T) {
 		writeLog(t, checkout, 6, t0, preflightOK, stopped)
 		gh := newFakeGitHub()
 		gh.fail(errGitHubDown)
-		h := dashboard.NewHandler(checkout, addr, gh.adapter)
+		h := newHandler(t, checkout, gh)
 
 		serve(t, h, http.MethodGet, "/")
 		synctest.Wait()
@@ -235,7 +290,7 @@ func TestHandler_SaysHowOldTheLastDataOfGitHubIsWhenItFails(t *testing.T) {
 		writeLog(t, checkout, 6, t0, preflightOK, stopped)
 		gh := newFakeGitHub()
 		gh.label("needs-info", 5)
-		h := dashboard.NewHandler(checkout, addr, gh.adapter)
+		h := newHandler(t, checkout, gh)
 		fetched := time.Now()
 		serve(t, h, http.MethodGet, "/")
 		synctest.Wait()
@@ -302,7 +357,7 @@ func TestHandler_TheListDoesNotWaitForGitHub(t *testing.T) {
 		gh := newFakeGitHub()
 		gh.label("ready-for-agent", 4)
 		gh.hang()
-		h := dashboard.NewHandler(checkout, addr, gh.adapter)
+		h := newHandler(t, checkout, gh)
 
 		for _, path := range []string{"/", "/runs"} {
 			_, body := serve(t, h, http.MethodGet, path)
@@ -330,7 +385,7 @@ func TestHandler_TheDetailDoesNotWaitForGitHub(t *testing.T) {
 		const pr = "https://github.com/acme/app/pull/16"
 		gh.pullRequest(workspace.RunBranch(6), "trunk", dashboard.PullRequest{URL: pr, State: dashboard.PullRequestOpen})
 		gh.hang()
-		h := dashboard.NewHandler(checkout, addr, gh.adapter)
+		h := newHandler(t, checkout, gh)
 
 		for _, path := range []string{"/issues/6", "/issues/6/detail"} {
 			status, body := serve(t, h, http.MethodGet, path)
@@ -356,7 +411,7 @@ func TestHandler_TheButtonOfTheDetailWaitsForGitHub(t *testing.T) {
 		writeLog(t, checkout, 6, t0, preflightOK, stopped)
 		gh := newFakeGitHub()
 		gh.issue(driver.Issue{Number: 6})
-		h := dashboard.NewHandler(checkout, addr, gh.adapter)
+		h := newHandler(t, checkout, gh)
 		serve(t, h, http.MethodGet, "/issues/6")
 		synctest.Wait()
 
@@ -380,7 +435,7 @@ func TestHandler_AsksGitHubAFewCallsAtATime(t *testing.T) {
 		}
 		gh := newFakeGitHub()
 		gh.hang()
-		h := dashboard.NewHandler(checkout, addr, gh.adapter)
+		h := newHandler(t, checkout, gh)
 
 		serve(t, h, http.MethodGet, "/runs")
 		synctest.Wait()
@@ -390,6 +445,43 @@ func TestHandler_AsksGitHubAFewCallsAtATime(t *testing.T) {
 		synctest.Wait()
 		require.Greater(t, most, 1, "the calls to GitHub go at the same time")
 		require.LessOrEqual(t, most, 4, "but only a few at once")
+	})
+}
+
+func TestParallel_FailsWithoutRunningTheTasksOnceTheContextEnded(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	var ran atomic.Int32
+	tasks := make([]func(context.Context) error, 10)
+	for i := range tasks {
+		tasks[i] = func(context.Context) error {
+			ran.Add(1)
+			return nil
+		}
+	}
+
+	err := dashboard.Parallel(ctx, tasks...)
+
+	require.ErrorIs(t, err, context.Canceled, "a query cut short is not a query that answered")
+	require.Zero(t, ran.Load())
+}
+
+func TestParallel_GivesTheFirstErrorAndCancelsTheOthers(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var canceled atomic.Int32
+		wait := func(ctx context.Context) error {
+			<-ctx.Done()
+			canceled.Add(1)
+			return ctx.Err()
+		}
+		fail := func(context.Context) error { return errGitHubDown }
+
+		err := dashboard.Parallel(t.Context(), wait, wait, fail, wait)
+
+		require.ErrorIs(t, err, errGitHubDown)
+		require.Equal(t, int32(3), canceled.Load())
 	})
 }
 
@@ -403,7 +495,7 @@ func TestHandler_TheButtonKeepsTheLastDataWhenGitHubFails(t *testing.T) {
 		}
 		gh := newFakeGitHub()
 		gh.label("ready-for-agent", 11)
-		h := dashboard.NewHandler(checkout, addr, gh.adapter)
+		h := newHandler(t, checkout, gh)
 		serve(t, h, http.MethodGet, "/runs")
 		synctest.Wait()
 

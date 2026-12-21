@@ -48,24 +48,31 @@
       // The Dashboard stopped: the page keeps the last list it had.
     }
   };
-  // Never more than one read at a time: a read waits for the one before it
-  // to come back, so a slow answer does not pile up reads behind it.
+  // Never more than one query at a time: the reads and the POST of the
+  // button go one after the other, each once the one before it came back,
+  // so a slow answer does not pile up queries behind it and an older answer
+  // never replaces a newer one. load never fails, so the chain goes on.
+  let last = Promise.resolve();
+  const query = (path, method) => {
+    last = last.then(() => load(path, method));
+    return last;
+  };
+  // A read waits only if no other read is waiting already.
   let reading = false;
-  const read = async () => {
+  setInterval(async () => {
     if (reading) return;
     reading = true;
     try {
-      await load(src, "GET");
+      await query(src, "GET");
     } finally {
       reading = false;
     }
-  };
-  setInterval(read, every);
+  }, every);
   const button = document.getElementById("github-refresh");
   if (!button) return;
   button.addEventListener("click", async () => {
     button.disabled = true;
-    await load(refreshSrc, "POST");
+    await query(refreshSrc, "POST");
     button.disabled = false;
   });
 })();

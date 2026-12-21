@@ -96,6 +96,11 @@ func TestReadRuns_ReadsTheStatusFromTheEndOfTheLog(t *testing.T) {
 		"a last line larger than a read": {
 			lines: []line{preflightOK, attemptOn, longPR}, want: "PR listo", wantEvent: longPR.msg,
 		},
+		// A line of more than 16 MB, before the last block, is more than a
+		// read of the whole log takes: only a read from the end gets past it.
+		"a line before the last block that a read of the whole log rejects": {
+			lines: []line{preflightOK, info(strings.Repeat("x", 16<<20+1)), stopped}, want: "frenado", wantEvent: stopped.msg,
+		},
 		"a log without a newline at the end": {
 			lines: []line{preflightOK, stopped}, trim: true, want: "frenado", wantEvent: stopped.msg,
 		},

@@ -593,6 +593,24 @@ func TestHandler_AddsUpTheTokensOfEveryAttemptBeforeTheRunSummaryCatchesUp(t *te
 			"only the columns some Attempt lacks are unknown")
 }
 
+func TestHandler_ReadsTheTokensOfEveryAttemptOnce(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	// A tokens.json that only its first read gets: read a second time, the
+	// Attempt or the Run shows its tokens as unknown.
+	read := readOnce(t, filepath.Join(issueDir(repo, 42), inAttempt(t, implementation(1, 0), workspace.TokensFile)), `{"input":7,"output":3}`)
+	srv := newServer(t, repo)
+
+	_, body := get(t, srv, "/issues/42", nil)
+
+	require.True(t, read())
+	const shown = "sin datos / sin datos / sin datos / 3"
+	require.Equal(t, shown, runTotal(t, body)[1], "the Run adds up the tokens.json it already read")
+	rows := timeline(t, body)
+	require.Len(t, rows, 1)
+	require.True(t, strings.HasSuffix(rows[0], " | "+shown), "the Attempt shows them too: %s", rows[0])
+}
+
 func TestHandler_ShowsTheTokensOfTheRunWithoutTheRunSummary(t *testing.T) {
 	t.Parallel()
 	repo := newRepo(t)
