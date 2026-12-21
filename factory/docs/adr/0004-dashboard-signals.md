@@ -36,3 +36,5 @@ Mientras un **Run** avanza, lo que dice en qué anda está repartido entre la te
 ## Actualización
 
 [#159](https://github.com/godoylucase/event-handlers/issues/159) suma el JSON del **Run Summary** a lo que el **Dashboard** lee a través de `driver`. El **Driver** exporta su schema, `RunSummary`, con los tipos de sus valores y sus constantes (el resultado de un **Attempt**, `Outcome`, y las causas, `FailureCause` y `ExitCause`), y un único decodificador, `ParseRunSummary`, que usan el propio **Driver**, sus tests y el **Dashboard**. Un cambio en el JSON del **Run Summary** cambia al **Dashboard** en el mismo PR, y el compilador lo detecta. Un comentario que `ParseRunSummary` no puede leer, por ejemplo uno sin `mode` o sin `started_at`, el **Dashboard** lo muestra como un issue sin **Run Summary**.
+
+El [ADR 0007](0007-live-dashboard.md) pasa `driver.log` a JSON con un schema exportado, suma las **Operations** al log y hace que el **Dashboard** empuje los cambios en lugar de releer todo.

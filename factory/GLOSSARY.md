@@ -40,6 +40,10 @@ _Evitar_: AI stage, smart stage
 **Stage** determinista en el camino feliz que, ante una falla, invoca un **Atomic Agent** y vuelve a verificar el resultado con un **Gate**.
 _Evitar_: Hybrid stage
 
+**Operation**:
+Trabajo determinista del **Driver** dentro de un **Stage**, como crear un worktree, mergear un ticket, pushear la rama o publicar en GitHub, que el log registra con su comienzo, su fin y su duración. Un **Attempt** y un **Gate** no son Operations.
+_Evitar_: Step, paso, substep, span
+
 **Atomic Agent**:
 Invocación de modelo con una sola responsabilidad de inferencia, que recibe un **Brief** y devuelve un **Report**, sin otro efecto lateral que editar archivos de su worktree.
 _Evitar_: Worker, subagent, agente (a secas)
