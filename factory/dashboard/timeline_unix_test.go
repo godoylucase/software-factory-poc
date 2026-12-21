@@ -214,29 +214,48 @@ func TestHandler_ShowsTheSameOfADriverLogWithTheTextOfAPreviousDriverAndJSON(t *
 	require.Equal(t, textSections, mixedSections)
 }
 
-// operationLines are the lines of Operation op in stage on ticket (0 for
-// none) in the Resume resume (-1 for none), which takes ms.
-func operationLines(op driver.Operation, stage string, ticket, resume int, ms int64) (starts, ends line) {
-	args := []any{"operation", string(op)}
+// operationAttrs are the attributes of the lines of Operation op on ticket,
+// in stage (empty for none) in the Resume resume (-1 for none), with the keys
+// of the schema of the Driver.
+func operationAttrs(op driver.Operation, stage string, ticket, resume int) []any {
+	args := []any{driver.AttrOperation, string(op), driver.AttrTicket, ticket}
 	if stage != "" {
-		args = append(args, "stage", stage, "ticket", ticket)
+		args = append(args, driver.AttrStage, stage)
 	}
 	if resume >= 0 {
-		args = append(args, "resume", resume)
+		args = append(args, driver.AttrResume, resume)
 	}
-	return info(driver.MsgOperationStarts, args...),
-		info(driver.MsgOperationEnds, append(slices.Clone(args), "outcome", "ok", "duration_ms", ms)...)
+	return args
+}
+
+// operationEnds is the end line of the Operation of attrs, with outcome and
+// cause (empty for none), which took ms.
+func operationEnds(attrs []any, outcome driver.Outcome, cause driver.FailureCause, ms int64) line {
+	args := append(slices.Clone(attrs), driver.AttrOutcome, string(outcome))
+	if cause != "" {
+		args = append(args, driver.AttrCause, string(cause))
+	}
+	return info(driver.MsgOperationEnds, append(args, driver.AttrDurationMS, ms)...)
+}
+
+// operationLines are the lines of an Operation on issue 42 that ended ok, as
+// operationAttrs, which took ms.
+func operationLines(op driver.Operation, stage string, resume int, ms int64) (starts, ends line) {
+	attrs := operationAttrs(op, stage, 42, resume)
+	return info(driver.MsgOperationStarts, attrs...), operationEnds(attrs, driver.OutcomeOK, "", ms)
 }
 
 func TestHandler_ShowsTheOperationsBetweenTheAttemptsWithTheirDuration(t *testing.T) {
 	t.Parallel()
 	repo := newRepo(t)
-	preflightStarts, preflightEnds := operationLines(driver.OpPreflight, "", 0, -1, 2500)
-	worktreeStarts, worktreeEnds := operationLines(driver.OpCreateWorktree, "implementation", 42, 0, 300)
-	pushStarts, pushEnds := operationLines(driver.OpPush, "implementation", 42, 0, 61000)
-	pushAgain, _ := operationLines(driver.OpPush, "review", 42, 1, 0)
-	failed := info(driver.MsgOperationEnds, "operation", string(driver.OpPush), "stage", "review", "ticket", 42, "resume", 1, "outcome", "error", "duration_ms", 1000)
-	summaryStarts, summaryEnds := operationLines(driver.OpPublishRunSummary, "", 0, -1, 400)
+	preflightStarts, preflightEnds := operationLines(driver.OpPreflight, "", -1, 2500)
+	worktreeStarts, worktreeEnds := operationLines(driver.OpCreateWorktree, "implementation", 0, 300)
+	pushStarts, pushEnds := operationLines(driver.OpPush, "implementation", 0, 61000)
+	pushAgain, _ := operationLines(driver.OpPush, "review", 1, 0)
+	failed := operationEnds(operationAttrs(driver.OpPush, "review", 42, 1), driver.LogOutcomeError, "", 1000)
+	mergeAttrs := operationAttrs(driver.OpMergeTicket, "integration", 11, 1)
+	conflicts := operationEnds(mergeAttrs, driver.OutcomeFailed, driver.CauseConflict, 200)
+	summaryStarts, summaryEnds := operationLines(driver.OpPublishRunSummary, "", 1, 400)
 	writeJSONLog(t, repo, 42, t0,
 		preflightStarts, preflightEnds, preflightOK,
 		worktreeStarts, worktreeEnds,
@@ -251,6 +270,7 @@ func TestHandler_ShowsTheOperationsBetweenTheAttemptsWithTheirDuration(t *testin
 		began("review", "reviewer", 42, 1, 1),
 		ended("review", "reviewer", 42, 1, 1, "ok", ""),
 		pushAgain, failed,
+		info(driver.MsgOperationStarts, mergeAttrs...), conflicts,
 		summaryStarts,
 	)
 
@@ -265,8 +285,29 @@ func TestHandler_ShowsTheOperationsBetweenTheAttemptsWithTheirDuration(t *testin
 		"1 | — | publicar el Run Summary | — | — | ok | — | 0s | —",
 		"1 | review | Reviewer | #42 | 1 | ok | — | 1s | sin datos",
 		"1 | review | push | #42 | — | error | — | 1s | —",
+		"1 | integration | merge del ticket | #11 | — | failed | conflict | 0s | —",
 		"1 | — | publicar el Run Summary | — | — | sin datos | — | sin datos | —",
 	}, timeline(t, body), "each Operation, in its Resume, between the Attempts in the order of the log")
+}
+
+func TestHandler_ShowsAnOperationWithoutItsEndAsRunningWhileTheRunIsAlive(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	pushStarts, _ := operationLines(driver.OpPush, "implementation", 0, 0)
+	writeJSONLog(t, repo, 42, t0,
+		preflightOK,
+		began("implementation", "implementer", 42, 1, 0),
+		ended("implementation", "implementer", 42, 1, 0, "ok", ""),
+		pushStarts,
+	)
+	holdLock(t, repo, 42)
+
+	_, body := get(t, newServer(t, repo), "/issues/42", nil)
+
+	require.Equal(t, []string{
+		"0 | implementation | Implementer | #42 | 1 | ok | — | 1s | sin datos",
+		"0 | implementation | push | #42 | — | en curso | — | sin datos | —",
+	}, timeline(t, body), "the push the Driver is doing")
 }
 
 func TestHandler_OpensThePassOfTheReviewerWithEveryFindingAndItsAxis(t *testing.T) {

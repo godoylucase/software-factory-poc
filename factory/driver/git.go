@@ -30,11 +30,8 @@ func gitOutput(ctx context.Context, dir string, args ...string) (string, error) 
 // prepareWorktree (re)creates the worktree of the Run on the branch of the
 // Run reset to startPoint, with the error of stage.
 func (r *run) prepareWorktree(ctx context.Context, stage Stage, startPoint string) (string, error) {
-	var worktree string
-	err := r.operation(ctx, OpCreateWorktree, stage, 0, func() error {
-		var err error
-		worktree, err = r.worktrees.Run(ctx, startPoint)
-		return err
+	worktree, err := operationValue(ctx, r.log.Logger, OpCreateWorktree, r.stageAttrs(stage, 0), func() (string, error) {
+		return r.worktrees.Run(ctx, startPoint)
 	})
 	if err != nil {
 		return "", stageWorktreeErr(stage, err)
@@ -45,11 +42,8 @@ func (r *run) prepareWorktree(ctx context.Context, stage Stage, startPoint strin
 // prepareTicketWorktree (re)creates the worktree of ticket t, on its branch
 // reset to startPoint, with the error of stage.
 func (r *run) prepareTicketWorktree(ctx context.Context, stage Stage, t int, startPoint string) (string, error) {
-	var worktree string
-	err := r.operation(ctx, OpCreateWorktree, stage, t, func() error {
-		var err error
-		worktree, err = r.worktrees.Ticket(ctx, t, startPoint)
-		return err
+	worktree, err := operationValue(ctx, r.log.Logger, OpCreateWorktree, r.stageAttrs(stage, t), func() (string, error) {
+		return r.worktrees.Ticket(ctx, t, startPoint)
 	})
 	if err != nil {
 		return "", stageWorktreeErr(stage, err)

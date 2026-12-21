@@ -258,15 +258,17 @@ func (r *run) recreateIntegration(ctx context.Context, in *integration) (string,
 
 // startMerge merges in.tip into the branch of the ticket on worktree without
 // committing. It returns the paths the merge left in conflict, with the merge
-// left half way; empty if it merged without conflicts.
+// left half way; empty if it merged without conflicts. As an Operation, a
+// merge with conflicts ends failed, with the cause conflict.
 func (r *run) startMerge(ctx context.Context, in *integration, worktree string) ([]string, error) {
-	var conflicts []string
-	err := r.operation(ctx, OpMergeTicket, StageIntegration, in.ticket.Number, func() error {
-		var err error
-		conflicts, err = r.merge(ctx, in, worktree)
-		return err
-	})
-	return conflicts, err
+	return operationFailed(ctx, r.log.Logger, OpMergeTicket, r.stageAttrs(StageIntegration, in.ticket.Number),
+		func() ([]string, error) { return r.merge(ctx, in, worktree) },
+		func(conflicts []string) FailureCause {
+			if len(conflicts) > 0 {
+				return CauseConflict
+			}
+			return ""
+		})
 }
 
 // merge is startMerge without its lines of the log.

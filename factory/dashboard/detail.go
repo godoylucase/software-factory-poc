@@ -46,7 +46,7 @@ func (s TicketStatus) String() string {
 	case TicketReady:
 		return "listo"
 	case TicketRunning:
-		return "en curso"
+		return running
 	case TicketAwaitingIntegration:
 		return "esperando integración"
 	case TicketNeedsInfo:
@@ -413,7 +413,7 @@ func implementationDone(events []logLine) bool {
 	done := false
 	for _, e := range events {
 		if e.Msg == driver.MsgAttemptEnds && e.Stage == driver.StageImplementation {
-			done = e.Outcome == string(driver.OutcomeOK)
+			done = e.Outcome == driver.OutcomeOK
 		}
 	}
 	return done

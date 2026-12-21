@@ -8,19 +8,19 @@ import (
 )
 
 // The keys of the attributes of the lines of driver.log, as LogLine names
-// them in JSON.
+// them in JSON and the text of a previous Driver names them.
 const (
-	attrStage      = "stage"
-	attrRole       = "role"
-	attrTicket     = "ticket"
-	attrAttempt    = "attempt"
-	attrResume     = "resume"
-	attrOperation  = "operation"
-	attrOutcome    = "outcome"
-	attrCause      = "cause"
-	attrTarget     = "target"
-	attrError      = "error"
-	attrDurationMS = "duration_ms"
+	AttrStage      = "stage"
+	AttrRole       = "role"
+	AttrTicket     = "ticket"
+	AttrAttempt    = "attempt"
+	AttrResume     = "resume"
+	AttrOperation  = "operation"
+	AttrOutcome    = "outcome"
+	AttrCause      = "cause"
+	AttrTarget     = "target"
+	AttrError      = "error"
+	AttrDurationMS = "duration_ms"
 )
 
 // LogLine is the schema of a line of driver.log: its time, its level, its
@@ -42,12 +42,14 @@ type LogLine struct {
 	Resume  *int  `json:"resume,omitempty"`
 	// Operation is the Operation of the lines of an Operation.
 	Operation Operation `json:"operation,omitempty"`
-	// Outcome is the result of an end line: an Outcome, or LogOutcomeError.
-	Outcome string `json:"outcome,omitempty"`
-	// Cause is the type of the Failure of an Attempt that failed, and Target
-	// the make target that failed of a red Gate.
-	Cause  string `json:"cause,omitempty"`
-	Target string `json:"target,omitempty"`
+	// Outcome is the result of an end line: an Outcome, LogOutcomeError among
+	// them.
+	Outcome Outcome `json:"outcome,omitempty"`
+	// Cause is the type of the Failure of an Attempt that failed, or of a
+	// merge of a ticket that left conflicts, and Target the make target that
+	// failed of a red Gate.
+	Cause  FailureCause `json:"cause,omitempty"`
+	Target string       `json:"target,omitempty"`
 	// Error is the error that cut an Attempt or a Gate.
 	Error string `json:"error,omitempty"`
 	// DurationMS is the duration of an Operation, in milliseconds, on its end
@@ -118,27 +120,27 @@ func parseTextLine(s string) (LogLine, bool) {
 // A number it cannot read stays nil, and a key it does not know is skipped.
 func (l *LogLine) setText(key, value string) {
 	switch key {
-	case attrStage:
+	case AttrStage:
 		l.Stage = Stage(value)
-	case attrRole:
+	case AttrRole:
 		l.Role = Role(value)
-	case attrTicket:
+	case AttrTicket:
 		l.Ticket = textInt(value)
-	case attrAttempt:
+	case AttrAttempt:
 		l.Attempt = textInt(value)
-	case attrResume:
+	case AttrResume:
 		l.Resume = textInt(value)
-	case attrOperation:
+	case AttrOperation:
 		l.Operation = Operation(value)
-	case attrOutcome:
-		l.Outcome = value
-	case attrCause:
-		l.Cause = value
-	case attrTarget:
+	case AttrOutcome:
+		l.Outcome = Outcome(value)
+	case AttrCause:
+		l.Cause = FailureCause(value)
+	case AttrTarget:
 		l.Target = value
-	case attrError:
+	case AttrError:
 		l.Error = value
-	case attrDurationMS:
+	case AttrDurationMS:
 		if n, err := strconv.ParseInt(value, 10, 64); err == nil {
 			l.DurationMS = &n
 		}

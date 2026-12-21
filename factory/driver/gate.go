@@ -51,11 +51,11 @@ func (r *run) gate(ctx context.Context, attrs []any, dir, logDir string) (*gateF
 	end := slices.Clip(attrs)
 	switch {
 	case err != nil:
-		end = append(end, slog.String(attrOutcome, LogOutcomeError), slog.String(attrError, err.Error()))
+		end = append(end, slog.String(AttrOutcome, string(LogOutcomeError)), slog.String(AttrError, err.Error()))
 	case failure != nil:
-		end = append(end, slog.String(attrOutcome, string(OutcomeFailed)), slog.String(attrTarget, failure.target))
+		end = append(end, slog.String(AttrOutcome, string(OutcomeFailed)), slog.String(AttrTarget, failure.target))
 	default:
-		end = append(end, slog.String(attrOutcome, string(OutcomeOK)))
+		end = append(end, slog.String(AttrOutcome, string(OutcomeOK)))
 	}
 	r.log.InfoContext(ctx, MsgGateEnds, end...)
 	return failure, err

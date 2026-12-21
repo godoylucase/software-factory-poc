@@ -52,8 +52,11 @@ type TimelineOperation struct {
 	// preflight.
 	Stage  string
 	Ticket int
-	// Outcome is its outcome in the log, "en curso" while it runs, or unknown.
-	Outcome  string
+	// Outcome is its outcome in the log, running while it runs, or unknown.
+	Outcome string
+	// Cause is why it failed, as a merge with conflicts; empty if it did not
+	// or it is unknown.
+	Cause    string
 	Duration string
 }
 
@@ -69,8 +72,8 @@ type TimelineAttempt struct {
 	Role   string
 	Ticket int
 	Number int
-	// Outcome is the outcome of the log or the Run Summary, "en curso" while
-	// it runs, or unknown.
+	// Outcome is the outcome of the log or the Run Summary, running while it
+	// runs, or unknown.
 	Outcome string
 	// Cause is why it failed; empty if it did not or it is unknown.
 	Cause    string
@@ -199,7 +202,7 @@ func buildTimeline(attempts string, issue int, lines []logLine, summary *driver.
 		}
 		r.ended, r.hasEnd = l.Time, true
 		// A Gate that failed says which target did, as its cause.
-		r.outcome, r.cause, r.hasData = l.Outcome, cmp.Or(l.Cause, l.Target), true
+		r.outcome, r.cause, r.hasData = string(l.Outcome), cmp.Or(string(l.Cause), l.Target), true
 	}
 	if summary != nil {
 		for _, a := range summary.Attempts {
@@ -220,7 +223,7 @@ func buildTimeline(attempts string, issue int, lines []logLine, summary *driver.
 	}
 	opsByResume := map[int][]*operationRow{}
 	for _, o := range ops {
-		opsByResume[o.resume] = append(opsByResume[o.resume], o)
+		opsByResume[o.key.resume] = append(opsByResume[o.key.resume], o)
 	}
 	resumes := slices.Sorted(maps.Keys(byResume))
 	for n := range opsByResume {
@@ -241,21 +244,8 @@ func buildTimeline(attempts string, issue int, lines []logLine, summary *driver.
 	return t
 }
 
-// operationRow is what the timeline gathers of one Operation of the Driver.
-type operationRow struct {
-	op     driver.Operation
-	stage  string
-	ticket int
-	resume int
-	// first is the index of its start line in the log.
-	first          int
-	started, ended time.Time
-	hasEnd         bool
-	outcome        string
-	durationMS     *int64
-}
-
-// operationKey pairs the end line of an Operation with its start.
+// operationKey names an Operation of the Driver, and pairs its end line with
+// its start.
 type operationKey struct {
 	op     driver.Operation
 	stage  string
@@ -263,9 +253,22 @@ type operationKey struct {
 	resume int
 }
 
+// operationRow is what the timeline gathers of one Operation of the Driver.
+type operationRow struct {
+	key operationKey
+	// first is the index of its start line in the log.
+	first          int
+	started, ended time.Time
+	hasEnd         bool
+	outcome        driver.Outcome
+	cause          driver.FailureCause
+	durationMS     *int64
+}
+
 // readOperations are the Operations of lines, in the order they started,
-// each with its end if the log has it. An Operation without its Resume, as
-// the preflight, is of the Resume of its start of the Driver.
+// each with its end if the log has it. An Operation without its Resume, the
+// ones of the preflight, which runs before the Driver knows it, is of the
+// Resume of its start of the Driver.
 func readOperations(lines []logLine) []*operationRow {
 	resumes := startResumes(lines)
 	var ops []*operationRow
@@ -282,7 +285,7 @@ func readOperations(lines []logLine) []*operationRow {
 			k.resume = *l.Resume
 		}
 		if l.Msg == driver.MsgOperationStarts {
-			o := &operationRow{op: k.op, stage: k.stage, ticket: k.ticket, resume: k.resume, first: i, started: l.Time}
+			o := &operationRow{key: k, first: i, started: l.Time}
 			ops = append(ops, o)
 			open[k] = append(open[k], o)
 			continue
@@ -293,14 +296,15 @@ func readOperations(lines []logLine) []*operationRow {
 		}
 		o := pending[0]
 		open[k] = pending[1:]
-		o.ended, o.hasEnd, o.outcome, o.durationMS = l.Time, true, l.Outcome, l.DurationMS
+		o.ended, o.hasEnd, o.outcome, o.cause, o.durationMS = l.Time, true, l.Outcome, l.Cause, l.DurationMS
 	}
 	return ops
 }
 
 // startResumes is the Resume of the start of the Driver of every line of
 // lines: the one its lines name or, if none does, the one after the previous
-// start.
+// start. Only the Operations of the preflight need it: every other line
+// that the timeline reads names its Resume.
 func startResumes(lines []logLine) []int {
 	out := make([]int, len(lines))
 	next := 0
@@ -346,15 +350,16 @@ func withOperations(steps []TimelineStep, ops []*operationRow, alive bool) []Tim
 
 // timelineOperation is o as the timeline shows it.
 func timelineOperation(o *operationRow, alive bool) *TimelineOperation {
-	op := &TimelineOperation{Name: operationName(o.op), Stage: o.stage, Ticket: o.ticket, Outcome: unknown, Duration: unknown}
-	if o.stage == "" {
+	k := o.key
+	op := &TimelineOperation{Name: operationName(k.op), Stage: k.stage, Ticket: k.ticket, Outcome: unknown, Cause: string(o.cause), Duration: unknown}
+	if k.stage == "" {
 		op.Ticket = 0
 	}
 	switch {
 	case o.hasEnd && o.outcome != "":
-		op.Outcome = o.outcome
+		op.Outcome = string(o.outcome)
 	case !o.hasEnd && alive:
-		op.Outcome = "en curso"
+		op.Outcome = running
 	}
 	switch {
 	case o.durationMS != nil:
@@ -708,7 +713,7 @@ func timelineAttempt(r *attemptRow, alive bool) *TimelineAttempt {
 	case r.hasData:
 		a.Outcome = r.outcome
 	case alive && !r.started.IsZero():
-		a.Outcome = "en curso"
+		a.Outcome = running
 	}
 	if r.hasEnd && !r.started.IsZero() {
 		a.Duration = formatDuration(r.ended.Sub(r.started))

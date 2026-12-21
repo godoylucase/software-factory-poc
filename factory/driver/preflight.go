@@ -170,8 +170,8 @@ func findBreakdown(ctx context.Context, gh GitHub, repoDir string, issue int) (*
 // the ticket. The contract is checked on the base, which is what the Atomic
 // Agents read, with the config of the checkout. It returns the base.
 func checkBase(ctx context.Context, opts Options, cfg Config, runtimes map[RuntimeName]Runtime, wt *worktrees, log *runLog) (string, error) {
-	repoDir, gate := opts.RepoDir, cfg.Gate
-	err := operation(ctx, log.Logger, OpFetchBase, nil, func() error {
+	repoDir, gate, attrs := opts.RepoDir, cfg.Gate, issueAttrs(opts.Issue)
+	err := operation(ctx, log.Logger, OpFetchBase, attrs, func() error {
 		return git(ctx, repoDir, "fetch", "--quiet", "--prune", "origin")
 	})
 	if err != nil {
@@ -183,20 +183,17 @@ func checkBase(ctx context.Context, opts Options, cfg Config, runtimes map[Runti
 		base = runBranch
 	}
 
-	var worktree string
-	var cleanup func()
-	err = operation(ctx, log.Logger, OpCreateWorktree, nil, func() error {
-		var err error
-		worktree, cleanup, err = wt.Preflight(ctx, base)
-		return err
+	worktree, err := operationValue(ctx, log.Logger, OpCreateWorktree, attrs, func() (string, error) {
+		return wt.Preflight(ctx, base)
 	})
 	if err != nil {
 		return "", preflightWorktreeErr(base, err)
 	}
+	// A worktree of the preflight left behind does not stop the Run: the next
+	// preflight removes it. Its Operation still ends with the error.
 	defer func() {
-		_ = operation(context.WithoutCancel(ctx), log.Logger, OpRemoveWorktree, nil, func() error {
-			cleanup()
-			return nil
+		_ = operation(context.WithoutCancel(ctx), log.Logger, OpRemoveWorktree, attrs, func() error {
+			return wt.RemovePreflight(context.WithoutCancel(ctx))
 		})
 	}()
 

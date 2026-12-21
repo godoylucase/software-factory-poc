@@ -80,22 +80,20 @@ func (w *worktrees) RemoveTicket(ctx context.Context, t int) error {
 	return git(ctx, w.repoDir, "branch", "--quiet", "-D", workspace.TicketBranch(t))
 }
 
-// Preflight (re)creates the worktree of the preflight, detached on base. Its
-// cleanup removes it and its record in git, and never fails: a worktree left
-// behind is removed by the next preflight.
-func (w *worktrees) Preflight(ctx context.Context, base string) (path string, cleanup func(), err error) {
+// Preflight (re)creates the worktree of the preflight, detached on base.
+func (w *worktrees) Preflight(ctx context.Context, base string) (string, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	path, err = w.recreate(ctx, w.ws.PreflightWorktree(), base, "--detach")
-	if err != nil {
-		return "", nil, err
-	}
-	cleanup = func() {
-		w.mu.Lock()
-		defer w.mu.Unlock()
-		_ = removeWorktree(context.WithoutCancel(ctx), w.repoDir, path)
-	}
-	return path, cleanup, nil
+	return w.recreate(ctx, w.ws.PreflightWorktree(), base, "--detach")
+}
+
+// RemovePreflight removes the worktree of the preflight and its record in
+// git. A worktree it cannot remove is removed by the next preflight, which
+// recreates it.
+func (w *worktrees) RemovePreflight(ctx context.Context) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return removeWorktree(ctx, w.repoDir, w.ws.PreflightWorktree())
 }
 
 // recreate removes the worktree at path, if there is one, and adds it again

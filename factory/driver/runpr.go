@@ -93,34 +93,30 @@ func (r *run) pr() runPR {
 // syncPR is sync of the pull request of r with state, as the Operation that
 // opens or updates the pull request in stage.
 func (r *run) syncPR(ctx context.Context, stage Stage, state prState) (PullRequest, error) {
-	var pr PullRequest
-	err := r.operation(ctx, OpSyncPR, stage, 0, func() error {
-		var err error
-		pr, _, err = r.pr().sync(ctx, state)
-		return err
+	return operationValue(ctx, r.log.Logger, OpSyncPR, r.stageAttrs(stage, 0), func() (PullRequest, error) {
+		return r.pr().sync(ctx, state)
 	})
-	return pr, err
 }
 
 // sync finds the open pull request of the branch and regenerates its draft
 // body, without touching its title. Without one, it opens it in draft with
 // the title of the issue, but only if something is done: otherwise it opens
-// nothing and returns false.
-func (p runPR) sync(ctx context.Context, state prState) (PullRequest, bool, error) {
+// nothing and returns the zero PullRequest.
+func (p runPR) sync(ctx context.Context, state prState) (PullRequest, error) {
 	body := draftBody(state)
 	pr, found, err := p.github.FindPullRequest(ctx, p.branch)
 	if err != nil {
-		return PullRequest{}, false, stageErr(StageImplementation, "no se pudo buscar el PR de %s: %v", p.branch, err)
+		return PullRequest{}, stageErr(StageImplementation, "no se pudo buscar el PR de %s: %v", p.branch, err)
 	}
 	if found {
 		if err := p.github.EditPullRequest(ctx, pr.Number, pr.Title, body); err != nil {
-			return PullRequest{}, false, stageErr(StageImplementation, "no se pudo regenerar el cuerpo del PR %s: %v", pr.URL, err)
+			return PullRequest{}, stageErr(StageImplementation, "no se pudo regenerar el cuerpo del PR %s: %v", pr.URL, err)
 		}
 		pr.Body = body
-		return pr, true, nil
+		return pr, nil
 	}
 	if len(state.done) == 0 {
-		return PullRequest{}, false, nil
+		return PullRequest{}, nil
 	}
 	pr, err = p.github.CreateDraftPullRequest(ctx, NewPullRequest{
 		Branch: p.branch,
@@ -129,9 +125,9 @@ func (p runPR) sync(ctx context.Context, state prState) (PullRequest, bool, erro
 		Body:   body,
 	})
 	if err != nil {
-		return PullRequest{}, false, stageErr(StageImplementation, "no se pudo abrir el PR en draft: %v", err)
+		return PullRequest{}, stageErr(StageImplementation, "no se pudo abrir el PR en draft: %v", err)
 	}
-	return pr, true, nil
+	return pr, nil
 }
 
 // finish writes the title of the PR Writer and the final body of pr, and

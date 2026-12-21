@@ -18,8 +18,11 @@ const SummaryMarker = "<!-- factory:run-summary -->"
 // of an Attempt and of a Gate carry its attributes (stage, role, ticket,
 // attempt, resume; attempt is 0 for a Gate that runs outside an Attempt) and
 // the end ones its outcome. The ones of an Operation carry its operation and
-// the attributes of the Stage it runs in, if any (stage, ticket, resume), and
-// the end one its outcome (OutcomeOK or LogOutcomeError) and its duration_ms.
+// the attributes it runs with: stage, ticket and resume inside a Stage; ticket
+// and resume to publish the Run Summary; ticket in the preflight, which runs
+// before the Resume is known. The end one adds its outcome and its
+// duration_ms: OutcomeOK, OutcomeFailed with the cause conflict for a merge of
+// a ticket that left conflicts, or LogOutcomeError.
 const (
 	MsgAttemptStarts   = "empieza el Attempt"
 	MsgAttemptEnds     = "termina el Attempt"
@@ -27,9 +30,6 @@ const (
 	MsgGateEnds        = "termina el Gate"
 	MsgOperationStarts = "empieza la Operation"
 	MsgOperationEnds   = "termina la Operation"
-	// LogOutcomeError is the outcome of the end line of an Attempt, a Gate or
-	// an Operation cut by an error that stopped the Run.
-	LogOutcomeError = "error"
 	// MsgPRReady starts the last line of a Run that left its PR ready for
 	// review: the URL of the PR follows it.
 	MsgPRReady = "PR listo para review: "
@@ -41,6 +41,11 @@ const (
 	MsgStoppedPrefix = "el Run del issue #"
 	MsgStopped       = " frenó: "
 )
+
+// LogOutcomeError is the outcome of the end line of an Attempt, a Gate or an
+// Operation cut by an error: the one that stopped the Run, or the one of an
+// Operation that the Run goes on after, as a Run Summary it could not publish.
+const LogOutcomeError Outcome = "error"
 
 // Operation is an Operation of the Driver, as the lines of driver.log name
 // it. The list is closed: Operations has every one.

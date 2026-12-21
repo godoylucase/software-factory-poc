@@ -35,34 +35,64 @@ func openLog(ctx context.Context, out io.Writer, path string) *runLog {
 	return &runLog{Logger: slog.New(handler), file: file}
 }
 
-// operation runs fn, the Operation op, between two lines of log with attrs,
-// the attributes of the Stage it runs in: one when it starts and one with its
-// outcome and its duration when it ends. The error of fn is the one it
-// returns, and the line that says why the Run stops, if it does, says it: the
-// end line only says that it failed. The lines only inform: the Driver never
-// reads them to decide.
-func operation(ctx context.Context, log *slog.Logger, op Operation, attrs []any, fn func() error) error {
-	start := append([]any{slog.String(attrOperation, string(op))}, attrs...)
+// operationFailed runs fn, the Operation op, between two lines of log with
+// attrs, the attributes it runs with: one when it starts and one with its
+// outcome and its duration when it ends. The outcome is LogOutcomeError if fn
+// returns an error, OutcomeFailed with the cause failed returns for the value
+// of fn if it is not empty, and OutcomeOK if not. The error of fn is the one
+// it returns, and the line that says why the Run stops, if it does, says it:
+// the end line only says that it failed. The lines only inform: the Driver
+// never reads them to decide.
+func operationFailed[T any](ctx context.Context, log *slog.Logger, op Operation, attrs []any, fn func() (T, error), failed func(T) FailureCause) (T, error) {
+	start := append([]any{slog.String(AttrOperation, string(op))}, attrs...)
 	log.InfoContext(ctx, MsgOperationStarts, start...)
 	began := time.Now()
-	err := fn()
-	outcome := string(OutcomeOK)
-	if err != nil {
-		outcome = LogOutcomeError
+	v, err := fn()
+	end := slices.Clip(start)
+	switch cause := failed(v); {
+	case err != nil:
+		end = append(end, slog.String(AttrOutcome, string(LogOutcomeError)))
+	case cause != "":
+		end = append(end, slog.String(AttrOutcome, string(OutcomeFailed)), slog.String(AttrCause, string(cause)))
+	default:
+		end = append(end, slog.String(AttrOutcome, string(OutcomeOK)))
 	}
-	end := append(slices.Clip(start), slog.String(attrOutcome, outcome), slog.Int64(attrDurationMS, time.Since(began).Milliseconds()))
+	end = append(end, slog.Int64(AttrDurationMS, time.Since(began).Milliseconds()))
 	log.InfoContext(ctx, MsgOperationEnds, end...)
+	return v, err
+}
+
+// operationValue is operationFailed for an Operation that only fails with an
+// error: it returns the value of fn and its error.
+func operationValue[T any](ctx context.Context, log *slog.Logger, op Operation, attrs []any, fn func() (T, error)) (T, error) {
+	return operationFailed(ctx, log, op, attrs, fn, func(T) FailureCause { return "" })
+}
+
+// operation is operationValue for an Operation without a value.
+func operation(ctx context.Context, log *slog.Logger, op Operation, attrs []any, fn func() error) error {
+	_, err := operationValue(ctx, log, op, attrs, func() (struct{}, error) { return struct{}{}, fn() })
 	return err
 }
 
 // operation runs fn, the Operation op of r, as the free operation, with the
-// attributes of stage on ticket (0 for the issue of the Run) in this Resume.
+// attributes of stage on ticket (0 for the issue of the Run).
 func (r *run) operation(ctx context.Context, op Operation, stage Stage, ticket int, fn func() error) error {
+	return operation(ctx, r.log.Logger, op, r.stageAttrs(stage, ticket), fn)
+}
+
+// stageAttrs are the attributes of an Operation of r in stage on ticket (0
+// for the issue of the Run), in this Resume.
+func (r *run) stageAttrs(stage Stage, ticket int) []any {
 	if ticket == 0 {
 		ticket = r.issue.Number
 	}
-	attrs := []any{slog.String(attrStage, string(stage)), slog.Int(attrTicket, ticket), slog.Int(attrResume, r.resume)}
-	return operation(ctx, r.log.Logger, op, attrs, fn)
+	return []any{slog.String(AttrStage, string(stage)), slog.Int(AttrTicket, ticket), slog.Int(AttrResume, r.resume)}
+}
+
+// issueAttrs are the attributes of an Operation of the preflight of issue,
+// which runs outside a Stage and before the Resume is known: only its ticket.
+func issueAttrs(issue int) []any {
+	return []any{slog.Int(AttrTicket, issue)}
 }
 
 func openLogFile(path string) (*os.File, error) {

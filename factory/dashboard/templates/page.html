@@ -126,7 +126,7 @@
 <tr class="attempt" data-resume="{{$resume}}"><td class="mono">{{.Stage}}</td><td>{{with .Role}}{{.}}{{else}}—{{end}}</td><td class="mono">#{{.Ticket}}</td><td class="mono">{{if .Page}}<a href="{{.Page}}{{with $.Detail.Run.Worktree}}?worktree={{urlquery .}}{{end}}" title="{{if .Gate}}ver el log del Gate{{else}}ver el Brief, el Report, el Gate y el transcript{{end}}">{{if .Gate}}Gate{{else}}{{.Number}}{{end}}</a>{{else if .Gate}}Gate{{else}}{{.Number}}{{end}}</td><td class="mono">{{.Outcome}}</td><td class="mono">{{with .Cause}}{{.}}{{else}}—{{end}}</td><td class="mono">{{.Duration}}</td><td class="mono">{{with .Tokens}}{{.}}{{else}}—{{end}}</td></tr>
 {{end -}}
 {{with .Operation -}}
-<tr class="operation" data-resume="{{$resume}}"><td class="mono">{{with .Stage}}{{.}}{{else}}—{{end}}</td><td title="Operation del Driver">{{.Name}}</td><td class="mono">{{with .Ticket}}#{{.}}{{else}}—{{end}}</td><td class="mono">—</td><td class="mono">{{.Outcome}}</td><td class="mono">—</td><td class="mono">{{.Duration}}</td><td class="mono">—</td></tr>
+<tr class="operation" data-resume="{{$resume}}"><td class="mono">{{with .Stage}}{{.}}{{else}}—{{end}}</td><td title="Operation del Driver">{{.Name}}</td><td class="mono">{{with .Ticket}}#{{.}}{{else}}—{{end}}</td><td class="mono">—</td><td class="mono">{{.Outcome}}</td><td class="mono">{{with .Cause}}{{.}}{{else}}—{{end}}</td><td class="mono">{{.Duration}}</td><td class="mono">—</td></tr>
 {{end -}}
 {{end -}}
 </tbody>

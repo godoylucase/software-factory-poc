@@ -32,17 +32,17 @@ jq -c 'select(.msg == "termina la Operation") | {operation, stage, outcome, dura
 
   | `operation` | Qué hace el **Driver** |
   | --- | --- |
-  | `preflight` | el [preflight](preflight.md) entero, con las **Operations** que corren adentro. |
+  | `preflight` | el [preflight](preflight.md) entero, con las **Operations** que corren adentro: `fetch_base`, `create_worktree` y `remove_worktree` de su worktree. |
   | `fetch_base` | `git fetch` de `origin`, en el preflight y antes del review y del PR. |
   | `create_worktree` | crea o recrea un worktree: el del preflight, el del **Run** o el de un ticket. |
-  | `remove_worktree` | borra un worktree: el del preflight, el de un ticket integrado o el del **Run** con el PR listo. |
-  | `merge_ticket` | mergea la punta de la rama de integración en la rama de un ticket; un merge con conflictos termina bien: los conflictos van al **Implementer**. |
+  | `remove_worktree` | borra un worktree: el del preflight, el de un ticket integrado o el del **Run** con el PR listo. Si el del preflight no se puede borrar, la **Operation** termina con `error` y el **Run** sigue: el próximo preflight lo recrea. |
+  | `merge_ticket` | mergea la punta de la rama de integración en la rama de un ticket. Un merge con conflictos termina con `outcome=failed` y `cause=conflict`, la **Failure** que recibe el **Implementer**. |
   | `push` | pushea la rama del **Run**. |
-  | `publish_ticket` | crea en GitHub el sub-issue de un ticket del **Breakdown**. |
-  | `publish_run_summary` | publica o actualiza el comentario del [**Run Summary**](auditoria.md#run-summary). |
+  | `publish_ticket` | publica en GitHub un ticket del **Breakdown**: crea su sub-issue y, una vez creados todos, marca sus bloqueos. Un ticket con sub-issue y bloqueos tiene dos: la del sub-issue y la de sus bloqueos. El comentario que marca el **Breakdown** como publicado no es una **Operation**. |
+  | `publish_run_summary` | publica o actualiza el comentario del [**Run Summary**](auditoria.md#run-summary). Si no se puede, termina con `error` y el **Run** sigue. |
   | `sync_pr` | abre o actualiza el PR del **Run**: el cuerpo en draft o, en el **Stage** de PR, el título, el cuerpo final y el listo para review. |
 
-  Las dos líneas llevan `operation` y, si la **Operation** corre en un **Stage**, su `stage`, su `ticket` (el propio issue fuera de un ticket) y su `resume`; las del preflight y la del **Run Summary** no llevan ninguno. La línea del final suma `duration_ms`, la duración en milisegundos, y `outcome`: `ok`, o `error` si falló; la causa, si frena el **Run**, la dice la línea de nivel `ERROR`. Un **Attempt** y un **Gate** no son **Operations** y no llevan estas líneas. Un `driver.log` de un **Driver** anterior no tiene **Operations** hasta su próximo **Resume**.
+  Las dos líneas llevan `operation` y su `ticket`: el ticket en el que trabaja o, si no trabaja en uno, el propio issue, como el preflight, el **Run Summary** y la publicación, que corre antes de que los tickets tengan número. Si la **Operation** corre en un **Stage**, llevan también su `stage` y su `resume`; la del **Run Summary**, que corre fuera de los **Stages**, lleva su `resume`, y las del preflight no lo llevan, porque el preflight corre antes de que el **Driver** sepa qué **Resume** es. La línea del final suma `duration_ms`, la duración en milisegundos, y `outcome`: `ok`; `failed` con `cause=conflict`, solo en un `merge_ticket` con conflictos; o `error` si falló. La causa de un `error`, si frena el **Run**, la dice la línea de nivel `ERROR`. Un **Attempt** y un **Gate** no son **Operations** y no llevan estas líneas. Un `driver.log` de un **Driver** anterior no tiene **Operations** hasta su próximo **Resume**.
 - Con nivel `WARN`: cada aviso que entra en el [**Run Summary**](auditoria.md#run-summary), el aviso de un **Run Summary** que no se pudo publicar, cada comentario de un autor sin permisos que [no entra en el **Brief**](resume.md#preguntas-y-respuestas) y cada aviso del contrato del cliente en el preflight.
 - Con nivel `ERROR`: la causa por la que frena el **Run**, incluida una falla del preflight.
 

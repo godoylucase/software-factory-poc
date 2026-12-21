@@ -97,11 +97,8 @@ func Run(ctx context.Context, opts Options) error {
 
 // runIssue is Run on log.
 func runIssue(ctx context.Context, opts Options, log *runLog) error {
-	var st runSetup
-	err := operation(ctx, log.Logger, OpPreflight, nil, func() error {
-		var err error
-		st, err = preflight(ctx, opts, log)
-		return err
+	st, err := operationValue(ctx, log.Logger, OpPreflight, issueAttrs(opts.Issue), func() (runSetup, error) {
+		return preflight(ctx, opts, log)
 	})
 	if err != nil {
 		return err

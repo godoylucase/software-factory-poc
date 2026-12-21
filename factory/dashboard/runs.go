@@ -54,7 +54,7 @@ func (s Status) String() string {
 	case StatusInterrupted:
 		return "interrumpido"
 	case StatusRunning:
-		return "en curso"
+		return running
 	case StatusReady:
 		return "listo"
 	case StatusPRReady:
@@ -66,8 +66,12 @@ func (s Status) String() string {
 	}
 }
 
-// unknown is what the page shows for what it cannot read.
-const unknown = "sin datos"
+// unknown is what the page shows for what it cannot read, and running for
+// what is still going on: a Run, a ticket, an Attempt or an Operation.
+const (
+	unknown = "sin datos"
+	running = "en curso"
+)
 
 // Run is what the Dashboard knows of the Run of an issue from its folder of
 // .factory/.
