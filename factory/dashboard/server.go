@@ -147,7 +147,7 @@ func NewHandler(checkout, addr string, newGitHub NewGitHub) *Handler {
 		render(w, "runs", list(r, false))
 	})
 	mux.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) {
-		events.serve(w, r, listTopic, "runs", "runs")
+		events.serve(w, r, listTopic)
 	})
 	mux.HandleFunc("GET /issues/{issue}/events", func(w http.ResponseWriter, r *http.Request) {
 		issue, ok := pathNumber(r, "issue")
@@ -155,7 +155,7 @@ func NewHandler(checkout, addr string, newGitHub NewGitHub) *Handler {
 			http.NotFound(w, r)
 			return
 		}
-		events.serve(w, r, issueTopic(issue), "detail", strconv.Itoa(issue))
+		events.serve(w, r, issueTopic(issue))
 	})
 	mux.HandleFunc("GET /issues/{issue}/attempts/{resume}/{attempt}/events", func(w http.ResponseWriter, r *http.Request) {
 		dir, ok := attemptPath(r, checkout)
@@ -163,7 +163,7 @@ func NewHandler(checkout, addr string, newGitHub NewGitHub) *Handler {
 			http.NotFound(w, r)
 			return
 		}
-		events.serve(w, r, transcriptTopic(filepath.Join(dir, workspace.TranscriptFile)), "transcript", r.PathValue("attempt"))
+		events.serve(w, r, transcriptTopic(filepath.Join(dir, workspace.TranscriptFile)))
 	})
 	mux.HandleFunc("POST /github/refresh", func(w http.ResponseWriter, r *http.Request) {
 		render(w, "runs", list(r, true))

@@ -26,17 +26,32 @@ const watchInterval = 500 * time.Millisecond
 const worktreesEvery = 10
 
 // topic names what a page listens to: the list, the detail of an issue or
-// the transcript of an Attempt.
-type topic string
+// the transcript of an Attempt. It carries the event its page receives when
+// it changes.
+type topic struct {
+	// event is the name of the event, and data its data.
+	event, data string
+	// transcript is the path of the transcript of a topic of a transcript;
+	// empty otherwise. Two Attempts of different Runs may have folders of the
+	// same name.
+	transcript string
+}
 
-// listTopic is the topic of the list of Runs.
-const listTopic topic = "runs"
+// listTopic is the topic of the list of Runs: event runs.
+var listTopic = topic{event: "runs", data: "runs"}
 
-// issueTopic is the topic of the detail of issue.
-func issueTopic(issue int) topic { return topic("issue:" + strconv.Itoa(issue)) }
+// issueTopic is the topic of the detail of issue: event detail, with the
+// number of the issue.
+func issueTopic(issue int) topic {
+	return topic{event: "detail", data: strconv.Itoa(issue)}
+}
 
-// transcriptTopic is the topic of the transcript at path.
-func transcriptTopic(path string) topic { return topic("transcript:" + filepath.Clean(path)) }
+// transcriptTopic is the topic of the transcript at path: event transcript,
+// with the name of the folder of its Attempt.
+func transcriptTopic(path string) topic {
+	path = filepath.Clean(path)
+	return topic{event: "transcript", data: filepath.Base(filepath.Dir(path)), transcript: path}
+}
 
 // subscriber is a page that listens to the events of its topic. Its channel
 // keeps only the number of the last look that changed the topic: a page that
@@ -143,10 +158,10 @@ func (h *hub) watch(ctx context.Context) {
 	}
 }
 
-// serve answers the stream of events of t: an event named name, with data,
-// every time t changes, until the page goes away or the Dashboard closes.
-// Each event has as id the number of the look that found the change.
-func (h *hub) serve(w http.ResponseWriter, r *http.Request, t topic, name, data string) {
+// serve answers the stream of events of t: the event of t every time t
+// changes, until the page goes away or the Dashboard closes. Each event has
+// as id the number of the notice that found the change.
+func (h *hub) serve(w http.ResponseWriter, r *http.Request, t topic) {
 	s := h.subscribe(r.Context(), t)
 	defer h.unsubscribe(s)
 	rc := http.NewResponseController(w)
@@ -163,8 +178,7 @@ func (h *hub) serve(w http.ResponseWriter, r *http.Request, t topic, name, data 
 		case <-h.bg.ctx.Done():
 			return
 		case id := <-s.ch:
-			if _, err := fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", id, name, data); err != nil { //nolint:gosec // a text/event-stream, not HTML; name and data are a constant, an issue number or the name of an Attempt folder that workspace already matched
-
+			if _, err := fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", id, t.event, t.data); err != nil {
 				return
 			}
 			if rc.Flush() != nil {

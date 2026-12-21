@@ -5,27 +5,9 @@ import (
 	"encoding/json"
 	"os"
 
+	"github.com/godoylucase/software-factory-poc/factory/claudecli"
 	"github.com/godoylucase/software-factory-poc/factory/driver"
 )
-
-// metricsEvent is an event of the transcript of an Attempt, from `claude -p
-// --output-format stream-json --verbose`, with the fields its metrics read.
-type metricsEvent struct {
-	Type string `json:"type"`
-	// ParentToolUseID is the tool that launched the subagent that wrote the
-	// event; nil or empty in the main thread.
-	ParentToolUseID *string `json:"parent_tool_use_id"`
-	// NumTurns are the turns of the invocation, in its result event.
-	NumTurns *int `json:"num_turns"`
-	Message  *struct {
-		ID    string `json:"id"`
-		Usage *struct {
-			InputTokens              int `json:"input_tokens"`
-			CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
-			CacheReadInputTokens     int `json:"cache_read_input_tokens"`
-		} `json:"usage"`
-	} `json:"message"`
-}
 
 // liveMetrics are the metrics of a running Attempt that its transcript gives
 // before its tokens.json exists.
@@ -57,14 +39,14 @@ func readLiveMetrics(path string) (liveMetrics, bool) {
 			// A line still being written waits for the next read.
 			break
 		}
-		var e metricsEvent
+		var e streamEvent
 		if json.Unmarshal(line, &e) != nil {
 			continue
 		}
-		if e.Type == "user" && (e.ParentToolUseID == nil || *e.ParentToolUseID == "") {
+		if e.Type == claudecli.EventUser && e.mainThread() {
 			users++
 		}
-		if e.Type != "assistant" || e.Message == nil || e.Message.Usage == nil {
+		if e.Type != claudecli.EventAssistant || e.Message == nil || e.Message.Usage == nil {
 			continue
 		}
 		// A message without id cannot be told from another: each counts.
@@ -90,8 +72,8 @@ func readLiveMetrics(path string) (liveMetrics, bool) {
 // file. It is false if the file cannot be read or no result event has them.
 func resultTurns(path string) (int, bool) {
 	return lastLine(path, func(b []byte) (int, bool) {
-		var e metricsEvent
-		if json.Unmarshal(b, &e) != nil || e.Type != "result" || e.NumTurns == nil {
+		var e streamEvent
+		if json.Unmarshal(b, &e) != nil || e.Type != claudecli.EventResult || e.NumTurns == nil {
 			return 0, false
 		}
 		return *e.NumTurns, true

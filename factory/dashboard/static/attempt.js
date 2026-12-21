@@ -1,11 +1,11 @@
 // The page of an Attempt: its tabs, and the transcript, which it reads from
 // the data-src of "transcript" in pieces from an offset and adds at its end.
-// It reads what is new when the Dashboard says the transcript changed, with
-// a Server-Sent Event of the data-events of "transcript", and once on every
-// connection, the first one and each one the browser makes again after it
-// lost the Dashboard, so it completes itself while the Attempt runs. The
-// answer says in X-Transcript-Next where the next read starts. The switch "show-thinking" shows the thinking of the model, hidden
-// at first.
+// It reads what is new when the Dashboard says the transcript changed: it
+// listens to the Server-Sent Events of the data-events of "transcript" with
+// events.js, which the page loads before it, so the transcript completes
+// itself while the Attempt runs. The answer says in X-Transcript-Next where
+// the next read starts. The switch "show-thinking" shows the thinking of the
+// model, hidden at first.
 // Without a build step: plain JavaScript that the browser runs as is.
 (() => {
   const tabs = [...document.querySelectorAll("nav.tabs button[data-tab]")];
@@ -39,18 +39,8 @@
   };
 
   let from = 0;
-  // One read at a time: an event that comes while one goes on asks for one
-  // more read after it, which may not have seen the change.
-  let reading = false;
-  let again = false;
   const read = async () => {
-    if (reading) {
-      again = true;
-      return;
-    }
-    reading = true;
     try {
-      again = false;
       // Piece after piece until there is nothing new: the page answers
       // between them.
       for (;;) {
@@ -70,15 +60,11 @@
       }
     } catch {
       // The Dashboard stopped: the page keeps what it read.
-    } finally {
-      reading = false;
     }
-    if (again) read();
   };
-  read();
   if (box.dataset.events) {
-    const events = new EventSource(box.dataset.events);
-    events.addEventListener("open", read);
-    events.addEventListener("transcript", read);
+    window.dashboardEvents.listen(box.dataset.events, ["transcript"], read)();
+  } else {
+    read();
   }
 })();

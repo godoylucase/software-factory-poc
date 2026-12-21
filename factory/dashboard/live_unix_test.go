@@ -74,6 +74,39 @@ func TestHandler_ShowsTheTokensAndTheTurnsOfTheRunningAttemptFromItsTranscript(t
 	}
 }
 
+func TestHandler_LeavesTheTokensOfTheRunUnknownWhileAnAttemptRunsWithoutATranscript(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		// folder says that the running Attempt has its folder, still without
+		// events.jsonl.
+		folder bool
+	}{
+		"without its folder":       {},
+		"without its events.jsonl": {folder: true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			repo := newRepo(t)
+			writeLog(t, repo, 42, t0,
+				preflightOK,
+				ended("implementation", "implementer", 42, 1, 0, "failed", "gate"),
+				began("implementation", "implementer", 42, 1, 1),
+			)
+			holdLock(t, repo, 42)
+			writeAudit(t, repo, 42, inAttempt(t, implementation(1, 0), workspace.TokensFile), `{"uncached_input":1,"cache_write":5,"cache_read":10,"output":100}`)
+			if tt.folder {
+				writeAudit(t, repo, 42, inAttempt(t, implementation(1, 1), workspace.BriefFile), "# Brief")
+			}
+
+			_, body := get(t, newServer(t, repo), "/issues/42", nil)
+
+			require.Contains(t, timeline(t, body), "1 | implementation | Implementer | #42 | 1 | en curso | — | sin datos | sin datos | sin datos")
+			require.Equal(t, "sin datos / sin datos / sin datos / sin datos hasta ahora", runTotal(t, body)[1], "an Attempt that lacks a count leaves it unknown in the Run")
+		})
+	}
+}
+
 func TestHandler_ShowsTheTurnsOfAFinishedAttemptFromTheResultOfItsTranscript(t *testing.T) {
 	t.Parallel()
 	repo := newRepo(t)

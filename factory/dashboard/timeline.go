@@ -164,8 +164,8 @@ type attemptRow struct {
 	// tokens are the ones of its tokens.json, read once; nil if it is
 	// missing, cannot be read or is null.
 	tokens *driver.TokenCounts
-	// running says that it started and did not end while its Driver is
-	// alive.
+	// running says that it is in course: it started and did not end while its
+	// Driver is alive. The timeline decides it only here.
 	running bool
 	// live are the input tokens of its transcript while it runs without
 	// tokens.json; nil otherwise, or if the transcript cannot be read.
@@ -174,12 +174,17 @@ type attemptRow struct {
 	turns *int
 }
 
+// isRunning says whether r is in course while its Driver is alive or not: it
+// started and did not end.
+func (r *attemptRow) isRunning(alive bool) bool {
+	return alive && !r.hasEnd && !r.started.IsZero()
+}
+
 // readMetrics reads the tokens and the turns of r, an Attempt, once: its
 // tokens.json and, while it runs, its transcript, or the result event of its
 // transcript once it ended.
-func (r *attemptRow) readMetrics(alive bool) {
+func (r *attemptRow) readMetrics() {
 	r.tokens = readTokens(r.dir)
-	r.running = alive && !r.hasEnd && !r.started.IsZero()
 	if r.dir == "" {
 		return
 	}
@@ -262,8 +267,9 @@ func buildTimeline(attempts string, issue int, lines []logLine, summary *driver.
 
 	byResume := map[int][]*attemptRow{}
 	for _, r := range rows {
+		r.running = r.isRunning(alive)
 		if r.key.attempt != 0 {
-			r.readMetrics(alive)
+			r.readMetrics()
 		}
 		byResume[r.key.resume] = append(byResume[r.key.resume], r)
 	}
@@ -284,7 +290,7 @@ func buildTimeline(attempts string, issue int, lines []logLine, summary *driver.
 		slices.SortFunc(attempts, compareRows)
 		t.Resumes = append(t.Resumes, TimelineResume{
 			Number: n,
-			Steps:  withOperations(steps(attempts, summary, alive), opsByResume[n], alive),
+			Steps:  withOperations(steps(attempts, summary), opsByResume[n], alive),
 		})
 	}
 	return t
@@ -527,7 +533,7 @@ func roleRank(r string) int {
 
 // steps are the rows of a Resume: its Attempts in order, each one after the
 // pass between agents it receives, if any.
-func steps(attempts []*attemptRow, summary *driver.RunSummary, alive bool) []TimelineStep {
+func steps(attempts []*attemptRow, summary *driver.RunSummary) []TimelineStep {
 	byKey := make(map[attemptKey]*attemptRow, len(attempts))
 	for _, r := range attempts {
 		byKey[r.key] = r
@@ -541,7 +547,7 @@ func steps(attempts []*attemptRow, summary *driver.RunSummary, alive bool) []Tim
 		k := r.key
 		if k.attempt == 0 {
 			// A Gate outside an Attempt receives nothing from an agent.
-			out = append(out, TimelineStep{Attempt: timelineAttempt(r, alive), at: r.first})
+			out = append(out, TimelineStep{Attempt: timelineAttempt(r), at: r.first})
 			continue
 		}
 		var h *Handoff
@@ -570,7 +576,7 @@ func steps(attempts []*attemptRow, summary *driver.RunSummary, alive bool) []Tim
 		if h != nil {
 			out = append(out, TimelineStep{Handoff: h, at: r.first})
 		}
-		out = append(out, TimelineStep{Attempt: timelineAttempt(r, alive), at: r.first})
+		out = append(out, TimelineStep{Attempt: timelineAttempt(r), at: r.first})
 	}
 	return out
 }
@@ -740,7 +746,7 @@ func reportFindings(dir string) ([]Finding, bool) {
 }
 
 // timelineAttempt is r as the timeline shows it.
-func timelineAttempt(r *attemptRow, alive bool) *TimelineAttempt {
+func timelineAttempt(r *attemptRow) *TimelineAttempt {
 	a := &TimelineAttempt{
 		Stage:    r.key.stage,
 		Role:     roleTitle(r.key.role),
@@ -762,7 +768,7 @@ func timelineAttempt(r *attemptRow, alive bool) *TimelineAttempt {
 	switch {
 	case r.hasData:
 		a.Outcome = r.outcome
-	case alive && !r.started.IsZero():
+	case r.running:
 		a.Outcome = running
 	}
 	if r.hasEnd && !r.started.IsZero() {
@@ -822,9 +828,10 @@ func readTokens(dir string) *driver.TokenCounts {
 // one has them, and of the ones that run, followed by «hasta ahora». A
 // running Attempt without tokens.json adds the input of its transcript and
 // leaves the output unknown, as the stream does not report it whole until
-// the end. Otherwise, as an old folder may not have them, they are the sum of
-// the Run Summary. Either way, a count is unknown when some Attempt or Role
-// does not know it.
+// the end; without a transcript it can read, it leaves every count unknown,
+// as its row does. Otherwise, as an old folder may not have them, they are
+// the sum of the Run Summary. Either way, a count is unknown when some
+// Attempt or Role does not know it.
 func runTokens(rows map[attemptKey]*attemptRow, summary *driver.RunSummary) string {
 	sum := zeroTokens()
 	added, running := false, false
@@ -833,12 +840,14 @@ func runTokens(rows map[attemptKey]*attemptRow, summary *driver.RunSummary) stri
 			continue
 		}
 		switch t := r.shownTokens(); {
-		case r.running && t == nil:
-			// Nothing read yet: no input so far, and its output unknown.
-			sum.Output = nil
-			running, added = true, true
 		case r.running:
-			sum = sum.Add(*t)
+			// Without tokens.json nor a transcript it can read, every count
+			// is unknown.
+			var counts driver.TokenCounts
+			if t != nil {
+				counts = *t
+			}
+			sum = sum.Add(counts)
 			running, added = true, true
 		case t == nil:
 			return summaryTokens(summary)

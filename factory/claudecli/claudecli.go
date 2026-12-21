@@ -241,15 +241,20 @@ func (r *Runtime) Invoke(ctx context.Context, inv driver.Invocation) (driver.Res
 	return driver.Response{}, fmt.Errorf("claude (%s): se cortó el proceso: %w", inv.Role, ctx.Err())
 }
 
-// resultType is the type of the event that ends the output of
-// `claude -p --output-format stream-json`: the Report, the usage and the error.
-const resultType = "result"
-
-// assistantType is the type of the events of the model, and toolUseType the
-// type of a block of their content that uses a tool.
+// The types of the events of `claude -p --output-format stream-json`, the
+// lines the adapter writes in the transcript of an Attempt, and the type of a
+// block of their content that uses a tool. The Dashboard reads the transcript
+// with them.
 const (
-	assistantType = "assistant"
-	toolUseType   = "tool_use"
+	// EventResult ends the output: the Report, the usage, the turns and the
+	// error.
+	EventResult = "result"
+	// EventAssistant is an event of the model, one per block of its message.
+	EventAssistant = "assistant"
+	// EventUser is an event of the user: the results of the tools.
+	EventUser = "user"
+	// BlockToolUse is a block of an assistant event that uses a tool.
+	BlockToolUse = "tool_use"
 )
 
 // events is the stdout of `claude -p --output-format stream-json`: one event
@@ -262,7 +267,7 @@ type events struct {
 	transcript io.Writer
 	// partial is the start of a line that has not ended yet.
 	partial []byte
-	// result is the last line whose type is resultType; nil if none came.
+	// result is the last line whose type is EventResult; nil if none came.
 	result []byte
 	// report is the last structured output of a result event that has one;
 	// nil if none came. claude gives the role another turn when a background
@@ -313,14 +318,14 @@ func (e *events) line(line []byte) {
 	if json.Unmarshal(line, &ev) != nil {
 		return
 	}
-	if ev.Type == assistantType && ev.Message != nil {
+	if ev.Type == EventAssistant && ev.Message != nil {
 		for _, block := range ev.Message.Content {
-			if block.Type == toolUseType {
+			if block.Type == BlockToolUse {
 				e.tools[block.Name]++
 			}
 		}
 	}
-	if ev.Type != resultType {
+	if ev.Type != EventResult {
 		return
 	}
 	e.result = line

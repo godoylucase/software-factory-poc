@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/godoylucase/software-factory-poc/factory/claudecli"
 	"github.com/godoylucase/software-factory-poc/factory/workspace"
 )
 
@@ -224,12 +225,30 @@ type TranscriptEntry struct {
 }
 
 // streamEvent is an event of the transcript, from `claude -p --output-format
-// stream-json --verbose`, with the fields the page reads.
+// stream-json --verbose`, with the fields the Dashboard reads: the page of
+// the Attempt, its content, and the timeline, its metrics. Its types are the
+// ones of claudecli.
 type streamEvent struct {
-	Type    string `json:"type"`
-	Message *struct {
+	Type string `json:"type"`
+	// ParentToolUseID is the tool that launched the subagent that wrote the
+	// event; nil or empty in the main thread.
+	ParentToolUseID *string `json:"parent_tool_use_id"`
+	// NumTurns are the turns of the invocation, in its result event.
+	NumTurns *int `json:"num_turns"`
+	Message  *struct {
+		ID      string          `json:"id"`
 		Content json.RawMessage `json:"content"`
+		Usage   *struct {
+			InputTokens              int `json:"input_tokens"`
+			CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
+			CacheReadInputTokens     int `json:"cache_read_input_tokens"`
+		} `json:"usage"`
 	} `json:"message"`
+}
+
+// mainThread says that e is of the main thread, not of a subagent.
+func (e streamEvent) mainThread() bool {
+	return e.ParentToolUseID == nil || *e.ParentToolUseID == ""
 }
 
 // contentBlock is a block of the content of a message.
@@ -277,7 +296,7 @@ func readTranscript(path string, from int64) ([]TranscriptEntry, int64) {
 // indexes of the tools of entries by id, to put each result with its tool.
 func appendEvent(entries []TranscriptEntry, tools map[string]int, line []byte) []TranscriptEntry {
 	var e streamEvent
-	if json.Unmarshal(line, &e) != nil || e.Message == nil || (e.Type != "assistant" && e.Type != "user") {
+	if json.Unmarshal(line, &e) != nil || e.Message == nil || (e.Type != claudecli.EventAssistant && e.Type != claudecli.EventUser) {
 		return entries
 	}
 	var blocks []contentBlock
@@ -287,14 +306,14 @@ func appendEvent(entries []TranscriptEntry, tools map[string]int, line []byte) [
 	for _, b := range blocks {
 		switch b.Type {
 		case "text":
-			if e.Type == "assistant" && strings.TrimSpace(b.Text) != "" {
+			if e.Type == claudecli.EventAssistant && strings.TrimSpace(b.Text) != "" {
 				entries = append(entries, TranscriptEntry{Kind: "text", Text: b.Text})
 			}
 		case "thinking":
 			if strings.TrimSpace(b.Thinking) != "" {
 				entries = append(entries, TranscriptEntry{Kind: "thinking", Text: b.Thinking})
 			}
-		case "tool_use":
+		case claudecli.BlockToolUse:
 			tools[b.ID] = len(entries)
 			entries = append(entries, TranscriptEntry{Kind: "tool", Tool: b.Name, ToolID: b.ID, Hint: toolHint(b.Input), Input: indent(b.Input)})
 		case "tool_result":

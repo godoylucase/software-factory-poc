@@ -1,11 +1,10 @@
 // Rereads the section "runs" from its data-src (the list from "/runs", or the
 // detail of an issue) when the Dashboard says it changed: it listens to the
-// Server-Sent Events of its data-events, and rereads on every event and once
-// on every connection, the first one and each one the browser makes again
-// after it lost the Dashboard. The button "github-refresh" forces the query
-// to GitHub with a POST to its data-refresh-src (the list's is
-// "/github/refresh"), which answers the section too. A button "copy" copies
-// its data-copy, the command of the next step.
+// Server-Sent Events of its data-events with events.js, which the page loads
+// before it. The button "github-refresh" forces the query to GitHub with a
+// POST to its data-refresh-src (the list's is "/github/refresh"), which
+// answers the section too. A button "copy" copies its data-copy, the command
+// of the next step.
 // Without a build step: plain JavaScript that the browser runs as is.
 (() => {
   const list = document.getElementById("runs");
@@ -57,30 +56,8 @@
     last = last.then(() => load(path, method));
     return last;
   };
-  // One read at a time: an event that comes while one goes on asks for one
-  // more read after it, which may not have seen the change.
-  let reading = false;
-  let again = false;
-  const reread = async () => {
-    if (reading) {
-      again = true;
-      return;
-    }
-    reading = true;
-    try {
-      do {
-        again = false;
-        await query(src, "GET");
-      } while (again);
-    } finally {
-      reading = false;
-    }
-  };
   if (list.dataset.events) {
-    const events = new EventSource(list.dataset.events);
-    events.addEventListener("open", reread);
-    events.addEventListener("runs", reread);
-    events.addEventListener("detail", reread);
+    window.dashboardEvents.listen(list.dataset.events, ["runs", "detail"], () => query(src, "GET"));
   }
   const button = document.getElementById("github-refresh");
   if (!button) return;
