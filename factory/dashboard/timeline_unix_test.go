@@ -8,11 +8,13 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/godoylucase/software-factory-poc/factory/dashboard"
 	"github.com/godoylucase/software-factory-poc/factory/driver"
 	"github.com/godoylucase/software-factory-poc/factory/workspace"
 )
@@ -39,11 +41,11 @@ func runSummary(json string) string {
 }
 
 // timeline is what the detail page shows in the timeline, in order: one
-// string per Attempt, with its Resume and its cells, and one per pass between
-// agents, with its Resume and its arrow.
+// string per Attempt and per Operation, with its Resume and its cells, and
+// one per pass between agents, with its Resume and its arrow.
 func timeline(t *testing.T, body string) []string {
 	t.Helper()
-	rows := regexp.MustCompile(`(?s)<tr class="(attempt|handoff)" data-resume="(\d+)">(.*?)</tr>`)
+	rows := regexp.MustCompile(`(?s)<tr class="(attempt|handoff|operation)" data-resume="(\d+)">(.*?)</tr>`)
 	cell := regexp.MustCompile(`(?s)<td[^>]*>(.*?)</td>`)
 	summary := regexp.MustCompile(`(?s)<summary>(.*?)</summary>`)
 	tags := regexp.MustCompile(`<[^>]+>`)
@@ -91,7 +93,15 @@ const reviewerReport = `{"status":"done","summary":"dos cosas","findings":[
 // second one leaves the pull request ready.
 func twoResumes(t *testing.T, repo string) {
 	t.Helper()
-	writeLog(t, repo, 42, t0,
+	first, second := twoResumesLog()
+	writeLog(t, repo, 42, t0, slices.Concat(first, second)...)
+	twoResumesAudit(t, repo)
+}
+
+// twoResumesLog is the driver.log of twoResumes: the lines of its first start
+// and the ones of its second.
+func twoResumesLog() (first, second []line) {
+	first = []line{
 		preflightOK,
 		began("implementation", "implementer", 42, 1, 0),
 		ended("implementation", "implementer", 42, 1, 0, "failed", "gate"),
@@ -103,11 +113,19 @@ func twoResumes(t *testing.T, repo string) {
 		info("empieza el Gate", "stage", "review", "role", "implementer", "ticket", 42, "attempt", 1, "resume", 0),
 		ended("review", "implementer", 42, 1, 0, "failed", "timeout"),
 		stopped,
+	}
+	second = []line{
 		preflightOK,
 		began("pr", "pr_writer", 42, 1, 1),
 		ended("pr", "pr_writer", 42, 1, 1, "ok", ""),
 		prReady,
-	)
+	}
+	return first, second
+}
+
+// twoResumesAudit writes the folders of the Attempts of twoResumes.
+func twoResumesAudit(t *testing.T, repo string) {
+	t.Helper()
 	writeAudit(t, repo, 42, inAttempt(t, implementation(1, 0), workspace.TokensFile), `{"uncached_input":10,"cache_write":90,"cache_read":900,"output":200}`)
 	writeAudit(t, repo, 42, inAttempt(t, implementation(2, 0), workspace.TokensFile), `null`)
 	// The tokens.json of a previous Driver, with the whole input in input.
@@ -166,6 +184,130 @@ func TestHandler_ShowsTheAttemptsOfEveryResumeInOrder(t *testing.T) {
 	require.Contains(t, body, `Resume <span class="mono">1</span>`)
 	_, fragment := get(t, srv, "/issues/42/detail", nil)
 	require.Equal(t, timeline(t, body), timeline(t, fragment), "the fragment the page rereads shows the same")
+}
+
+func TestHandler_ShowsTheSameOfADriverLogWithTheTextOfAPreviousDriverAndJSON(t *testing.T) {
+	t.Parallel()
+	first, second := twoResumesLog()
+	text := newRepo(t)
+	twoResumes(t, text)
+	mixed := newRepo(t)
+	writeMixedLog(t, mixed, 42, t0, first, second)
+	twoResumesAudit(t, mixed)
+	sections := regexp.MustCompile(`(?s)<table class="tickets">.*?</table>|<pre class="log mono">.*?</pre>`)
+	shown := func(repo string) (string, []string, []string) {
+		t.Helper()
+		runs := dashboard.ReadRuns(t.Context(), repo)
+		require.Len(t, runs, 1)
+		_, body := get(t, newServer(t, repo), "/issues/42", nil)
+		return runs[0].Status.String(), timeline(t, body), sections.FindAllString(body, -1)
+	}
+
+	textStatus, textTimeline, textSections := shown(text)
+	mixedStatus, mixedTimeline, mixedSections := shown(mixed)
+
+	require.Equal(t, "PR listo", textStatus)
+	require.Equal(t, textStatus, mixedStatus)
+	require.Len(t, textTimeline, 8)
+	require.Equal(t, textTimeline, mixedTimeline)
+	require.Len(t, textSections, 2)
+	require.Equal(t, textSections, mixedSections)
+}
+
+// operationAttrs are the attributes of the lines of Operation op on ticket,
+// in stage (empty for none) in the Resume resume (-1 for none), with the keys
+// of the schema of the Driver.
+func operationAttrs(op driver.Operation, stage string, ticket, resume int) []any {
+	args := []any{driver.AttrOperation, string(op), driver.AttrTicket, ticket}
+	if stage != "" {
+		args = append(args, driver.AttrStage, stage)
+	}
+	if resume >= 0 {
+		args = append(args, driver.AttrResume, resume)
+	}
+	return args
+}
+
+// operationEnds is the end line of the Operation of attrs, with outcome and
+// cause (empty for none), which took ms.
+func operationEnds(attrs []any, outcome driver.Outcome, cause driver.FailureCause, ms int64) line {
+	args := append(slices.Clone(attrs), driver.AttrOutcome, string(outcome))
+	if cause != "" {
+		args = append(args, driver.AttrCause, string(cause))
+	}
+	return info(driver.MsgOperationEnds, append(args, driver.AttrDurationMS, ms)...)
+}
+
+// operationLines are the lines of an Operation on issue 42 that ended ok, as
+// operationAttrs, which took ms.
+func operationLines(op driver.Operation, stage string, resume int, ms int64) (starts, ends line) {
+	attrs := operationAttrs(op, stage, 42, resume)
+	return info(driver.MsgOperationStarts, attrs...), operationEnds(attrs, driver.OutcomeOK, "", ms)
+}
+
+func TestHandler_ShowsTheOperationsBetweenTheAttemptsWithTheirDuration(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	preflightStarts, preflightEnds := operationLines(driver.OpPreflight, "", -1, 2500)
+	worktreeStarts, worktreeEnds := operationLines(driver.OpCreateWorktree, "implementation", 0, 300)
+	pushStarts, pushEnds := operationLines(driver.OpPush, "implementation", 0, 61000)
+	pushAgain, _ := operationLines(driver.OpPush, "review", 1, 0)
+	failed := operationEnds(operationAttrs(driver.OpPush, "review", 42, 1), driver.LogOutcomeError, "", 1000)
+	mergeAttrs := operationAttrs(driver.OpMergeTicket, "integration", 11, 1)
+	conflicts := operationEnds(mergeAttrs, driver.OutcomeFailed, driver.CauseConflict, 200)
+	summaryStarts, summaryEnds := operationLines(driver.OpPublishRunSummary, "", 1, 400)
+	writeJSONLog(t, repo, 42, t0,
+		preflightStarts, preflightEnds, preflightOK,
+		worktreeStarts, worktreeEnds,
+		began("implementation", "implementer", 42, 1, 0),
+		ended("implementation", "implementer", 42, 1, 0, "ok", ""),
+		pushStarts, pushEnds,
+		stopped,
+		preflightStarts,
+		preflightEnds,
+		summaryStarts,
+		summaryEnds,
+		began("review", "reviewer", 42, 1, 1),
+		ended("review", "reviewer", 42, 1, 1, "ok", ""),
+		pushAgain, failed,
+		info(driver.MsgOperationStarts, mergeAttrs...), conflicts,
+		summaryStarts,
+	)
+
+	_, body := get(t, newServer(t, repo), "/issues/42", nil)
+
+	require.Equal(t, []string{
+		"0 | — | preflight | — | — | ok | — | 3s | —",
+		"0 | implementation | crear un worktree | #42 | — | ok | — | 0s | —",
+		"0 | implementation | Implementer | #42 | 1 | ok | — | 1s | sin datos",
+		"0 | implementation | push | #42 | — | ok | — | 1m 01s | —",
+		"1 | — | preflight | — | — | ok | — | 3s | —",
+		"1 | — | publicar el Run Summary | — | — | ok | — | 0s | —",
+		"1 | review | Reviewer | #42 | 1 | ok | — | 1s | sin datos",
+		"1 | review | push | #42 | — | error | — | 1s | —",
+		"1 | integration | merge del ticket | #11 | — | failed | conflict | 0s | —",
+		"1 | — | publicar el Run Summary | — | — | sin datos | — | sin datos | —",
+	}, timeline(t, body), "each Operation, in its Resume, between the Attempts in the order of the log")
+}
+
+func TestHandler_ShowsAnOperationWithoutItsEndAsRunningWhileTheRunIsAlive(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	pushStarts, _ := operationLines(driver.OpPush, "implementation", 0, 0)
+	writeJSONLog(t, repo, 42, t0,
+		preflightOK,
+		began("implementation", "implementer", 42, 1, 0),
+		ended("implementation", "implementer", 42, 1, 0, "ok", ""),
+		pushStarts,
+	)
+	holdLock(t, repo, 42)
+
+	_, body := get(t, newServer(t, repo), "/issues/42", nil)
+
+	require.Equal(t, []string{
+		"0 | implementation | Implementer | #42 | 1 | ok | — | 1s | sin datos",
+		"0 | implementation | push | #42 | — | en curso | — | sin datos | —",
+	}, timeline(t, body), "the push the Driver is doing")
 }
 
 func TestHandler_OpensThePassOfTheReviewerWithEveryFindingAndItsAxis(t *testing.T) {

@@ -160,7 +160,7 @@ func (r *run) advanceBreakdown(ctx context.Context) (PullRequest, error) {
 	if err != nil {
 		return PullRequest{}, err
 	}
-	pr, _, err := r.pr().sync(ctx, state)
+	pr, err := r.syncPR(ctx, first, state)
 	if err != nil {
 		return PullRequest{}, err
 	}
@@ -315,7 +315,7 @@ func (r *run) finishTicket(ctx context.Context, ts *tickets, done implemented) e
 	if err != nil {
 		return err
 	}
-	_, _, err = r.pr().sync(ctx, r.breakdownPRState(ts))
+	_, err = r.syncPR(ctx, StageIntegration, r.breakdownPRState(ts))
 	return err
 }
 
@@ -329,7 +329,7 @@ func (r *run) skipTicket(ctx context.Context, ts *tickets, number int) error {
 		return stageErr(StageImplementation, "no se pudieron leer las etiquetas del ticket #%d después de la pregunta: %v", number, err)
 	}
 	ts.setLabels(number, asked.Labels)
-	_, _, err = r.pr().sync(ctx, r.breakdownPRState(ts))
+	_, err = r.syncPR(ctx, StageImplementation, r.breakdownPRState(ts))
 	return err
 }
 

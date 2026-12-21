@@ -105,17 +105,32 @@ func TestWorktrees_TheCleanupOfThePreflightLeavesNoWorktree(t *testing.T) {
 	mainHead := strings.TrimSpace(runGit(t, repo.dir, "rev-parse", "main"))
 	w := driver.NewWorktrees(repo.dir, 42)
 
-	path, cleanup, err := w.Preflight(t.Context(), "main")
+	path, err := w.Preflight(t.Context(), "main")
 	require.NoError(t, err)
 	require.Equal(t, layout(repo.dir).PreflightWorktree(), path)
 	require.Equal(t, "HEAD", strings.TrimSpace(runGit(t, path, "rev-parse", "--abbrev-ref", "HEAD")), "detached")
 	require.Equal(t, mainHead, strings.TrimSpace(runGit(t, path, "rev-parse", "HEAD")), "on the base")
 	require.Len(t, worktrees(t, repo.dir), 2)
-	cleanup()
+	require.NoError(t, w.RemovePreflight(t.Context()))
 
 	require.NoDirExists(t, path)
 	require.Len(t, worktrees(t, repo.dir), 1, "git keeps no record of the worktree")
 	require.Equal(t, []string{"main"}, branches(t, repo.dir), "creates no branch")
+}
+
+func TestWorktrees_TheCleanupOfThePreflightSaysWhyItCouldNotRemoveTheWorktree(t *testing.T) {
+	t.Parallel()
+	repo := newTestRepo(t)
+	w := driver.NewWorktrees(repo.dir, 42)
+	path, err := w.Preflight(t.Context(), "main")
+	require.NoError(t, err)
+	// A folder of the worktree whose entries cannot be removed.
+	blockRemoval(t, filepath.Join(path, "stuck"))
+
+	err = w.RemovePreflight(t.Context())
+
+	require.Error(t, err)
+	require.DirExists(t, path)
 }
 
 // blockRemoval leaves at path a folder that is not a worktree and that
@@ -166,7 +181,7 @@ func TestWorktrees_TheErrorOfThePreflightSaysTheBaseItCouldNotCreateTheWorktreeO
 	repo := newTestRepo(t)
 	w := driver.NewWorktrees(repo.dir, 42)
 
-	_, _, err := w.Preflight(t.Context(), "origin/no-such-branch")
+	_, err := w.Preflight(t.Context(), "origin/no-such-branch")
 
 	require.Error(t, err)
 	require.EqualError(t, driver.PreflightWorktreeErr("origin/no-such-branch", err),
@@ -180,7 +195,7 @@ func TestWorktrees_TheErrorOfThePreflightSaysTheWorktreeItCouldNotClean(t *testi
 	path := layout(repo.dir).PreflightWorktree()
 	blockRemoval(t, path)
 
-	_, _, err := w.Preflight(t.Context(), "main")
+	_, err := w.Preflight(t.Context(), "main")
 
 	require.Error(t, err)
 	require.EqualError(t, driver.PreflightWorktreeErr("main", err),

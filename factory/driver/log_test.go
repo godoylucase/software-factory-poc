@@ -2,10 +2,13 @@ package driver_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -17,12 +20,78 @@ func driverLogPath(env *preflightEnv) string {
 	return layout(env.repo.dir).Log()
 }
 
-// driverLog returns the content of the log of the Driver for the issue of env.
-func driverLog(t *testing.T, env *preflightEnv) string {
+// driverLogFile returns driver.log of the issue of env as the Driver wrote it.
+func driverLogFile(t *testing.T, env *preflightEnv) string {
 	t.Helper()
 	data, err := os.ReadFile(driverLogPath(env))
 	require.NoError(t, err, "the Driver writes driver.log")
 	return string(data)
+}
+
+// driverLog returns driver.log of the issue of env in the text format of the
+// terminal, line by line, so the tests read its attributes as key=value.
+func driverLog(t *testing.T, env *preflightEnv) string {
+	t.Helper()
+	return asText(t, driverLogFile(t, env))
+}
+
+// driverLines returns the lines of driver.log of the issue of env as the
+// decoder of the Driver reads them.
+func driverLines(t *testing.T, env *preflightEnv) []driver.LogLine {
+	t.Helper()
+	var lines []driver.LogLine
+	for raw := range strings.Lines(driverLogFile(t, env)) {
+		l, ok := driver.ParseLogLine(raw)
+		require.True(t, ok, "the decoder reads %s", raw)
+		lines = append(lines, l)
+	}
+	return lines
+}
+
+// asText writes log, lines of JSON objects, in the text format of log/slog,
+// with the attributes in their order. It fails on a line that is not a JSON
+// object.
+func asText(t *testing.T, log string) string {
+	t.Helper()
+	var b strings.Builder
+	h := slog.NewTextHandler(&b, nil)
+	for line := range strings.Lines(log) {
+		dec := json.NewDecoder(strings.NewReader(line))
+		dec.UseNumber()
+		open, err := dec.Token()
+		require.NoError(t, err, "a line of driver.log is JSON: %s", line)
+		require.Equal(t, json.Delim('{'), open, "a line of driver.log is a JSON object: %s", line)
+		var (
+			when  time.Time
+			level slog.Level
+			msg   string
+			attrs []slog.Attr
+		)
+		for dec.More() {
+			token, err := dec.Token()
+			require.NoError(t, err)
+			key, ok := token.(string)
+			require.True(t, ok, "a key of %s", line)
+			var v any
+			require.NoError(t, dec.Decode(&v))
+			s, _ := v.(string)
+			switch key {
+			case slog.TimeKey:
+				when, err = time.Parse(time.RFC3339Nano, s)
+				require.NoError(t, err)
+			case slog.LevelKey:
+				require.NoError(t, level.UnmarshalText([]byte(s)))
+			case slog.MessageKey:
+				msg = s
+			default:
+				attrs = append(attrs, slog.Any(key, v))
+			}
+		}
+		r := slog.NewRecord(when, level, msg, 0)
+		r.AddAttrs(attrs...)
+		require.NoError(t, h.Handle(t.Context(), r))
+	}
+	return b.String()
 }
 
 // logLine returns the only line of log that contains every one of parts.
@@ -54,12 +123,19 @@ func TestRun_LogsToTheTerminalAndToDriverLogWithTimeAndLevel(t *testing.T) {
 
 	require.NoError(t, err)
 	pr := runPullRequest(t, env)
-	for name, log := range map[string]string{"terminal": env.out.String(), "driver.log": driverLog(t, env)} {
-		line := logLine(t, log, "preflight del issue #42 en verde")
-		require.Contains(t, line, "time=", "%s: the line has its time", name)
-		require.Contains(t, line, "level=INFO", "%s: the line has its level", name)
-		require.Contains(t, logLine(t, log, pr.URL), "level=INFO", name)
-	}
+	terminal := env.out.String()
+	line := logLine(t, terminal, "preflight del issue #42 en verde")
+	require.Contains(t, line, "time=", "the line has its time")
+	require.Contains(t, line, "level=INFO", "the line has its level")
+	require.Contains(t, logLine(t, terminal, pr.URL), "level=INFO")
+	require.NotContains(t, terminal, `{"time"`, "the terminal stays in text")
+
+	file := logLine(t, driverLogFile(t, env), "preflight del issue #42 en verde")
+	var fields map[string]any
+	require.NoError(t, json.Unmarshal([]byte(file), &fields), "driver.log is JSON: %s", file)
+	require.NotEmpty(t, fields["time"], "the line has its time")
+	require.Equal(t, "INFO", fields["level"], "the line has its level")
+	require.Equal(t, line, asText(t, file), "the same line as the terminal")
 }
 
 func TestRun_LogsTheStartAndTheEndOfEachAttempt(t *testing.T) {

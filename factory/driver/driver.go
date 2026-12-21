@@ -97,7 +97,9 @@ func Run(ctx context.Context, opts Options) error {
 
 // runIssue is Run on log.
 func runIssue(ctx context.Context, opts Options, log *runLog) error {
-	st, err := preflight(ctx, opts, log)
+	st, err := operationValue(ctx, log.Logger, OpPreflight, issueAttrs(opts.Issue), func() (runSetup, error) {
+		return preflight(ctx, opts, log)
+	})
 	if err != nil {
 		return err
 	}
@@ -145,7 +147,7 @@ func (r *run) advance(ctx context.Context, done progress) (PullRequest, error) {
 	}
 	var pr PullRequest
 	if done.implemented || done.reviewed {
-		pr, _, err = r.pr().sync(ctx, r.directPRState(true))
+		pr, err = r.syncPR(ctx, first, r.directPRState(true))
 	} else {
 		pr, worktree, err = r.implement(ctx, worktree)
 	}

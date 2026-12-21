@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -40,15 +41,35 @@ var (
 )
 
 // writeLog writes lines as the driver.log of issue in the checkout, with the
-// text format of the Driver, one second apart from start.
+// text format of a previous Driver, one second apart from start.
 func writeLog(t *testing.T, checkout string, issue int, start time.Time, lines ...line) {
 	t.Helper()
+	writeMixedLog(t, checkout, issue, start, lines, nil)
+}
+
+// writeJSONLog writes lines as the driver.log of issue in the checkout, in
+// JSON as the Driver writes it, one second apart from start.
+func writeJSONLog(t *testing.T, checkout string, issue int, start time.Time, lines ...line) {
+	t.Helper()
+	writeMixedLog(t, checkout, issue, start, nil, lines)
+}
+
+// writeMixedLog writes as the driver.log of issue in the checkout the lines
+// text, with the text format of a previous Driver, and then the lines json,
+// in JSON, as a log that a Resume of a newer Driver appended to: one second
+// apart from start.
+func writeMixedLog(t *testing.T, checkout string, issue int, start time.Time, text, json []line) {
+	t.Helper()
 	var b bytes.Buffer
-	logger := slog.New(slog.NewTextHandler(&b, nil))
-	for i, l := range lines {
+	textHandler, jsonHandler := slog.NewTextHandler(&b, nil), slog.NewJSONHandler(&b, nil)
+	for i, l := range slices.Concat(text, json) {
 		r := slog.NewRecord(start.Add(time.Duration(i)*time.Second), l.level, l.msg, 0)
 		r.Add(l.args...)
-		require.NoError(t, logger.Handler().Handle(context.Background(), r))
+		var h slog.Handler = jsonHandler
+		if i < len(text) {
+			h = textHandler
+		}
+		require.NoError(t, h.Handle(context.Background(), r))
 	}
 	writeAudit(t, checkout, issue, workspace.LogFile, b.String())
 }

@@ -427,7 +427,7 @@ func (s *summary) attemptEnded(a RunAttempt) {
 			rs.Blocked++
 		case OutcomeOpenQuestion:
 			rs.OpenQuestions++
-		case OutcomeOK, OutcomeFailed:
+		case OutcomeOK, OutcomeFailed, LogOutcomeError:
 		}
 	})
 }
@@ -520,16 +520,20 @@ func (s *summary) exited(err error) {
 	})
 }
 
-// publish creates or updates the Run Summary comment of the issue. The
+// publish creates or updates the Run Summary comment of the issue, as the
+// Operation of the issue in the Resume of this start, outside a Stage. The
 // measurement is never a Gate: if it cannot publish, it warns on the log and
 // the Run goes on.
 func (s *summary) publish(ctx context.Context) {
 	s.mu.Lock()
-	issue := s.s.Issue
+	issue, resume := s.s.Issue, s.s.Resumes
 	body, err := s.s.render()
 	s.mu.Unlock()
 	if err == nil {
-		err = s.github.UpsertComment(ctx, issue, SummaryMarker, body)
+		attrs := []any{slog.Int(AttrTicket, issue), slog.Int(AttrResume, resume)}
+		err = operation(ctx, s.log, OpPublishRunSummary, attrs, func() error {
+			return s.github.UpsertComment(ctx, issue, SummaryMarker, body)
+		})
 	}
 	if err != nil {
 		s.log.WarnContext(ctx, fmt.Sprintf("no se pudo publicar el Run Summary en el issue #%d (%v); el Run sigue", issue, err))

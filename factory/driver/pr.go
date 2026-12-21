@@ -41,7 +41,10 @@ func (r *run) finishPullRequest(ctx context.Context, worktree string, pr PullReq
 	if err != nil {
 		return stageErr(StagePR, "%v", err)
 	}
-	if err := r.pr().finish(ctx, pr, state, report, gate); err != nil {
+	err = r.operation(ctx, OpSyncPR, StagePR, 0, func() error {
+		return r.pr().finish(ctx, pr, state, report, gate)
+	})
+	if err != nil {
 		return err
 	}
 	if gate != nil {
@@ -50,7 +53,10 @@ func (r *run) finishPullRequest(ctx context.Context, worktree string, pr PullReq
 			fmt.Sprintf("el PR %s queda en draft y el worktree %s para auditar; arreglá la rama y volvé a correr `make factory ISSUE=%d`",
 				pr.URL, worktree, r.issue.Number)))
 	}
-	if err := r.worktrees.RemoveRun(ctx); err != nil {
+	err = r.operation(ctx, OpRemoveWorktree, StagePR, 0, func() error {
+		return r.worktrees.RemoveRun(ctx)
+	})
+	if err != nil {
 		return stageErr(StagePR, "el PR %s quedó listo, pero no se pudo borrar el worktree %s: %v", pr.URL, worktree, err)
 	}
 	return nil
