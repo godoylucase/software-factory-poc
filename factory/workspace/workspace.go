@@ -8,6 +8,7 @@
 // has no state. What it names is audit: the Driver never reads it to decide.
 //
 //	.factory/
+//	├── stats/                               # the cache of make factory-stats
 //	└── issue-<n>/
 //	    ├── driver.log, driver.lock, tickets.json
 //	    ├── preflight/<k>/                   # the Gate of each preflight
@@ -67,9 +68,19 @@ const (
 	rolePRWriter        = "pr_writer"
 )
 
+// statsDir is the folder of Root with the cache of make factory-stats.
+const statsDir = "stats"
+
 // Root is the folder of the audit of every Run in checkout.
 func Root(checkout string) string {
 	return filepath.Join(checkout, factoryDir)
+}
+
+// StatsDir is the folder of the cache of make factory-stats in checkout. It
+// can be deleted at any time: the next measurement builds it again from
+// GitHub.
+func StatsDir(checkout string) string {
+	return filepath.Join(Root(checkout), statsDir)
 }
 
 // Issue is what the Run of an issue leaves in a checkout.

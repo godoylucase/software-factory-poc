@@ -11,21 +11,21 @@ import (
 func TestClient_CommentsWithMarker(t *testing.T) {
 	t.Parallel()
 	f := newFakeGH(t)
-	f.respond(t, 1, `{"issue_url":"https://api.github.com/repos/owner/repo/issues/12","body":"<!-- m -->\nel summary"}
-{"issue_url":"https://api.github.com/repos/owner/repo/issues/13","body":"otro comentario"}
+	f.respond(t, 1, `{"id":3001,"issue_url":"https://api.github.com/repos/owner/repo/issues/12","body":"<!-- m -->\nel summary","updated_at":"2026-12-01T10:00:00Z"}
+{"id":3002,"issue_url":"https://api.github.com/repos/owner/repo/issues/13","body":"otro comentario","updated_at":"2026-12-01T11:00:00Z"}
 
-{"issue_url":"https://api.github.com/repos/owner/repo/issues/7","body":"antes <!-- m --> después"}
+{"id":3003,"issue_url":"https://api.github.com/repos/owner/repo/issues/7","body":"antes <!-- m --> después","updated_at":"2026-12-02T09:30:00Z"}
 `)
 
 	comments, err := newClient(f).CommentsWithMarker(t.Context(), "<!-- m -->")
 
 	require.NoError(t, err)
 	require.Equal(t, []stats.Comment{
-		{Issue: 12, Body: "<!-- m -->\nel summary"},
-		{Issue: 7, Body: "antes <!-- m --> después"},
+		{ID: 3001, Issue: 12, Body: "<!-- m -->\nel summary", UpdatedAt: "2026-12-01T10:00:00Z"},
+		{ID: 3003, Issue: 7, Body: "antes <!-- m --> después", UpdatedAt: "2026-12-02T09:30:00Z"},
 	}, comments)
 	require.Equal(t, []ghCall{{args: []string{
-		"api", "--paginate", "repos/" + repo + "/issues/comments?per_page=100", "--jq", ".[] | {issue_url, body}",
+		"api", "--paginate", "repos/" + repo + "/issues/comments?per_page=100", "--jq", ".[] | {id, issue_url, body, updated_at}",
 	}}}, f.calls(t))
 }
 

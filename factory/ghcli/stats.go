@@ -18,7 +18,7 @@ var _ stats.GitHub = (*Client)(nil)
 // issues of the repository with the API, a hundred per page.
 func (c *Client) CommentsWithMarker(ctx context.Context, marker string) ([]stats.Comment, error) {
 	out, err := c.run(ctx, "", "api", "--paginate", fmt.Sprintf("repos/%s/issues/comments?per_page=100", c.repo),
-		"--jq", ".[] | {issue_url, body}")
+		"--jq", ".[] | {id, issue_url, body, updated_at}")
 	if err != nil {
 		return nil, err
 	}
@@ -30,8 +30,10 @@ func (c *Client) CommentsWithMarker(ctx context.Context, marker string) ([]stats
 			continue
 		}
 		var raw struct {
-			IssueURL string `json:"issue_url"`
-			Body     string `json:"body"`
+			ID        int64  `json:"id"`
+			IssueURL  string `json:"issue_url"`
+			Body      string `json:"body"`
+			UpdatedAt string `json:"updated_at"`
 		}
 		if err := json.Unmarshal(scanner.Bytes(), &raw); err != nil {
 			return nil, fmt.Errorf("gh api comments del repo: salida ilegible: %w", err)
@@ -43,7 +45,7 @@ func (c *Client) CommentsWithMarker(ctx context.Context, marker string) ([]stats
 		if err != nil {
 			return nil, fmt.Errorf("gh api comments del repo: salida ilegible: el issue de %q no es un número", raw.IssueURL)
 		}
-		comments = append(comments, stats.Comment{Issue: number, Body: raw.Body})
+		comments = append(comments, stats.Comment{ID: raw.ID, Issue: number, Body: raw.Body, UpdatedAt: raw.UpdatedAt})
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("gh api comments del repo: %w", err)

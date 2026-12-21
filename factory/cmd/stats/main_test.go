@@ -12,6 +12,7 @@ import (
 
 	"github.com/godoylucase/software-factory-poc/factory/driver"
 	"github.com/godoylucase/software-factory-poc/factory/stats"
+	"github.com/godoylucase/software-factory-poc/factory/workspace"
 )
 
 // validConfig is a factory.json the Driver accepts, for acme/app.
@@ -77,6 +78,50 @@ func TestRun_PrintsTheMeasurement(t *testing.T) {
 	require.Equal(t, 0, code, stderr.String())
 	require.Equal(t, "acme/app", built.Repo)
 	require.Contains(t, stdout.String(), "Autonomous Runs: 1 de 1 Runs terminados (100%).")
+}
+
+// cachedGitHub is startedGitHub with the id and the updated_at of its
+// comment, so the cache can keep its Run.
+type cachedGitHub struct{ startedGitHub }
+
+func (g cachedGitHub) CommentsWithMarker(ctx context.Context, marker string) ([]stats.Comment, error) {
+	comments, err := g.startedGitHub.CommentsWithMarker(ctx, marker)
+	for i := range comments {
+		comments[i].ID = int64(100 + i)
+		comments[i].UpdatedAt = "2026-12-01T10:00:00Z"
+	}
+	return comments, err
+}
+
+func TestRun_KeepsTheCacheInTheFactoryFolderOfTheCheckout(t *testing.T) {
+	t.Parallel()
+	checkout := t.TempDir()
+	var stdout, stderr bytes.Buffer
+
+	code := run(t.Context(), []string{"-config", writeConfig(t), "-dir", checkout}, &stdout, &stderr,
+		func(driver.GitHubConfig) stats.GitHub {
+			return cachedGitHub{startedGitHub{startedAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)}}
+		})
+
+	require.Equal(t, 0, code, stderr.String())
+	require.FileExists(t, filepath.Join(workspace.StatsDir(checkout), stats.CacheFile))
+}
+
+func TestRun_WarnsInStderrWhenTheCacheCannotBeWritten(t *testing.T) {
+	t.Parallel()
+	checkout := t.TempDir()
+	// .factory is a file, so the folder of the cache cannot be created.
+	require.NoError(t, os.WriteFile(filepath.Join(checkout, ".factory"), nil, 0o600))
+	var stdout, stderr bytes.Buffer
+
+	code := run(t.Context(), []string{"-config", writeConfig(t), "-dir", checkout}, &stdout, &stderr,
+		func(driver.GitHubConfig) stats.GitHub {
+			return cachedGitHub{startedGitHub{startedAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)}}
+		})
+
+	require.Equal(t, 0, code)
+	require.Contains(t, stdout.String(), "Autonomous Runs: 1 de 1 Runs terminados (100%).")
+	require.Contains(t, stderr.String(), "factory-stats: no se pudo guardar la caché")
 }
 
 func TestRun_SinceLeavesOutTheRunsThatStartedBefore(t *testing.T) {

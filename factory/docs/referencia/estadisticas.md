@@ -7,7 +7,7 @@ make factory-stats
 make factory-stats SINCE=2026-12-08
 ```
 
-Junta los números de varios **Runs**, que el **Dashboard** muestra de a uno: qué parte de los **Runs** terminados fueron **Autonomous Runs**, qué **Interventions** necesitaron los otros, cuántos tokens cuesta cada PR mergeado y cuánto se esperó al HumanEngineer. Es un programa aparte del **Driver** ([`cmd/stats`](../../cmd/stats)) que corre desde el código fuente con `go run`; como los otros targets de [`factory.mk`](../../factory.mk), necesita Go y, si falta, lo dice. Lee GitHub con `gh`, en el repo de `factory.json`, y git del checkout desde el que corre, y no escribe en ningún lado: ni en GitHub, ni en las ramas o refs de git, ni en `.factory/`. Las **Interventions** se calculan cada vez que se corre. No forma parte de `make check`.
+Junta los números de varios **Runs**, que el **Dashboard** muestra de a uno: qué parte de los **Runs** terminados fueron **Autonomous Runs**, qué **Interventions** necesitaron los otros, cuántos tokens cuesta cada PR mergeado y cuánto se esperó al HumanEngineer. Es un programa aparte del **Driver** ([`cmd/stats`](../../cmd/stats)) que corre desde el código fuente con `go run`; como los otros targets de [`factory.mk`](../../factory.mk), necesita Go y, si falta, lo dice. Lee GitHub con `gh`, en el repo de `factory.json`, y git del checkout desde el que corre. No escribe ni en GitHub ni en las ramas o refs de git: su única escritura es su [caché](#caché), en `.factory/stats/`. No forma parte de `make check`.
 
 Un **Run** es un issue con un comentario que lleva el marcador del [**Run Summary**](auditoria.md#run-summary) (`<!-- factory:run-summary -->`); si tiene más de uno, vale el primero. Su PR es el de la rama del **Run** (`factory/issue-<n>`), en cualquier estado y contra cualquier base; si hay varios, el más reciente. Cada **Run** queda en uno de tres estados:
 
@@ -42,3 +42,13 @@ Imprime, en este orden:
 Con `SINCE=<AAAA-MM-DD>` entran solo los **Runs** que empezaron ese día o después, en UTC como el `started_at` del **Run Summary**, así el resultado no depende de la zona horaria de la máquina; sin `SINCE` entran todos. Un **Run Summary** ilegible no dice cuándo empezó, así que entra siempre, como sin datos. Un `SINCE` con otro formato frena con el mensaje de uso, sin consultar GitHub.
 
 La medición nunca frena por un **Run**: un **Run Summary** ilegible, un PR, sus commits o un issue que no se pueden leer, o un merge que no se puede rehacer, suman un aviso y el comando sigue con el resto. Solo falla si no puede listar los comentarios del repo.
+
+## Caché
+
+Casi todo el tiempo del comando es esperar a `gh`, y lo que crece con cada **Run** es lo que se pide por cada uno: su PR, su issue y los commits del PR. Por eso guarda en `.factory/stats/cache.json`, del checkout desde el que corre, lo que leyó de GitHub y de git para cada **Run** con el PR mergeado, que ya no cambia: el número del PR y sus commits propios. La clave es el id y el `updated_at` de su comentario de **Run Summary**; lo demás (las **Interventions** de los **Resumes**, el costo y la espera) sale del **Run Summary** en cada corrida.
+
+- **Lo que puede cambiar se mide siempre.** Un **Run** en curso, sin datos, cerrado sin mergear o con el issue cerrado sin PR se vuelve a medir en cada corrida; cuando su PR se mergea, la corrida siguiente lo guarda.
+- **Un Run Summary actualizado se vuelve a medir.** Si el `updated_at` de su comentario cambió, el **Run** se mide de nuevo desde GitHub.
+- **Una medición con avisos no se guarda**, como la de un merge sin verificar: se repite en cada corrida.
+- **Borrarla no cambia ningún número.** La corrida siguiente la reconstruye desde GitHub. `SINCE` filtra igual con caché que sin ella.
+- **Una caché que no sirve no frena.** Si está rota, es de otra versión de formato o no se puede leer o escribir, el comando mide todo desde GitHub, con la misma salida que sin caché, y avisa en stderr.
