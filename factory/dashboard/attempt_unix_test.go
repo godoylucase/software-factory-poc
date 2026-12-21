@@ -337,6 +337,8 @@ func TestHandler_AttemptShowsItsBriefReportGateAndTranscript(t *testing.T) {
 	require.Contains(t, tab(t, page, "gate"), "go test ./...\nok")
 	require.NotContains(t, tab(t, page, "transcript"), unknownText)
 	require.Contains(t, tab(t, page, "transcript"), `data-src="`+attemptPath+`/transcript?worktree=`+url.QueryEscape(repo)+`"`)
+	require.Contains(t, tab(t, page, "transcript"), `data-events="`+attemptPath+`/events?worktree=`+url.QueryEscape(repo)+`"`, "the transcript listens for its events")
+	require.Regexp(t, `(?s)<script src="/static/events.js" defer></script>\s*<script src="/static/attempt.js" defer></script>`, page, "events.js goes before the script that uses it")
 }
 
 // unknownText is what the page shows for what it cannot read.

@@ -63,6 +63,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		Handler:           h,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	// The streams of events of the pages never end on their own: closing the
+	// Handler ends them, so the shutdown does not wait for them.
+	srv.RegisterOnShutdown(h.Close)
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)

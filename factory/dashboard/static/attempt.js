@@ -1,9 +1,11 @@
 // The page of an Attempt: its tabs, and the transcript, which it reads from
-// the data-src of "transcript" in pieces from an offset and adds at its end,
-// every data-refresh-ms milliseconds, so it completes itself while the
-// Attempt runs. The answer says in X-Transcript-Next where the next read
-// starts. The switch "show-thinking" shows the thinking of the model, hidden
-// at first.
+// the data-src of "transcript" in pieces from an offset and adds at its end.
+// It reads what is new when the Dashboard says the transcript changed: it
+// listens to the Server-Sent Events of the data-events of "transcript" with
+// events.js, which the page loads before it, so the transcript completes
+// itself while the Attempt runs. The answer says in X-Transcript-Next where
+// the next read starts. The switch "show-thinking" shows the thinking of the
+// model, hidden at first.
 // Without a build step: plain JavaScript that the browser runs as is.
 (() => {
   const tabs = [...document.querySelectorAll("nav.tabs button[data-tab]")];
@@ -37,10 +39,7 @@
   };
 
   let from = 0;
-  let reading = false;
   const read = async () => {
-    if (reading) return;
-    reading = true;
     try {
       // Piece after piece until there is nothing new: the page answers
       // between them.
@@ -61,10 +60,11 @@
       }
     } catch {
       // The Dashboard stopped: the page keeps what it read.
-    } finally {
-      reading = false;
     }
   };
-  read();
-  setInterval(read, Number(box.dataset.refreshMs) || 2000);
+  if (box.dataset.events) {
+    window.dashboardEvents.listen(box.dataset.events, ["transcript"], read)();
+  } else {
+    read();
+  }
 })();

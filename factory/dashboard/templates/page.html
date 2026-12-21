@@ -6,6 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>factory · Dashboard</title>
 <link rel="stylesheet" href="/static/dashboard.css">
+<script src="/static/events.js" defer></script>
 <script src="/static/dashboard.js" defer></script>
 </head>
 <body>
@@ -14,7 +15,7 @@
 <h1>Runs</h1>
 <p class="checkout">worktrees del repo de <code>{{.Checkout}}</code>
 <button type="button" id="github-refresh" class="refresh">Consultar GitHub</button></p>
-<section id="runs" data-refresh-ms="{{.RefreshMS}}" data-src="/runs" data-refresh-src="/github/refresh">
+<section id="runs" data-events="/events" data-src="/runs" data-refresh-src="/github/refresh">
 {{template "runs" .}}
 </section>
 </main>
@@ -30,6 +31,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>factory · #{{.Detail.Run.Issue}}</title>
 <link rel="stylesheet" href="/static/dashboard.css">
+<script src="/static/events.js" defer></script>
 <script src="/static/dashboard.js" defer></script>
 </head>
 <body>
@@ -39,7 +41,7 @@
 <h1>Issue <span class="mono">#{{.Detail.Run.Issue}}</span></h1>
 <p class="checkout"><button type="button" id="github-refresh" class="refresh">Consultar GitHub</button></p>
 {{- $query := "" -}}{{with .Detail.Run.Worktree}}{{$query = printf "?worktree=%s" (urlquery .)}}{{end}}
-<section id="runs" data-refresh-ms="{{.RefreshMS}}" data-src="/issues/{{.Detail.Run.Issue}}/detail{{$query}}" data-refresh-src="/issues/{{.Detail.Run.Issue}}/github/refresh{{$query}}">
+<section id="runs" data-events="/issues/{{.Detail.Run.Issue}}/events" data-src="/issues/{{.Detail.Run.Issue}}/detail{{$query}}" data-refresh-src="/issues/{{.Detail.Run.Issue}}/github/refresh{{$query}}">
 {{template "detail" .}}
 </section>
 </main>
@@ -108,13 +110,13 @@
 <h3 class="resume">Resume <span class="mono">{{.Number}}</span></h3>
 <table class="timeline">
 <thead>
-<tr><th>Stage</th><th>Role</th><th>ticket</th><th>Attempt</th><th>resultado</th><th>causa</th><th>tiempo</th><th>tokens (nuevos / escritura de cache / lectura de cache / salida)</th></tr>
+<tr><th>Stage</th><th>Role</th><th>ticket</th><th>Attempt</th><th>resultado</th><th>causa</th><th>tiempo</th><th>tokens (nuevos / escritura de cache / lectura de cache / salida)</th><th>turnos</th></tr>
 </thead>
 <tbody>
 {{- $resume := .Number}}
 {{range .Steps -}}
 {{with .Handoff -}}
-<tr class="handoff" data-resume="{{$resume}}"><td colspan="8"><details data-key="{{.Key}}"><summary>{{.From}} → {{.What}} → {{.To}}</summary>
+<tr class="handoff" data-resume="{{$resume}}"><td colspan="9"><details data-key="{{.Key}}"><summary>{{.From}} → {{.What}} → {{.To}}</summary>
 {{if .Findings}}<ol class="findings">
 {{range .Findings}}<li class="finding"><span class="axis mono">{{.Axis}}</span> <span class="where mono">{{.Where}}</span> <span class="what">{{.Summary}}</span></li>
 {{end}}</ol>{{else if .Report}}{{template "fields" .Report}}{{else if .ReportRaw}}<pre class="doc mono">{{.ReportRaw}}</pre>{{else if .Changes}}<ul class="changes">
@@ -123,10 +125,10 @@
 </details></td></tr>
 {{end -}}
 {{with .Attempt -}}
-<tr class="attempt" data-resume="{{$resume}}"><td class="mono">{{.Stage}}</td><td>{{with .Role}}{{.}}{{else}}—{{end}}</td><td class="mono">#{{.Ticket}}</td><td class="mono">{{if .Page}}<a href="{{.Page}}{{with $.Detail.Run.Worktree}}?worktree={{urlquery .}}{{end}}" title="{{if .Gate}}ver el log del Gate{{else}}ver el Brief, el Report, el Gate y el transcript{{end}}">{{if .Gate}}Gate{{else}}{{.Number}}{{end}}</a>{{else if .Gate}}Gate{{else}}{{.Number}}{{end}}</td><td class="mono">{{.Outcome}}</td><td class="mono">{{with .Cause}}{{.}}{{else}}—{{end}}</td><td class="mono">{{.Duration}}</td><td class="mono">{{with .Tokens}}{{.}}{{else}}—{{end}}</td></tr>
+<tr class="attempt" data-resume="{{$resume}}"><td class="mono">{{.Stage}}</td><td>{{with .Role}}{{.}}{{else}}—{{end}}</td><td class="mono">#{{.Ticket}}</td><td class="mono">{{if .Page}}<a href="{{.Page}}{{with $.Detail.Run.Worktree}}?worktree={{urlquery .}}{{end}}" title="{{if .Gate}}ver el log del Gate{{else}}ver el Brief, el Report, el Gate y el transcript{{end}}">{{if .Gate}}Gate{{else}}{{.Number}}{{end}}</a>{{else if .Gate}}Gate{{else}}{{.Number}}{{end}}</td><td class="mono">{{.Outcome}}</td><td class="mono">{{with .Cause}}{{.}}{{else}}—{{end}}</td><td class="mono">{{.Duration}}</td><td class="mono">{{with .Tokens}}{{.}}{{else}}—{{end}}</td><td class="mono turns">{{with .Turns}}{{.}}{{else}}—{{end}}</td></tr>
 {{end -}}
 {{with .Operation -}}
-<tr class="operation" data-resume="{{$resume}}"><td class="mono">{{with .Stage}}{{.}}{{else}}—{{end}}</td><td title="Operation del Driver">{{.Name}}</td><td class="mono">{{with .Ticket}}#{{.}}{{else}}—{{end}}</td><td class="mono">—</td><td class="mono">{{.Outcome}}</td><td class="mono">{{with .Cause}}{{.}}{{else}}—{{end}}</td><td class="mono">{{.Duration}}</td><td class="mono">—</td></tr>
+<tr class="operation" data-resume="{{$resume}}"><td class="mono">{{with .Stage}}{{.}}{{else}}—{{end}}</td><td title="Operation del Driver">{{.Name}}</td><td class="mono">{{with .Ticket}}#{{.}}{{else}}—{{end}}</td><td class="mono">—</td><td class="mono">{{.Outcome}}</td><td class="mono">{{with .Cause}}{{.}}{{else}}—{{end}}</td><td class="mono">{{.Duration}}</td><td class="mono">—</td><td class="mono">—</td></tr>
 {{end -}}
 {{end -}}
 </tbody>

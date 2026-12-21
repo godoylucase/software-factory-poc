@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -149,24 +148,6 @@ func TestHandler_RereadsDotFactoryOnEveryRequest(t *testing.T) {
 	_, body = get(t, srv, "/runs", nil)
 	require.Contains(t, body, "interrumpido")
 	require.NotContains(t, body, "PR listo")
-}
-
-func TestHandler_RefreshesTheListEveryTwoSecondsOrLess(t *testing.T) {
-	t.Parallel()
-	srv := newServer(t, t.TempDir())
-
-	_, page := get(t, srv, "/", nil)
-
-	m := regexp.MustCompile(`data-refresh-ms="(\d+)"`).FindStringSubmatch(page)
-	require.NotNil(t, m, "the list says how often it is refreshed")
-	ms, err := strconv.Atoi(m[1])
-	require.NoError(t, err)
-	require.Positive(t, ms)
-	require.LessOrEqual(t, ms, 2000)
-	require.Contains(t, page, `src="/static/dashboard.js"`)
-	status, script := get(t, srv, "/static/dashboard.js", nil)
-	require.Equal(t, http.StatusOK, status)
-	require.Contains(t, script, `"/runs"`, "the script rereads the list from /runs")
 }
 
 func TestHandler_ServesTheFontsWithTheirLicense(t *testing.T) {

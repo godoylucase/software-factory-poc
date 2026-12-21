@@ -19,9 +19,6 @@ import (
 	"github.com/godoylucase/software-factory-poc/factory/workspace"
 )
 
-// refreshInterval is how often the page rereads the list of .factory/.
-const refreshInterval = 2 * time.Second
-
 //go:embed static
 var staticFiles embed.FS
 
@@ -114,6 +111,10 @@ func (h *Handler) Close() {
 
 // NewHandler serves the Dashboard of the checkout for a server that listens
 // on addr (host:port of 127.0.0.1). It rereads .factory/ on every request.
+// Every page listens to a stream of Server-Sent Events that says when what it
+// shows changed: the list (/events), the detail of an issue
+// (/issues/<n>/events) or the transcript of an Attempt (.../events of its
+// page). The page then asks for that part again.
 // From the first request of the list, or of the page of an issue, a goroutine
 // asks the GitHub that newGitHub builds for the repository of factory.json
 // once a minute, so a request shows the last data it has without waiting for
@@ -127,24 +128,42 @@ func NewHandler(checkout, addr string, newGitHub NewGitHub) *Handler {
 		panic(err) // the embedded tree always has static/
 	}
 	bg := newBackground()
+	events := newHub(checkout, bg)
 	gh := newGitHubView(checkout, newGitHub, bg, func(ctx context.Context, g GitHub, cfg driver.GitHubConfig) (*githubData, error) {
 		return fetch(ctx, g, cfg.BaseBranch, ReadRuns(ctx, checkout))
-	})
+	}, func() { events.notify(map[topic]bool{listTopic: true}) })
 	list := func(r *http.Request, force bool) pageData {
 		runs := ReadRuns(r.Context(), checkout)
 		data, status := gh.read(r.Context(), force)
 		return pageData{Checkout: checkout, Runs: withGitHub(runs, data), GitHub: status}
 	}
-	issues := &issueViews{checkout: checkout, newGitHub: newGitHub, bg: bg, views: map[int]*githubView[*issueData]{}}
+	issues := &issueViews{checkout: checkout, newGitHub: newGitHub, bg: bg, events: events, views: map[int]*githubView[*issueData]{}}
 	mux := http.NewServeMux()
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		data := list(r, false)
-		data.RefreshMS = refreshInterval.Milliseconds()
-		render(w, "page", data)
+		render(w, "page", list(r, false))
 	})
 	mux.HandleFunc("GET /runs", func(w http.ResponseWriter, r *http.Request) {
 		render(w, "runs", list(r, false))
+	})
+	mux.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) {
+		events.serve(w, r, listTopic)
+	})
+	mux.HandleFunc("GET /issues/{issue}/events", func(w http.ResponseWriter, r *http.Request) {
+		issue, ok := pathNumber(r, "issue")
+		if !ok || issue <= 0 {
+			http.NotFound(w, r)
+			return
+		}
+		events.serve(w, r, issueTopic(issue))
+	})
+	mux.HandleFunc("GET /issues/{issue}/attempts/{resume}/{attempt}/events", func(w http.ResponseWriter, r *http.Request) {
+		dir, ok := attemptPath(r, checkout)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		events.serve(w, r, transcriptTopic(filepath.Join(dir, workspace.TranscriptFile)))
 	})
 	mux.HandleFunc("POST /github/refresh", func(w http.ResponseWriter, r *http.Request) {
 		render(w, "runs", list(r, true))
@@ -155,7 +174,6 @@ func NewHandler(checkout, addr string, newGitHub NewGitHub) *Handler {
 			http.NotFound(w, r)
 			return
 		}
-		data.RefreshMS = refreshInterval.Milliseconds()
 		render(w, "issue", data)
 	})
 	mux.HandleFunc("GET /issues/{issue}/detail", func(w http.ResponseWriter, r *http.Request) {
@@ -180,7 +198,7 @@ func NewHandler(checkout, addr string, newGitHub NewGitHub) *Handler {
 			http.NotFound(w, r)
 			return
 		}
-		renderTemplate(w, "attempt", attemptPage{Attempt: a, RefreshMS: refreshInterval.Milliseconds()})
+		renderTemplate(w, "attempt", a)
 	})
 	mux.HandleFunc("GET /issues/{issue}/attempts/{resume}/{attempt}/transcript", func(w http.ResponseWriter, r *http.Request) {
 		dir, ok := attemptPath(r, checkout)
@@ -196,18 +214,14 @@ func NewHandler(checkout, addr string, newGitHub NewGitHub) *Handler {
 	return &Handler{Handler: sameOrigin(addr, mux), bg: bg}
 }
 
-// attemptPage is what the page of an Attempt shows.
-type attemptPage struct {
-	Attempt   attemptView
-	RefreshMS int64
-}
-
 // issueViews keeps what GitHub said of every issue whose detail the page
-// asked for, each one asked for again once a minute, or when forced.
+// asked for, each one asked for again once a minute, or when forced. A query
+// that changes what GitHub says of an issue tells the page of its detail.
 type issueViews struct {
 	checkout  string
 	newGitHub NewGitHub
 	bg        *background
+	events    *hub
 
 	mu    sync.Mutex
 	views map[int]*githubView[*issueData]
@@ -220,7 +234,7 @@ func (v *issueViews) view(issue int) *githubView[*issueData] {
 	if !ok {
 		view = newGitHubView(v.checkout, v.newGitHub, v.bg, func(ctx context.Context, g GitHub, cfg driver.GitHubConfig) (*issueData, error) {
 			return fetchIssue(ctx, g, cfg, issue)
-		})
+		}, func() { v.events.notify(map[topic]bool{issueTopic(issue): true}) })
 		v.views[issue] = view
 	}
 	return view
@@ -335,10 +349,9 @@ func pathNumber(r *http.Request, name string) (int, bool) {
 
 // pageData is what the templates show.
 type pageData struct {
-	Checkout  string
-	RefreshMS int64
-	Runs      []Run
-	GitHub    GitHubStatus
+	Checkout string
+	Runs     []Run
+	GitHub   GitHubStatus
 	// Detail is the detail of an issue, on its page.
 	Detail *detail
 }

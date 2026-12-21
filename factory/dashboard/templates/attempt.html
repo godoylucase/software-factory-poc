@@ -1,18 +1,19 @@
 {{define "attempt" -}}
-{{- $query := "" -}}{{with .Attempt.Worktree}}{{$query = printf "?worktree=%s" (urlquery .)}}{{end -}}
+{{- $query := "" -}}{{with .Worktree}}{{$query = printf "?worktree=%s" (urlquery .)}}{{end -}}
 <!doctype html>
 <html lang="es">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>factory · #{{.Attempt.Issue}} · {{if .Attempt.Gate}}Gate{{else}}Attempt {{.Attempt.Number}}{{end}}</title>
+<title>factory · #{{.Issue}} · {{if .Gate}}Gate{{else}}Attempt {{.Number}}{{end}}</title>
 <link rel="stylesheet" href="/static/dashboard.css">
+<script src="/static/events.js" defer></script>
 <script src="/static/attempt.js" defer></script>
 </head>
 <body>
 {{template "brand"}}
 <main>
-{{with .Attempt -}}
+{{with . -}}
 <p class="back"><a href="/issues/{{.Issue}}{{with .Worktree}}?worktree={{urlquery .}}{{end}}">← Issue #{{.Issue}}</a></p>
 {{if .Gate}}<h1>Gate</h1>{{else}}<h1>Attempt <span class="mono">{{.Number}}</span></h1>{{end}}
 <p class="summary">
@@ -53,7 +54,7 @@
 
 <section class="tab" data-tab="transcript" hidden>
 <p class="transcript-options"><label><input type="checkbox" id="show-thinking"> ver el razonamiento</label></p>
-<div id="transcript" class="transcript" data-refresh-ms="{{$.RefreshMS}}" data-src="/issues/{{.Issue}}/attempts/{{.Resume}}/{{.Folder}}/transcript{{$query}}">
+<div id="transcript" class="transcript" data-events="/issues/{{.Issue}}/attempts/{{.Resume}}/{{.Folder}}/events{{$query}}" data-src="/issues/{{.Issue}}/attempts/{{.Resume}}/{{.Folder}}/transcript{{$query}}">
 {{if not .HasTranscript}}<p class="empty">sin datos</p>{{end}}
 </div>
 </section>

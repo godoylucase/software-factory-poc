@@ -1,15 +1,14 @@
 // Rereads the section "runs" from its data-src (the list from "/runs", or the
-// detail of an issue) every data-refresh-ms milliseconds, once the read
-// before came back, and the button
-// "github-refresh" forces the query to GitHub with a POST to its
-// data-refresh-src (the list's is "/github/refresh"), which answers the
-// section too. A button "copy" copies its data-copy, the command of the next
-// step.
+// detail of an issue) when the Dashboard says it changed: it listens to the
+// Server-Sent Events of its data-events with events.js, which the page loads
+// before it. The button "github-refresh" forces the query to GitHub with a
+// POST to its data-refresh-src (the list's is "/github/refresh"), which
+// answers the section too. A button "copy" copies its data-copy, the command
+// of the next step.
 // Without a build step: plain JavaScript that the browser runs as is.
 (() => {
   const list = document.getElementById("runs");
   if (!list) return;
-  const every = Number(list.dataset.refreshMs) || 2000;
   const src = list.dataset.src || "/runs";
   const refreshSrc = list.dataset.refreshSrc || "/github/refresh";
 
@@ -57,17 +56,9 @@
     last = last.then(() => load(path, method));
     return last;
   };
-  // A read waits only if no other read is waiting already.
-  let reading = false;
-  setInterval(async () => {
-    if (reading) return;
-    reading = true;
-    try {
-      await query(src, "GET");
-    } finally {
-      reading = false;
-    }
-  }, every);
+  if (list.dataset.events) {
+    window.dashboardEvents.listen(list.dataset.events, ["runs", "detail"], () => query(src, "GET"));
+  }
   const button = document.getElementById("github-refresh");
   if (!button) return;
   button.addEventListener("click", async () => {
