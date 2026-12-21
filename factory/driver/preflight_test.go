@@ -450,6 +450,45 @@ func TestPreflight_RejectsTheIssue(t *testing.T) {
 			wantMsg: []string{"#43", existingOutside, "afuera del checkout"},
 		},
 		{
+			name: "with a path the runtime protects in the prose of the issue",
+			arrange: func(_ *testing.T, env *preflightEnv) {
+				env.runtime.protected = []string{".claude/"}
+				addIssueNaming(env, "Actualizá el enlace de .claude/skills/x/SKILL.md.")
+			},
+			wantMsg: []string{"#42", ".claude/skills/x/SKILL.md", "no pueden editar", "claude"},
+		},
+		{
+			name: "with a path the runtime protects between backticks and with ./ in the issue",
+			arrange: func(_ *testing.T, env *preflightEnv) {
+				env.runtime.protected = []string{".claude/"}
+				addIssueNaming(env, "Tocá `./.claude/settings.json`.")
+			},
+			wantMsg: []string{"#42", "./.claude/settings.json", "no pueden editar"},
+		},
+		{
+			name: "with a path the runtime protects in a ticket of tickets.json",
+			arrange: func(t *testing.T, env *preflightEnv) {
+				t.Helper()
+				env.runtime.protected = []string{".claude/"}
+				b := ticket("b")
+				b.Body = "Cambiá .claude/skills/x/SKILL.md."
+				writeTickets(t, env, ticketsJSON(ticket("a"), b))
+			},
+			wantMsg: []string{`"b"`, ".claude/skills/x/SKILL.md", "no pueden editar"},
+		},
+		{
+			name: "with a path the runtime protects in a published ticket",
+			arrange: func(_ *testing.T, env *preflightEnv) {
+				env.runtime.protected = []string{".claude/"}
+				env.github.addSubIssue(driver.SubIssue{
+					Number: 43,
+					Body:   "Cambiá .claude/skills/x/SKILL.md.\n\n<!-- factory:ticket 42/a -->",
+					State:  driver.StateOpen,
+				})
+			},
+			wantMsg: []string{"#43", ".claude/skills/x/SKILL.md", "no pueden editar"},
+		},
+		{
 			name: "with the runtime executable missing",
 			arrange: func(t *testing.T, env *preflightEnv) {
 				t.Helper()
@@ -668,6 +707,21 @@ func TestPreflight_Passes(t *testing.T) {
 			name: "issue that names an existing path under /usr",
 			arrange: func(_ *testing.T, env *preflightEnv) {
 				addIssueNaming(env, "El shebang usa `/usr/bin/env`.")
+			},
+		},
+		{
+			// A file whose name only starts like a protected directory is not
+			// under it.
+			name: "issue that names a file that starts like a directory the runtime protects",
+			arrange: func(_ *testing.T, env *preflightEnv) {
+				env.runtime.protected = []string{".claude/"}
+				addIssueNaming(env, "Sumá una entrada a `.claudeignore`.")
+			},
+		},
+		{
+			name: "issue that names a path under .claude/ with a runtime that protects nothing",
+			arrange: func(_ *testing.T, env *preflightEnv) {
+				addIssueNaming(env, "Actualizá .claude/skills/x/SKILL.md.")
 			},
 		},
 		{

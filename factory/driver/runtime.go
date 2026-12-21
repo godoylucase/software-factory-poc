@@ -24,6 +24,11 @@ type Runtime interface {
 	// Check checks what the runtime needs, besides its executable, for the
 	// client in dir. The Driver found the executable before calling it.
 	Check(ctx context.Context, dir string) Checkup
+	// ProtectedDirs are the directories of a worktree, relative to its root
+	// and ending in /, whose files an Atomic Agent of the runtime cannot
+	// edit, whatever its permissions. The preflight rejects an issue that
+	// names a path under one: its Run would stop when a Role has to edit it.
+	ProtectedDirs() []string
 }
 
 // Adapters say how the Driver builds each adapter. Building cannot fail.
