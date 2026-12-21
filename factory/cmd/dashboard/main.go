@@ -56,8 +56,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	addr := l.Addr().String()
 	url := "http://" + addr + "/"
+	h := dashboard.NewHandler(checkout, addr, func(cfg driver.GitHubConfig) dashboard.GitHub { return ghcli.New(cfg) })
+	// Once the server stops serving, the queries to GitHub stop too.
+	defer h.Close()
 	srv := &http.Server{
-		Handler:           dashboard.NewHandler(checkout, addr, func(cfg driver.GitHubConfig) dashboard.GitHub { return ghcli.New(cfg) }),
+		Handler:           h,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	go func() {

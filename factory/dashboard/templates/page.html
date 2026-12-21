@@ -159,6 +159,8 @@
 <p class="github github-warn">GitHub no respondió (<span class="mono">{{.Err}}</span>): la lista sigue con lo local y {{if .Fetched.IsZero}}todavía no hay datos de GitHub.{{else}}el último dato de GitHub es de {{when .Fetched}}.{{end}}</p>
 {{- else if not .Fetched.IsZero -}}
 <p class="github">datos de GitHub de {{when .Fetched}}</p>
+{{- else if .Asking -}}
+<p class="github">consultando GitHub…</p>
 {{- end}}
 {{- end}}
 {{- end}}

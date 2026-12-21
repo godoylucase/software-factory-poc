@@ -113,6 +113,91 @@ func TestHandler_TranscriptShowsTextsToolsAndThinkingApart(t *testing.T) {
 	}, got)
 }
 
+// The test takes git out of the PATH of the process with t.Setenv, so it
+// cannot run beside the others.
+func TestHandler_TranscriptReadsOnlyItsEventsWithoutGit(t *testing.T) {
+	repo := newRepo(t)
+	// The Run is in another worktree of the repo, which the query names.
+	worktree := addWorktree(t, repo, "run")
+	directRun(t, worktree)
+	writeAudit(t, worktree, 42, firstAttempt(t, workspace.TranscriptFile), events(textEvent))
+	// The page of an Attempt reads its Brief, its Report and its Gate
+	// together: a piece of the transcript that reads neither the Brief nor the
+	// Report does not read the Gate. The Gate cannot be a FIFO: the page reads
+	// only the regular files of gate/.
+	dir := filepath.Join(issueDir(worktree, 42), firstAttempt(t, ""))
+	read := map[string]func() bool{
+		"the Brief":  readOnce(t, filepath.Join(dir, workspace.BriefFile), "el Brief"),
+		"the Report": readOnce(t, filepath.Join(dir, workspace.ReportFile), `{"status":"done"}`),
+	}
+	get := getter(t, repo)
+	query := "worktree=" + url.QueryEscape(worktree)
+	path := os.Getenv("PATH")
+	t.Setenv("PATH", "")
+
+	status, body, header := get(attemptPath + "/transcript?from=0&" + query)
+
+	require.Equal(t, http.StatusOK, status)
+	require.Equal(t, []string{"text: Leo el código."}, transcriptOf(body))
+	require.Equal(t, strconv.Itoa(len(events(textEvent))), header.Get("X-Transcript-Next"))
+	for name, done := range read {
+		require.False(t, done(), "a piece of the transcript does not read %s", name)
+	}
+
+	t.Setenv("PATH", path)
+	status, page, _ := get(attemptPath + "?" + query)
+	require.Equal(t, http.StatusOK, status)
+	require.Contains(t, tab(t, page, "brief"), "el Brief")
+	for name, done := range read {
+		require.True(t, done(), "the page of the Attempt reads %s", name)
+	}
+}
+
+func TestHandler_TranscriptOfAWorktreeOutsideTheRepoIsNotFound(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	other := newRepo(t)
+	directRun(t, other)
+	writeAudit(t, other, 42, firstAttempt(t, workspace.TranscriptFile), events(textEvent))
+	get := getter(t, repo)
+
+	status, _, _ := get(attemptPath + "/transcript?from=0&worktree=" + url.QueryEscape(other))
+
+	require.Equal(t, http.StatusNotFound, status, "the worktree of another repo is not one of the Dashboard")
+}
+
+func TestHandler_TranscriptWithoutWorktreeIsTheOneOfTheRunTheListShows(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	worktree := addWorktree(t, repo, "run")
+	directRun(t, worktree)
+	writeAudit(t, worktree, 42, firstAttempt(t, workspace.TranscriptFile), events(textEvent))
+
+	got, _ := pull(t, getter(t, repo), 0)
+
+	require.Equal(t, []string{"text: Leo el código."}, got, "as the page of the Attempt, the Run is in its worktree")
+}
+
+func TestHandler_TranscriptOfAnAttemptWithoutFolderIsNotFound(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	directRun(t, repo)
+	get := getter(t, repo)
+
+	for _, path := range []string{
+		"/issues/42/attempts/0/implementation-9/transcript",
+		"/issues/42/attempts/1/implementation-1/transcript",
+		"/issues/42/attempts/0/notes-1/transcript",
+		"/issues/7/attempts/0/implementation-1/transcript",
+		"/issues/42/attempts/0/implementation-1/transcript?worktree=" + url.QueryEscape(t.TempDir()),
+		"/issues/42/attempts/0/implementation-1/transcript?worktree=relative",
+		"/issues/42/attempts/0/implementation-1/transcript?from=-1",
+	} {
+		status, _, _ := get(path)
+		require.Equal(t, http.StatusNotFound, status, path)
+	}
+}
+
 func TestHandler_TranscriptFoldsEveryToolAndHidesTheThinking(t *testing.T) {
 	t.Parallel()
 	repo := newRepo(t)

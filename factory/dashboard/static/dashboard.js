@@ -1,5 +1,6 @@
 // Rereads the section "runs" from its data-src (the list from "/runs", or the
-// detail of an issue) every data-refresh-ms milliseconds, and the button
+// detail of an issue) every data-refresh-ms milliseconds, once the read
+// before came back, and the button
 // "github-refresh" forces the query to GitHub with a POST to its
 // data-refresh-src (the list's is "/github/refresh"), which answers the
 // section too. A button "copy" copies its data-copy, the command of the next
@@ -47,12 +48,31 @@
       // The Dashboard stopped: the page keeps the last list it had.
     }
   };
-  setInterval(() => load(src, "GET"), every);
+  // Never more than one query at a time: the reads and the POST of the
+  // button go one after the other, each once the one before it came back,
+  // so a slow answer does not pile up queries behind it and an older answer
+  // never replaces a newer one. load never fails, so the chain goes on.
+  let last = Promise.resolve();
+  const query = (path, method) => {
+    last = last.then(() => load(path, method));
+    return last;
+  };
+  // A read waits only if no other read is waiting already.
+  let reading = false;
+  setInterval(async () => {
+    if (reading) return;
+    reading = true;
+    try {
+      await query(src, "GET");
+    } finally {
+      reading = false;
+    }
+  }, every);
   const button = document.getElementById("github-refresh");
   if (!button) return;
   button.addEventListener("click", async () => {
     button.disabled = true;
-    await load(refreshSrc, "POST");
+    await query(refreshSrc, "POST");
     button.disabled = false;
   });
 })();

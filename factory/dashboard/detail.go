@@ -186,40 +186,61 @@ func (d *issueData) asList(issue int) *githubData {
 // fetchIssue reads from gh the issue, its sub-issues, the issues outside the
 // Run that block them and the pull request of its Run.
 func fetchIssue(ctx context.Context, gh GitHub, cfg driver.GitHubConfig, issue int) (*issueData, error) {
-	is, err := gh.Issue(ctx, issue)
+	data := &issueData{repo: cfg.Repo, outside: map[int]string{}}
+	var (
+		body       string
+		hasSummary bool
+	)
+	err := parallel(ctx,
+		func(ctx context.Context) (err error) {
+			data.issue, err = gh.Issue(ctx, issue)
+			return err
+		},
+		func(ctx context.Context) (err error) {
+			data.subs, err = gh.SubIssues(ctx, issue)
+			return err
+		},
+		func(ctx context.Context) (err error) {
+			data.pr, data.hasPR, err = gh.PullRequest(ctx, workspace.RunBranch(issue), cfg.BaseBranch)
+			return err
+		},
+		func(ctx context.Context) (err error) {
+			body, hasSummary, err = gh.FindComment(ctx, issue, driver.SummaryMarker)
+			return err
+		},
+	)
 	if err != nil {
 		return nil, err
 	}
-	subs, err := gh.SubIssues(ctx, issue)
-	if err != nil {
-		return nil, err
-	}
-	pr, hasPR, err := gh.PullRequest(ctx, workspace.RunBranch(issue), cfg.BaseBranch)
-	if err != nil {
-		return nil, err
-	}
-	body, hasSummary, err := gh.FindComment(ctx, issue, driver.SummaryMarker)
-	if err != nil {
-		return nil, err
-	}
-	data := &issueData{repo: cfg.Repo, issue: is, subs: subs, outside: map[int]string{}, pr: pr, hasPR: hasPR}
 	if hasSummary {
 		// A Run Summary the Driver cannot read shows as one the issue lacks.
 		if s, err := driver.ParseRunSummary(body); err == nil {
 			data.summary = &s
 		}
 	}
-	for _, s := range subs {
+	var blockers []int
+	for _, s := range data.subs {
 		for _, b := range s.BlockedBy {
-			if _, known := data.outside[b]; known || slices.ContainsFunc(subs, func(o driver.SubIssue) bool { return o.Number == b }) {
+			if slices.Contains(blockers, b) || slices.ContainsFunc(data.subs, func(o driver.SubIssue) bool { return o.Number == b }) {
 				continue
 			}
-			blocker, err := gh.Issue(ctx, b)
-			if err != nil {
-				return nil, err
-			}
-			data.outside[b] = blocker.State
+			blockers = append(blockers, b)
 		}
+	}
+	states := make([]string, len(blockers))
+	tasks := make([]func(context.Context) error, len(blockers))
+	for i, b := range blockers {
+		tasks[i] = func(ctx context.Context) error {
+			blocker, err := gh.Issue(ctx, b)
+			states[i] = blocker.State
+			return err
+		}
+	}
+	if err := parallel(ctx, tasks...); err != nil {
+		return nil, err
+	}
+	for i, b := range blockers {
+		data.outside[b] = states[i]
 	}
 	return data, nil
 }

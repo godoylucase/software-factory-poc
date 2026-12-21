@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -98,26 +99,43 @@ func Listen(ctx context.Context, port int) (net.Listener, error) {
 	return lc.Listen(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 }
 
+// Handler serves the Dashboard. It asks GitHub in goroutines of its own until
+// Close.
+type Handler struct {
+	http.Handler
+	bg *background
+}
+
+// Close stops the queries to GitHub of the Handler and waits for them to
+// end. It goes after the server stops serving.
+func (h *Handler) Close() {
+	h.bg.close()
+}
+
 // NewHandler serves the Dashboard of the checkout for a server that listens
-// on addr (host:port of 127.0.0.1). It rereads .factory/ on every request and
+// on addr (host:port of 127.0.0.1). It rereads .factory/ on every request.
+// From the first request of the list, or of the page of an issue, a goroutine
 // asks the GitHub that newGitHub builds for the repository of factory.json
-// once a minute, or when the page forces it with POST /github/refresh. It
-// rejects a request whose Host or Origin is not its own, so another site open
-// in the browser cannot read it.
-func NewHandler(checkout, addr string, newGitHub NewGitHub) http.Handler {
+// once a minute, so a request shows the last data it has without waiting for
+// GitHub. Only the request that forces the query, with POST /github/refresh
+// or the one of an issue, waits for its answer. It rejects a request whose
+// Host or Origin is not its own, so another site open in the browser cannot
+// read it.
+func NewHandler(checkout, addr string, newGitHub NewGitHub) *Handler {
 	static, err := fs.Sub(staticFiles, "static")
 	if err != nil {
 		panic(err) // the embedded tree always has static/
 	}
-	gh := &githubView[*githubData]{checkout: checkout, newGitHub: newGitHub}
+	bg := newBackground()
+	gh := newGitHubView(checkout, newGitHub, bg, func(ctx context.Context, g GitHub, cfg driver.GitHubConfig) (*githubData, error) {
+		return fetch(ctx, g, cfg.BaseBranch, ReadRuns(ctx, checkout))
+	})
 	list := func(r *http.Request, force bool) pageData {
 		runs := ReadRuns(r.Context(), checkout)
-		data, status := gh.read(r.Context(), force, func(ctx context.Context, g GitHub, cfg driver.GitHubConfig) (*githubData, error) {
-			return fetch(ctx, g, cfg.BaseBranch, runs)
-		})
+		data, status := gh.read(r.Context(), force)
 		return pageData{Checkout: checkout, Runs: withGitHub(runs, data), GitHub: status}
 	}
-	issues := &issueViews{checkout: checkout, newGitHub: newGitHub, views: map[int]*githubView[*issueData]{}}
+	issues := &issueViews{checkout: checkout, newGitHub: newGitHub, bg: bg, views: map[int]*githubView[*issueData]{}}
 	mux := http.NewServeMux()
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
@@ -165,18 +183,17 @@ func NewHandler(checkout, addr string, newGitHub NewGitHub) http.Handler {
 		renderTemplate(w, "attempt", attemptPage{Attempt: a, RefreshMS: refreshInterval.Milliseconds()})
 	})
 	mux.HandleFunc("GET /issues/{issue}/attempts/{resume}/{attempt}/transcript", func(w http.ResponseWriter, r *http.Request) {
-		a, ok := attempt(r, checkout)
+		dir, ok := attemptPath(r, checkout)
 		from, err := strconv.ParseInt(cmp.Or(r.URL.Query().Get("from"), "0"), 10, 64)
 		if !ok || err != nil || from < 0 {
 			http.NotFound(w, r)
 			return
 		}
-		dir := attemptDir(a.Worktree, a.Issue, a.Resume, a.Folder)
 		entries, next := readTranscript(filepath.Join(dir, workspace.TranscriptFile), from)
 		w.Header().Set("X-Transcript-Next", strconv.FormatInt(next, 10))
 		renderTemplate(w, "transcript", entries)
 	})
-	return sameOrigin(addr, mux)
+	return &Handler{Handler: sameOrigin(addr, mux), bg: bg}
 }
 
 // attemptPage is what the page of an Attempt shows.
@@ -190,6 +207,7 @@ type attemptPage struct {
 type issueViews struct {
 	checkout  string
 	newGitHub NewGitHub
+	bg        *background
 
 	mu    sync.Mutex
 	views map[int]*githubView[*issueData]
@@ -200,7 +218,9 @@ func (v *issueViews) view(issue int) *githubView[*issueData] {
 	defer v.mu.Unlock()
 	view, ok := v.views[issue]
 	if !ok {
-		view = &githubView[*issueData]{checkout: v.checkout, newGitHub: v.newGitHub}
+		view = newGitHubView(v.checkout, v.newGitHub, v.bg, func(ctx context.Context, g GitHub, cfg driver.GitHubConfig) (*issueData, error) {
+			return fetchIssue(ctx, g, cfg, issue)
+		})
 		v.views[issue] = view
 	}
 	return view
@@ -213,9 +233,7 @@ func (v *issueViews) page(r *http.Request, force bool) (pageData, bool) {
 	if !ok || issue <= 0 {
 		return pageData{}, false
 	}
-	data, status := v.view(issue).read(r.Context(), force, func(ctx context.Context, g GitHub, cfg driver.GitHubConfig) (*issueData, error) {
-		return fetchIssue(ctx, g, cfg, issue)
-	})
+	data, status := v.view(issue).read(r.Context(), force)
 	run, choices, _ := runOf(r, v.checkout, issue)
 	if data != nil {
 		run.Status = statusWithGitHub(run, data.asList(issue))
@@ -251,11 +269,7 @@ func runOf(r *http.Request, checkout string, issue int) (run Run, choices []Run,
 // attempt is the page of the Attempt of the path of r, in the worktree of its
 // query, if any; false if the Run of the issue has no such Attempt.
 func attempt(r *http.Request, checkout string) (attemptView, bool) {
-	issue, ok := pathNumber(r, "issue")
-	if !ok || issue == 0 {
-		return attemptView{}, false
-	}
-	resume, ok := pathNumber(r, "resume")
+	issue, resume, ok := attemptRoute(r)
 	if !ok {
 		return attemptView{}, false
 	}
@@ -264,6 +278,52 @@ func attempt(r *http.Request, checkout string) (attemptView, bool) {
 		return attemptView{}, false
 	}
 	return readAttempt(run, resume, r.PathValue("attempt"))
+}
+
+// attemptRoute is the issue and the Resume of the path of an Attempt; false
+// if the path has none of them.
+func attemptRoute(r *http.Request) (issue, resume int, ok bool) {
+	issue, ok = pathNumber(r, "issue")
+	if !ok || issue == 0 {
+		return 0, 0, false
+	}
+	resume, ok = pathNumber(r, "resume")
+	return issue, resume, ok
+}
+
+// attemptPath is the folder of the Attempt of the path of r; false if there
+// is no such folder. With a worktree in its query, which has to be one of the
+// repo of checkout, it runs no git and reads no Run: the files of git say
+// whether the worktree is of the repo, and workspace builds the folder from
+// the issue, the Resume and the name of an Attempt folder, which cannot leave
+// the .factory/ of the worktree. So a piece of the transcript the page of an
+// Attempt asks for, always with its worktree, costs only its read. Without a
+// worktree, the folder is the one of the Run the list shows, as in the page
+// of the Attempt.
+func attemptPath(r *http.Request, checkout string) (string, bool) {
+	issue, resume, ok := attemptRoute(r)
+	if !ok {
+		return "", false
+	}
+	name := r.PathValue("attempt")
+	if _, ok := folderKey(name, issue); !ok {
+		return "", false
+	}
+	worktree := r.URL.Query().Get("worktree")
+	if worktree == "" {
+		run, _, _ := runOf(r, checkout, issue)
+		worktree = run.Worktree
+	} else if !inRepo(checkout, worktree) {
+		return "", false
+	}
+	if worktree == "" {
+		return "", false
+	}
+	dir := attemptDir(worktree, issue, resume, name)
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return "", false
+	}
+	return dir, true
 }
 
 // pathNumber is the number of the wildcard name of the path of r, written
