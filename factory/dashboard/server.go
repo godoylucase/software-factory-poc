@@ -38,8 +38,19 @@ var pages = template.Must(template.New("").Funcs(template.FuncMap{
 		}
 		return s
 	},
-	"base":     filepath.Base,
-	"segments": segments,
+	"stamp": func(t time.Time) string {
+		if t.IsZero() {
+			return ""
+		}
+		return t.Format(time.RFC3339)
+	},
+	"base":         filepath.Base,
+	"segments":     segments,
+	"groups":       groups,
+	"groupOf":      groupOf,
+	"outcomeClass": outcomeClass,
+	"issueName":    issueName,
+	"lower":        strings.ToLower,
 	"ticketClass": func(s TicketStatus) string {
 		switch s {
 		case TicketRunning:
@@ -62,7 +73,9 @@ var pages = template.Must(template.New("").Funcs(template.FuncMap{
 			return "stopped"
 		case StatusRunning:
 			return "running"
-		case StatusPRReady, StatusMerged:
+		case StatusPRReady:
+			return "review"
+		case StatusMerged:
 			return "done"
 		default:
 			return "idle"
@@ -129,8 +142,9 @@ func NewHandler(checkout, addr string, newGitHub NewGitHub) *Handler {
 	}
 	bg := newBackground()
 	events := newHub(checkout, bg)
+	titles := titleCache{}
 	gh := newGitHubView(checkout, newGitHub, bg, func(ctx context.Context, g GitHub, cfg driver.GitHubConfig) (*githubData, error) {
-		return fetch(ctx, g, cfg.BaseBranch, ReadRuns(ctx, checkout))
+		return fetch(ctx, g, cfg.BaseBranch, ReadRuns(ctx, checkout), titles)
 	}, func() { events.notify(map[topic]bool{listTopic: true}) })
 	list := func(r *http.Request, force bool) pageData {
 		runs := ReadRuns(r.Context(), checkout)
@@ -139,7 +153,7 @@ func NewHandler(checkout, addr string, newGitHub NewGitHub) *Handler {
 	}
 	issues := &issueViews{checkout: checkout, newGitHub: newGitHub, bg: bg, events: events, views: map[int]*githubView[*issueData]{}}
 	mux := http.NewServeMux()
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+	mux.Handle("GET /static/", http.StripPrefix("/static/", cacheFonts(http.FileServerFS(static))))
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		render(w, "page", list(r, false))
 	})
@@ -158,12 +172,12 @@ func NewHandler(checkout, addr string, newGitHub NewGitHub) *Handler {
 		events.serve(w, r, issueTopic(issue))
 	})
 	mux.HandleFunc("GET /issues/{issue}/attempts/{resume}/{attempt}/events", func(w http.ResponseWriter, r *http.Request) {
-		dir, ok := attemptPath(r, checkout)
+		folder, ok := attemptPath(r, checkout)
 		if !ok {
 			http.NotFound(w, r)
 			return
 		}
-		events.serve(w, r, transcriptTopic(filepath.Join(dir, workspace.TranscriptFile)))
+		events.serve(w, r, transcriptTopic(filepath.Join(folder.dir, workspace.TranscriptFile)))
 	})
 	mux.HandleFunc("POST /github/refresh", func(w http.ResponseWriter, r *http.Request) {
 		render(w, "runs", list(r, true))
@@ -201,17 +215,34 @@ func NewHandler(checkout, addr string, newGitHub NewGitHub) *Handler {
 		renderTemplate(w, "attempt", a)
 	})
 	mux.HandleFunc("GET /issues/{issue}/attempts/{resume}/{attempt}/transcript", func(w http.ResponseWriter, r *http.Request) {
-		dir, ok := attemptPath(r, checkout)
+		folder, ok := attemptPath(r, checkout)
 		from, err := strconv.ParseInt(cmp.Or(r.URL.Query().Get("from"), "0"), 10, 64)
 		if !ok || err != nil || from < 0 {
 			http.NotFound(w, r)
 			return
 		}
-		entries, next := readTranscript(filepath.Join(dir, workspace.TranscriptFile), from)
+		entries, next := readTranscript(filepath.Join(folder.dir, workspace.TranscriptFile), from)
+		for i := range entries {
+			entries[i].Hint = shortHint(entries[i].Hint, folder.ws, folder.ticket)
+		}
 		w.Header().Set("X-Transcript-Next", strconv.FormatInt(next, 10))
 		renderTemplate(w, "transcript", entries)
 	})
 	return &Handler{Handler: sameOrigin(addr, mux), bg: bg}
+}
+
+// cacheFonts lets the browser keep the fonts, which weigh the most and never
+// change while the Dashboard runs, so a page does not blink while it asks for
+// them again. The rest it asks for every time, as it changes with the binary.
+func cacheFonts(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "fonts/") {
+			w.Header().Set("Cache-Control", "max-age=86400")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // issueViews keeps what GitHub said of every issue whose detail the page
@@ -305,6 +336,14 @@ func attemptRoute(r *http.Request) (issue, resume int, ok bool) {
 	return issue, resume, ok
 }
 
+// attemptFolder is the folder of an Attempt.
+type attemptFolder struct {
+	dir string
+	// ws is the folder of its issue, and ticket the one it works on.
+	ws     workspace.Issue
+	ticket int
+}
+
 // attemptPath is the folder of the Attempt of the path of r; false if there
 // is no such folder. With a worktree in its query, which has to be one of the
 // repo of checkout, it runs no git and reads no Run: the files of git say
@@ -314,30 +353,31 @@ func attemptRoute(r *http.Request) (issue, resume int, ok bool) {
 // Attempt asks for, always with its worktree, costs only its read. Without a
 // worktree, the folder is the one of the Run the list shows, as in the page
 // of the Attempt.
-func attemptPath(r *http.Request, checkout string) (string, bool) {
+func attemptPath(r *http.Request, checkout string) (attemptFolder, bool) {
 	issue, resume, ok := attemptRoute(r)
 	if !ok {
-		return "", false
+		return attemptFolder{}, false
 	}
 	name := r.PathValue("attempt")
-	if _, ok := folderKey(name, issue); !ok {
-		return "", false
+	key, ok := folderKey(name, issue)
+	if !ok {
+		return attemptFolder{}, false
 	}
 	worktree := r.URL.Query().Get("worktree")
 	if worktree == "" {
 		run, _, _ := runOf(r, checkout, issue)
 		worktree = run.Worktree
 	} else if !inRepo(checkout, worktree) {
-		return "", false
+		return attemptFolder{}, false
 	}
 	if worktree == "" {
-		return "", false
+		return attemptFolder{}, false
 	}
 	dir := attemptDir(worktree, issue, resume, name)
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-		return "", false
+		return attemptFolder{}, false
 	}
-	return dir, true
+	return attemptFolder{dir: dir, ws: workspace.ForIssue(worktree, issue), ticket: key.ticket}, true
 }
 
 // pathNumber is the number of the wildcard name of the path of r, written

@@ -42,11 +42,13 @@ func runSummary(json string) string {
 
 // timeline is what the detail page shows in the timeline, in order: one
 // string per Attempt and per Operation, with its Resume and its cells, and
-// one per pass between agents, with its Resume and its arrow.
+// one per pass between agents, with its Resume and its arrow. The tokens are
+// the exact ones, count by count.
 func timeline(t *testing.T, body string) []string {
 	t.Helper()
 	rows := regexp.MustCompile(`(?s)<tr class="(attempt|handoff|operation)" data-resume="(\d+)">(.*?)</tr>`)
-	cell := regexp.MustCompile(`(?s)<td[^>]*>(.*?)</td>`)
+	cell := regexp.MustCompile(`(?s)<td([^>]*)>(.*?)</td>`)
+	exact := regexp.MustCompile(` data-exact="([^"]*)"`)
 	summary := regexp.MustCompile(`(?s)<summary>(.*?)</summary>`)
 	tags := regexp.MustCompile(`<[^>]+>`)
 	text := func(s string) string { return strings.TrimSpace(html.UnescapeString(tags.ReplaceAllString(s, ""))) }
@@ -60,7 +62,12 @@ func timeline(t *testing.T, body string) []string {
 			parts = append(parts, text(s[1]))
 		} else {
 			for _, c := range cell.FindAllStringSubmatch(m[3], -1) {
-				parts = append(parts, text(c[1]))
+				// The page rounds the tokens, and keeps every count in the cell.
+				if e := exact.FindStringSubmatch(c[1]); e != nil {
+					parts = append(parts, html.UnescapeString(e[1]))
+					continue
+				}
+				parts = append(parts, text(c[2]))
 			}
 		}
 		got = append(got, strings.Join(parts, " | "))
@@ -194,7 +201,7 @@ func TestHandler_ShowsTheSameOfADriverLogWithTheTextOfAPreviousDriverAndJSON(t *
 	mixed := newRepo(t)
 	writeMixedLog(t, mixed, 42, t0, first, second)
 	twoResumesAudit(t, mixed)
-	sections := regexp.MustCompile(`(?s)<table class="tickets">.*?</table>|<pre class="log mono">.*?</pre>`)
+	sections := regexp.MustCompile(`(?s)<table class="tickets[^"]*">.*?</table>|<pre class="log mono">.*?</pre>`)
 	shown := func(repo string) (string, []string, []string) {
 		t.Helper()
 		runs := dashboard.ReadRuns(t.Context(), repo)
@@ -483,10 +490,11 @@ func TestHandler_ShowsARunSummaryWithoutModeAsUnknown(t *testing.T) {
 	require.Equal(t, [2]string{"sin datos", "sin datos"}, runTotal(t, body))
 }
 
-// runTotal is the time and the tokens of the Run that the detail page shows.
+// runTotal is the time and the exact tokens of the Run that the detail page
+// shows.
 func runTotal(t *testing.T, body string) [2]string {
 	t.Helper()
-	m := regexp.MustCompile(`(?s)<span class="run-time[^"]*">([^<]*)</span>.*?<span class="run-tokens[^"]*">([^<]*)</span>`).FindStringSubmatch(body)
+	m := regexp.MustCompile(`(?s)<span class="run-time" data-exact="([^"]*)".*?<span class="run-tokens" data-exact="([^"]*)"`).FindStringSubmatch(body)
 	require.NotNil(t, m, "the detail shows the total of the Run")
 	return [2]string{html.UnescapeString(m[1]), html.UnescapeString(m[2])}
 }

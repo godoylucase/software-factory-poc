@@ -123,4 +123,5 @@ El detalle de cada parte, en el orden en que la recorre un **Run**: cómo se ins
 | [Resume](docs/referencia/resume.md) | Cómo se retoma un **Run** según dónde frenó, y las preguntas y respuestas. |
 | [Auditoría](docs/referencia/auditoria.md) | El **Run Summary** y lo que queda en `.factory/`. |
 | [Dashboard](docs/referencia/dashboard.md) | La página local que sigue los **Runs**. |
+| [Detalle de un Run en el Dashboard](docs/referencia/dashboard-detalle.md) | Lo que muestra de cada **Run**: tickets, línea de tiempo y transcript. |
 | [Estadísticas](docs/referencia/estadisticas.md) | `make factory-stats`: **Runs** sin **Interventions** y tokens por PR. |
