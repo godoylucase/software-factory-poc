@@ -8,6 +8,7 @@ Cada **Attempt** es una invocación headless de `claude -p` (adapter [`claudecli
 
 - El **Brief** entero, con el prompt del **Role**, va por la entrada estándar.
 - El modelo y el effort del **Role** salen de la config (`--model`, `--effort`), y el schema del **Report** va en `--json-schema`.
+- Cada invocación pide el razonamiento resumido con `--settings '{"showThinkingSummaries":true}'`, en todos los **Roles**: sin eso la API lo omite y los bloques `thinking` del transcript llegan con la firma sola, sin texto.
 - Cada **Atomic Agent** corre aislado de la configuración personal de quien lanza el **Driver** ([ADR 0006](../adr/0006-isolated-atomic-agents.md)), con estos flags:
   - `--strict-mcp-config`: sin los servidores MCP del usuario ni los de claude.ai. Solo los del [`.mcp.json` del cliente](contrato-del-cliente.md#contrato-del-cliente), si existe en la raíz del worktree, que van en `--mcp-config <ruta absoluta>`.
   - `--setting-sources project`: solo los settings del proyecto, sin los plugins, los hooks ni el `CLAUDE.md` de usuario, ni `.claude/settings.local.json`. El `CLAUDE.md` del repo sí carga.
