@@ -3,6 +3,7 @@ package dashboard
 import (
 	"context"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sync"
 	"time"
@@ -161,6 +162,9 @@ type githubView[T any] struct {
 	newGitHub NewGitHub
 	fetch     fetcher[T]
 	bg        *background
+	// changed is called after a query that changes what the page shows: the
+	// data or the error of GitHub.
+	changed func()
 	// force asks the goroutine of the view for a query: it closes the
 	// channel it receives once the query ends.
 	force chan chan struct{}
@@ -179,8 +183,8 @@ type githubView[T any] struct {
 // githubView.
 type fetcher[T any] func(ctx context.Context, gh GitHub, cfg driver.GitHubConfig) (T, error)
 
-func newGitHubView[T any](checkout string, newGitHub NewGitHub, bg *background, fetch fetcher[T]) *githubView[T] {
-	return &githubView[T]{checkout: checkout, newGitHub: newGitHub, fetch: fetch, bg: bg, force: make(chan chan struct{})}
+func newGitHubView[T any](checkout string, newGitHub NewGitHub, bg *background, fetch fetcher[T], changed func()) *githubView[T] {
+	return &githubView[T]{checkout: checkout, newGitHub: newGitHub, fetch: fetch, bg: bg, changed: changed, force: make(chan chan struct{})}
 }
 
 // read returns the last data of GitHub, without waiting for it. The first
@@ -264,7 +268,7 @@ func (v *githubView[T]) statusLocked() GitHubStatus {
 }
 
 // refresh asks GitHub, the repository of factory.json, keeping the last data
-// if it fails.
+// if it fails. If the data or the error changed, it calls changed.
 func (v *githubView[T]) refresh(ctx context.Context) {
 	v.mu.Lock()
 	cfg, ok := v.config()
@@ -277,14 +281,26 @@ func (v *githubView[T]) refresh(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, githubTimeout)
 	defer cancel()
 	data, err := v.fetch(ctx, v.newGitHub(cfg), cfg)
+	if v.store(data, err, now) && v.changed != nil {
+		v.changed()
+	}
+}
+
+// store keeps what a query to GitHub at now answered: data, or err if it
+// failed, keeping the last data. It says whether the data or the error
+// changed.
+func (v *githubView[T]) store(data T, err error, now time.Time) bool {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.asking = false
+	before := v.status.Err
 	if err != nil {
 		v.status.Err = err.Error()
-		return
+		return v.status.Err != before
 	}
+	changed := before != "" || v.status.Fetched.IsZero() || !reflect.DeepEqual(v.data, data)
 	v.data, v.status.Err, v.status.Fetched = data, "", now
+	return changed
 }
 
 // parallel runs every task, at most githubParallel at a time. The first one

@@ -171,14 +171,14 @@ func TestHandler_ShowsTheAttemptsOfEveryResumeInOrder(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, status)
 	require.Equal(t, []string{
-		"0 | implementation | Implementer | #42 | 1 | failed | gate | 1s | 10 / 90 / 900 / 200",
-		"0 | implementation | Implementer | #42 | 2 | ok | — | 1s | sin datos",
-		"0 | review | Reviewer | #42 | 1 | ok | — | 1s | sin datos / sin datos / sin datos / 20",
+		"0 | implementation | Implementer | #42 | 1 | failed | gate | 1s | 10 / 90 / 900 / 200 | sin datos",
+		"0 | implementation | Implementer | #42 | 2 | ok | — | 1s | sin datos | sin datos",
+		"0 | review | Reviewer | #42 | 1 | ok | — | 1s | sin datos / sin datos / sin datos / 20 | sin datos",
 		"0 | Reviewer → 2 Findings → Implementer",
-		"0 | review | Implementer | #42 | 1 | failed | timeout | 2s | sin datos",
-		"0 | pr | — | #42 | Gate | sin datos | — | sin datos | —",
+		"0 | review | Implementer | #42 | 1 | failed | timeout | 2s | sin datos | sin datos",
+		"0 | pr | — | #42 | Gate | sin datos | — | sin datos | — | —",
 		"1 | Implementer → sin datos → PR Writer",
-		"1 | pr | PR Writer | #42 | 1 | ok | — | 1s | 10 / sin datos / sin datos / 5",
+		"1 | pr | PR Writer | #42 | 1 | ok | — | 1s | 10 / sin datos / sin datos / 5 | sin datos",
 	}, timeline(t, body))
 	require.Contains(t, body, `Resume <span class="mono">0</span>`)
 	require.Contains(t, body, `Resume <span class="mono">1</span>`)
@@ -277,16 +277,16 @@ func TestHandler_ShowsTheOperationsBetweenTheAttemptsWithTheirDuration(t *testin
 	_, body := get(t, newServer(t, repo), "/issues/42", nil)
 
 	require.Equal(t, []string{
-		"0 | — | preflight | — | — | ok | — | 3s | —",
-		"0 | implementation | crear un worktree | #42 | — | ok | — | 0s | —",
-		"0 | implementation | Implementer | #42 | 1 | ok | — | 1s | sin datos",
-		"0 | implementation | push | #42 | — | ok | — | 1m 01s | —",
-		"1 | — | preflight | — | — | ok | — | 3s | —",
-		"1 | — | publicar el Run Summary | — | — | ok | — | 0s | —",
-		"1 | review | Reviewer | #42 | 1 | ok | — | 1s | sin datos",
-		"1 | review | push | #42 | — | error | — | 1s | —",
-		"1 | integration | merge del ticket | #11 | — | failed | conflict | 0s | —",
-		"1 | — | publicar el Run Summary | — | — | sin datos | — | sin datos | —",
+		"0 | — | preflight | — | — | ok | — | 3s | — | —",
+		"0 | implementation | crear un worktree | #42 | — | ok | — | 0s | — | —",
+		"0 | implementation | Implementer | #42 | 1 | ok | — | 1s | sin datos | sin datos",
+		"0 | implementation | push | #42 | — | ok | — | 1m 01s | — | —",
+		"1 | — | preflight | — | — | ok | — | 3s | — | —",
+		"1 | — | publicar el Run Summary | — | — | ok | — | 0s | — | —",
+		"1 | review | Reviewer | #42 | 1 | ok | — | 1s | sin datos | sin datos",
+		"1 | review | push | #42 | — | error | — | 1s | — | —",
+		"1 | integration | merge del ticket | #11 | — | failed | conflict | 0s | — | —",
+		"1 | — | publicar el Run Summary | — | — | sin datos | — | sin datos | — | —",
 	}, timeline(t, body), "each Operation, in its Resume, between the Attempts in the order of the log")
 }
 
@@ -305,8 +305,8 @@ func TestHandler_ShowsAnOperationWithoutItsEndAsRunningWhileTheRunIsAlive(t *tes
 	_, body := get(t, newServer(t, repo), "/issues/42", nil)
 
 	require.Equal(t, []string{
-		"0 | implementation | Implementer | #42 | 1 | ok | — | 1s | sin datos",
-		"0 | implementation | push | #42 | — | en curso | — | sin datos | —",
+		"0 | implementation | Implementer | #42 | 1 | ok | — | 1s | sin datos | sin datos",
+		"0 | implementation | push | #42 | — | en curso | — | sin datos | — | —",
 	}, timeline(t, body), "the push the Driver is doing")
 }
 
@@ -347,7 +347,7 @@ func TestHandler_TakesTheFindingsFromTheRunSummaryWithoutTheReportOfTheReviewer(
 
 	require.Contains(t, timeline(t, body), "0 | Reviewer → 1 Findings → Implementer")
 	require.Equal(t, []string{"spec c.go:9 del resumen"}, findings(t, body))
-	require.Contains(t, timeline(t, body), "0 | review | Implementer | #42 | 1 | en curso | — | sin datos | sin datos")
+	require.Contains(t, timeline(t, body), "0 | review | Implementer | #42 | 1 | en curso | — | sin datos | sin datos | sin datos")
 }
 
 func TestHandler_ReadsTheFindingsOfTheRunSummaryOnlyWhenItRecordsThem(t *testing.T) {
@@ -515,14 +515,14 @@ func TestHandler_ShowsTheAttemptsOfAnOldFolderWithWhatItCanRead(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, status)
 	require.Equal(t, []string{
-		"0 | implementation | Implementer | #11 | 1 | sin datos | — | sin datos | sin datos / sin datos / sin datos / 2",
-		"0 | implementation | Implementer | #12 | 1 | failed | schema | sin datos | sin datos",
-		"0 | integration | — | #11 | Gate | sin datos | — | sin datos | —",
+		"0 | implementation | Implementer | #11 | 1 | sin datos | — | sin datos | sin datos / sin datos / sin datos / 2 | sin datos",
+		"0 | implementation | Implementer | #12 | 1 | failed | schema | sin datos | sin datos | sin datos",
+		"0 | integration | — | #11 | Gate | sin datos | — | sin datos | — | —",
 		"0 | Implementer → sin datos → Implementer",
-		"0 | integration | Implementer | #11 | 1 | sin datos | — | sin datos | sin datos",
-		"0 | review | Reviewer | #42 | 1 | sin datos | — | sin datos | sin datos",
+		"0 | integration | Implementer | #11 | 1 | sin datos | — | sin datos | sin datos | sin datos",
+		"0 | review | Reviewer | #42 | 1 | sin datos | — | sin datos | sin datos | sin datos",
 		"0 | Reviewer → sin datos → Implementer",
-		"0 | review | Implementer | #42 | 1 | sin datos | — | sin datos | sin datos",
+		"0 | review | Implementer | #42 | 1 | sin datos | — | sin datos | sin datos | sin datos",
 	}, timeline(t, body))
 }
 
@@ -543,10 +543,10 @@ func TestHandler_OrdersTheAttemptsOfABreakdownAsTheyStarted(t *testing.T) {
 	_, body := get(t, srv, "/issues/42", nil)
 
 	require.Equal(t, []string{
-		"0 | implementation | Implementer | #13 | 1 | ok | — | 2s | sin datos",
-		"0 | implementation | Implementer | #11 | 1 | open_question | — | 3s | sin datos",
+		"0 | implementation | Implementer | #13 | 1 | ok | — | 2s | sin datos | sin datos",
+		"0 | implementation | Implementer | #11 | 1 | open_question | — | 3s | sin datos | sin datos",
 		"0 | Implementer → sin datos → Implementer",
-		"0 | integration | Implementer | #13 | 1 | en curso | — | sin datos | sin datos",
+		"0 | integration | Implementer | #13 | 1 | en curso | — | sin datos | sin datos | sin datos",
 	}, timeline(t, body))
 }
 
@@ -599,13 +599,13 @@ func TestHandler_DrawsEveryPassBetweenAgents(t *testing.T) {
 	_, body := get(t, srv, "/issues/42", nil)
 
 	require.Equal(t, []string{
-		"0 | implementation | Implementer | #11 | 1 | failed | gate | 1s | sin datos",
+		"0 | implementation | Implementer | #11 | 1 | failed | gate | 1s | sin datos | sin datos",
 		"0 | Implementer → Report → Implementer",
-		"0 | implementation | Implementer | #11 | 2 | ok | — | 1s | sin datos",
+		"0 | implementation | Implementer | #11 | 2 | ok | — | 1s | sin datos | sin datos",
 		"0 | Implementer → Report → Implementer",
-		"0 | integration | Implementer | #11 | 1 | ok | — | 1s | sin datos",
+		"0 | integration | Implementer | #11 | 1 | ok | — | 1s | sin datos | sin datos",
 		"0 | Implementer → 2 Behavior Changes → PR Writer",
-		"0 | pr | PR Writer | #42 | 1 | en curso | — | sin datos | sin datos",
+		"0 | pr | PR Writer | #42 | 1 | en curso | — | sin datos | sin datos | sin datos",
 	}, timeline(t, body))
 	got := passes(t, body)
 	require.Len(t, got, 3, "one pass per arrow, each with its own key: %v", got)
@@ -687,10 +687,10 @@ func TestHandler_ShowsTheGatesOutsideAnAttemptAndOpensTheirLog(t *testing.T) {
 	_, body, _ := get("/issues/42")
 
 	require.Equal(t, []string{
-		"0 | integration | — | #15 | Gate | ok | — | 1s | —",
+		"0 | integration | — | #15 | Gate | ok | — | 1s | — | —",
 		"0 | Implementer → sin datos → PR Writer",
-		"0 | pr | PR Writer | #42 | 1 | ok | — | 1s | sin datos",
-		"0 | pr | — | #42 | Gate | failed | check | 1s | —",
+		"0 | pr | PR Writer | #42 | 1 | ok | — | 1s | sin datos | sin datos",
+		"0 | pr | — | #42 | Gate | failed | check | 1s | — | —",
 	}, timeline(t, body), "a Gate outside an Attempt has its own row, without Role nor tokens, and passes nothing")
 	for path, log := range map[string]string{
 		"/issues/42/attempts/0/ticket-15-merge": "ok",
@@ -750,7 +750,7 @@ func TestHandler_ReadsTheTokensOfEveryAttemptOnce(t *testing.T) {
 	require.Equal(t, shown, runTotal(t, body)[1], "the Run adds up the tokens.json it already read")
 	rows := timeline(t, body)
 	require.Len(t, rows, 1)
-	require.True(t, strings.HasSuffix(rows[0], " | "+shown), "the Attempt shows them too: %s", rows[0])
+	require.True(t, strings.HasSuffix(rows[0], " | "+shown+" | sin datos"), "the Attempt shows them too: %s", rows[0])
 }
 
 func TestHandler_ShowsTheTokensOfTheRunWithoutTheRunSummary(t *testing.T) {
