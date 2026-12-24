@@ -22,3 +22,4 @@ Si termina en una decisión, la decisión va a su lugar y el research queda como
 ## Índice
 
 - [Herramientas de agentes de código y la software factory](herramientas-de-agentes-de-codigo.md): pi, herdr, Orca y otras, ordenadas por capa, y su relación con el **Driver**.
+- [Merge automático en GitHub según el riesgo](merge-automatico-en-github.md): qué permiten auto-merge, los rulesets, los code owners y otra identidad para mergear solos los PRs de riesgo bajo, según el plan y la visibilidad del repo.
