@@ -22,3 +22,4 @@ Si termina en una decisión, la decisión va a su lugar y el research queda como
 ## Índice
 
 - [Herramientas de agentes de código y la software factory](herramientas-de-agentes-de-codigo.md): pi, herdr, Orca y otras, ordenadas por capa, y su relación con el **Driver**.
+- [Alcance de un Atomic Agent y exposición del repo público](alcance-de-un-atomic-agent.md): qué puede ejecutar cada **Role**, qué texto de un tercero llega a un **Brief**, qué se publica y qué opciones hay para acotarlo.
