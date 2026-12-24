@@ -64,6 +64,6 @@ El triage suele dejar lo acordado en un comentario del issue, bajo un encabezado
 
 **Si el cuerpo ya tiene el encabezado «Agent Brief»**, el comentario del Agent Brief no se repite, pero los que le siguen entran igual.
 
-**De quién.** El mismo filtro de las respuestas: `OWNER`, `MEMBER` o `COLLABORATOR`. Un Agent Brief o un comentario posterior de otro autor no entra y deja un aviso `WARN` en el [log](uso.md#log) que nombra a su autor.
+**De quién.** El mismo filtro de las respuestas: `OWNER`, `MEMBER` o `COLLABORATOR`. Un Agent Brief o un comentario posterior de otro autor no entra y deja un aviso `WARN` en el [log](uso.md#log) que nombra a su autor. Un Agent Brief de otro autor tampoco cuenta para decidir dónde empieza: si llega después de uno con permisos, manda el anterior, con los comentarios que le siguen.
 
 **Qué manda.** Lo más nuevo: una respuesta prevalece sobre lo acordado en el triage, y lo acordado en el triage prevalece sobre el cuerpo del issue. Dentro del triage, un comentario posterior prevalece sobre uno anterior. El **Brief** lo dice. No se mira la fecha de edición del cuerpo.

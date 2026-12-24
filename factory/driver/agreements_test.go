@@ -88,6 +88,20 @@ func TestAgreements_ANameInASentenceIsNoAgentBrief(t *testing.T) {
 	}
 }
 
+func TestAgreements_TheHeadingIsTheWholeLine(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.github.commentAs(issueNumber, fakeLogin, driver.AssociationOwner, "## Agent Brief de otro issue\n\nencabezado-con-mas-texto")
+
+	happyRun(t, env)
+
+	for _, role := range allRoles {
+		brief := onlyBrief(t, env.runtime, role)
+		require.NotContains(t, brief, "\n## "+agreementsSection+"\n", "the Brief of the %s", role)
+		require.NotContains(t, brief, "encabezado-con-mas-texto", "the Brief of the %s", role)
+	}
+}
+
 func TestAgreements_OnlyTheLastAgentBriefEnters(t *testing.T) {
 	t.Parallel()
 	env := newPreflightEnv(t)
@@ -144,6 +158,23 @@ func TestAgreements_LeaveOutAnAuthorWithoutPermissions(t *testing.T) {
 			require.Contains(t, line, "level=WARN")
 			require.Contains(t, line, "#42")
 		}
+	})
+
+	t.Run("their Agent Brief after a valid one", func(t *testing.T) {
+		t.Parallel()
+		env := newPreflightEnv(t)
+		env.github.commentAs(issueNumber, fakeLogin, driver.AssociationOwner, agentBrief("brief-valido"))
+		env.github.commentAs(issueNumber, fakeLogin, driver.AssociationOwner, "nota-valida")
+		env.github.commentAs(issueNumber, "extraño", "CONTRIBUTOR", agentBrief("brief-ajeno"))
+
+		happyRun(t, env)
+
+		brief := onlyBrief(t, env.runtime, driver.RoleImplementer)
+		requireInOrder(t, section(t, brief, agreementsSection), "brief-valido", "nota-valida")
+		require.NotContains(t, brief, "brief-ajeno")
+		line := logLine(t, env.out.String(), "@extraño")
+		require.Contains(t, line, "level=WARN")
+		require.Contains(t, line, "#42")
 	})
 }
 
@@ -303,6 +334,24 @@ func TestAgreements_ThePreflightRejectsWhatTheyName(t *testing.T) {
 				env.github.commentAs(43, fakeLogin, driver.AssociationOwner, agentBrief("Cambiá .claude/skills/x/SKILL.md."))
 			},
 			wantMsg: []string{"comentario", "#43", ".claude/skills/x/SKILL.md", "no pueden editar"},
+		},
+		{
+			name: "Testing Decisions only in a comment before the Agent Brief",
+			arrange: func(_ *testing.T, env *preflightEnv) {
+				env.github.addIssue(driver.Issue{Number: issueNumber, Title: "Algo", Body: "## What to build\n\nAlgo.\n", Labels: []string{"ready-for-agent"}})
+				env.github.commentAs(issueNumber, fakeLogin, driver.AssociationOwner, "Descartado.\n\n## Testing Decisions\n\n- Tests externos.")
+				env.github.commentAs(issueNumber, fakeLogin, driver.AssociationOwner, agentBrief("Algo."))
+			},
+			wantMsg: []string{"#42", "Testing Decisions"},
+		},
+		{
+			name: "Testing Decisions only in a comment of an author without permissions",
+			arrange: func(_ *testing.T, env *preflightEnv) {
+				env.github.addIssue(driver.Issue{Number: issueNumber, Title: "Algo", Body: "## What to build\n\nAlgo.\n", Labels: []string{"ready-for-agent"}})
+				env.github.commentAs(issueNumber, fakeLogin, driver.AssociationOwner, agentBrief("Algo."))
+				env.github.commentAs(issueNumber, "extraño", "CONTRIBUTOR", "## Testing Decisions\n\n- Tests externos.")
+			},
+			wantMsg: []string{"#42", "Testing Decisions"},
 		},
 		{
 			name: "comments of the issue that cannot be read",

@@ -86,8 +86,8 @@ func preflight(ctx context.Context, opts Options, log *runLog) (runSetup, error)
 	if err := checkBlockers(issue, cfg.GitHub.Repo); err != nil {
 		return runSetup{}, err
 	}
-	comments := &commentsCache{}
-	own, err := readComments(ctx, comments, gh, log, issue.Number, issue.Body)
+	comments := newCommentsCache(gh, log)
+	own, err := readComments(ctx, comments, issue.Number, issue.Body)
 	if err != nil {
 		return runSetup{}, err
 	}
@@ -101,7 +101,7 @@ func preflight(ctx context.Context, opts Options, log *runLog) (runSetup, error)
 	}
 	agreements := map[int]string{issue.Number: own.agreementsText()}
 	for _, s := range openSubIssues(bd) {
-		ic, err := readComments(ctx, comments, gh, log, s.Number, s.Body)
+		ic, err := readComments(ctx, comments, s.Number, s.Body)
 		if err != nil {
 			return runSetup{}, err
 		}
@@ -129,8 +129,8 @@ func preflight(ctx context.Context, opts Options, log *runLog) (runSetup, error)
 // readComments reads into cache the comments of issue, whose body is body,
 // for the checks of the preflight and the Briefs. If they cannot be read, the
 // preflight stops.
-func readComments(ctx context.Context, cache *commentsCache, gh GitHub, log *runLog, issue int, body string) (issueComments, error) {
-	ic, err := cache.read(ctx, gh, log, issue, body)
+func readComments(ctx context.Context, cache *commentsCache, issue int, body string) (issueComments, error) {
+	ic, err := cache.read(ctx, issue, body)
 	if err != nil {
 		return issueComments{}, preflightErr("no se pudieron leer los comentarios del issue #%d, de donde salen los acuerdos del triage y las preguntas y respuestas: %v. "+
 			"Volvé a correr", issue, err)
