@@ -7,7 +7,7 @@ La software factory: un **Driver** en Go que lleva un issue `ready-for-agent` a 
 Un cliente recibe la factory con `make deploy TO=<ruta absoluta del cliente>`, que copia **solo `factory/`**: los archivos que git no ignora. De ahí sale una regla para decidir dónde va cada archivo:
 
 - **`factory/`**: el producto. Código, prompts de los **Roles**, templates, `GLOSSARY.md`, ADRs, `README.md` y su propio `AGENTS.md`. Todo lo que hay acá llega a cada cliente, así que no nombra nada propio de este repo ni de ningún cliente.
-- **La raíz**: este repo como cliente de la factory y su trabajo interno. Este `AGENTS.md`, `factory.json`, el `Makefile` que delega en `factory/`, el CI, `docs/agents/`, las skills de `.claude/` y el sitio de documentación de `website/`. Está versionado y nunca se distribuye.
+- **La raíz**: este repo como cliente de la factory y su trabajo interno. Este `AGENTS.md`, `factory.json`, el `Makefile` que delega en `factory/`, el CI, `docs/agents/`, las investigaciones de `docs/research/`, las skills de `.claude/` y el sitio de documentación de `website/`. Está versionado y nunca se distribuye.
 
 Si algo tiene que vivir dentro de `factory/` y aun así no distribuirse, todavía no hay mecanismo: proponé un `factory/.factory-ignore` que respete `deploy` en lugar de esconderlo en otro lado.
 
@@ -20,6 +20,7 @@ Leé [`factory/AGENTS.md`](factory/AGENTS.md): tiene las convenciones del produc
 - **Idioma**: identificadores de código, tipos, paquetes e interfaces en **inglés**. Documentación (`README.md`, glosario, ADRs, specs, issues, `website/`), prompts de los **Roles** y la conversación con el usuario en **español**.
 - **Vocabulario**: los términos de [`factory/GLOSSARY.md`](factory/GLOSSARY.md), sin los sinónimos que marca como «Evitar».
 - **Glosario y ADRs**: viven en `factory/` y no en la raíz, porque viajan con la factory. Un término nuevo va a `factory/GLOSSARY.md` y un ADR nuevo a `factory/docs/adr/`.
+- **Research**: una investigación abierta va a `docs/research/`, con el formato de su [`README.md`](docs/research/README.md). Si termina en una decisión, la decisión va a un ADR o a `.out-of-scope/`.
 
 ## Comandos de calidad
 
@@ -31,7 +32,7 @@ El `Makefile` de la raíz delega cada target en `factory/Makefile`, el contrato 
 - **Al tocar `factory.mk`, `deploy`, `factory-init` o cualquier cosa que un cliente reciba**: `make test-factory-standalone`, que copia `factory/` fuera del repo como la recibe un cliente y corre su `make check` (corre en CI, fuera de `check` por lento).
 - **Al tocar `website/`**: `npm run build` desde `website/`.
 - **PRs**: título en formato Conventional Commits (`feat: …`, `fix: …`, con `(factory)` o `(website)` como scope cuando corresponda). Lo valida CI.
-- **CI es convención, no bloqueo**: el repo es privado en plan gratuito y GitHub no permite exigir checks. Mergeá solo con CI en verde. La única excepción la pide el HumanEngineer con `/merge-pr <pr> --force`, que reemplaza el CI por la verificación local.
+- **CI es convención, no bloqueo**: la protección de `main` exige un PR con una aprobación, pero no los checks. Mergeá solo con CI en verde. La única excepción la pide el HumanEngineer con `/merge-pr <pr> --force`, que reemplaza el CI por la verificación local.
 
 ## Software factory
 
