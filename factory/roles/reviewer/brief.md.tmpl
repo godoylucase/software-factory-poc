@@ -15,8 +15,13 @@
 
 ## Issue padre
 
-{{if .Direct}}#{{.Ticket.Number}}: es un **Direct Run**, así que el ticket es el propio issue padre y es el spec del review{{if .Answers}}, junto con la sección «Preguntas y respuestas»{{end}}.{{else}}#{{.Parent.Number}}: el **Run** tiene **Breakdown** y sus tickets ya están integrados, así que se revisa contra el propio issue padre, que es el ticket de arriba y el spec del review{{if .Answers}}, junto con la sección «Preguntas y respuestas»{{end}}.{{end}}
-{{if .Answers}}
+{{define "sections"}}{{if and .Agreements .Answers}}, junto con la sección «Acuerdos del triage» y la sección «Preguntas y respuestas»{{else if .Agreements}}, junto con la sección «Acuerdos del triage»{{else if .Answers}}, junto con la sección «Preguntas y respuestas»{{end}}{{end -}}
+{{if .Direct}}#{{.Ticket.Number}}: es un **Direct Run**, así que el ticket es el propio issue padre y es el spec del review{{template "sections" .}}.{{else}}#{{.Parent.Number}}: el **Run** tiene **Breakdown** y sus tickets ya están integrados, así que se revisa contra el propio issue padre, que es el ticket de arriba y el spec del review{{template "sections" .}}.{{end}}
+{{if .Agreements}}
+## Acuerdos del triage
+
+{{.Agreements}}
+{{end}}{{if .Answers}}
 ## Preguntas y respuestas
 
 {{.Answers}}

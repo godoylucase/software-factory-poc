@@ -41,6 +41,10 @@ type runSetup struct {
 	ws workspace.Issue
 	// worktrees creates and removes the worktrees of the Run.
 	worktrees *worktrees
+	// comments keeps what the Briefs take from the comments of each issue,
+	// read once per start: the preflight reads the ones of the issue and of
+	// its open sub-issues.
+	comments *commentsCache
 }
 
 // preflight decides whether the Run of opts.Issue can start. It fails closed
@@ -82,17 +86,32 @@ func preflight(ctx context.Context, opts Options, log *runLog) (runSetup, error)
 	if err := checkBlockers(issue, cfg.GitHub.Repo); err != nil {
 		return runSetup{}, err
 	}
-	if !testingDecisions.MatchString(issue.Body) {
-		return runSetup{}, preflightErr("el issue #%d no tiene la sección Testing Decisions: un Run no arranca sin los seams acordados", issue.Number)
+	comments := newCommentsCache(gh, log)
+	own, err := readComments(ctx, comments, issue.Number, issue.Body)
+	if err != nil {
+		return runSetup{}, err
+	}
+	if !testingDecisions.MatchString(issue.Body) && !testingDecisions.MatchString(own.agreementsText()) {
+		return runSetup{}, preflightErr("el issue #%d no tiene la sección Testing Decisions, ni en su cuerpo ni en los acuerdos del triage de sus comentarios: "+
+			"un Run no arranca sin los seams acordados", issue.Number)
 	}
 	bd, err := findBreakdown(ctx, gh, opts.RepoDir, issue.Number)
 	if err != nil {
 		return runSetup{}, err
 	}
-	if err := checkOutsidePaths(opts.RepoDir, issue, bd); err != nil {
+	agreements := map[int]string{issue.Number: own.agreementsText()}
+	for _, s := range openSubIssues(bd) {
+		ic, err := readComments(ctx, comments, s.Number, s.Body)
+		if err != nil {
+			return runSetup{}, err
+		}
+		agreements[s.Number] = ic.agreementsText()
+	}
+	docs := specDocs(issue, bd, agreements)
+	if err := checkOutsidePaths(opts.RepoDir, docs); err != nil {
 		return runSetup{}, err
 	}
-	if err := checkProtectedPaths(issue, bd, runtime, env.ready[runtime].ProtectedDirs()); err != nil {
+	if err := checkProtectedPaths(docs, runtime, env.ready[runtime].ProtectedDirs()); err != nil {
 		return runSetup{}, err
 	}
 
@@ -103,8 +122,32 @@ func preflight(ctx context.Context, opts Options, log *runLog) (runSetup, error)
 	}
 	return runSetup{
 		cfg: cfg, github: gh, runtime: env.ready[runtime], runtimeName: runtime, issue: issue, base: base, breakdown: bd,
-		ws: wt.ws, worktrees: wt,
+		ws: wt.ws, worktrees: wt, comments: comments,
 	}, nil
+}
+
+// readComments reads into cache the comments of issue, whose body is body,
+// for the checks of the preflight and the Briefs. If they cannot be read, the
+// preflight stops.
+func readComments(ctx context.Context, cache *commentsCache, issue int, body string) (issueComments, error) {
+	ic, err := cache.read(ctx, issue, body)
+	if err != nil {
+		return issueComments{}, preflightErr("no se pudieron leer los comentarios del issue #%d, de donde salen los acuerdos del triage y las preguntas y respuestas: %v. "+
+			"Volvé a correr", issue, err)
+	}
+	return ic, nil
+}
+
+// openSubIssues returns the sub-issues of bd that are not closed, by number;
+// none for a Direct Run.
+func openSubIssues(bd *breakdown) []SubIssue {
+	if bd == nil {
+		return nil
+	}
+	subs := slices.Collect(maps.Values(bd.published))
+	subs = slices.DeleteFunc(subs, func(s SubIssue) bool { return s.State == StateClosed })
+	slices.SortFunc(subs, func(a, b SubIssue) int { return a.Number - b.Number })
+	return subs
 }
 
 // checkBlockers rejects an issue blocked by an issue that is not closed,
@@ -250,18 +293,49 @@ var absolutePath = regexp.MustCompile(pathStart +
 // something to build with.
 var ignoredPrefixes = []string{"/tmp", "/private/tmp", "/dev", "/usr"}
 
-// checkOutsidePaths rejects an issue, or a ticket of its Breakdown, that names
+// specDoc is a document of the spec the preflight checks: its name, as an
+// error names it, and its text.
+type specDoc struct{ name, body string }
+
+// specDocs returns the documents of the spec of issue still to build, in
+// order: the issue and each ticket of bd still to build, each one followed by
+// the agreements of the triage of its comments, as agreements has them by
+// issue. The tickets still to build are those of the local Breakdown not yet
+// published and the open sub-issues.
+func specDocs(issue Issue, bd *breakdown, agreements map[int]string) []specDoc {
+	docs := []specDoc{{fmt.Sprintf("el issue #%d", issue.Number), issue.Body}}
+	withAgreements := func(n int) {
+		if text := agreements[n]; text != "" {
+			docs = append(docs, specDoc{fmt.Sprintf("un comentario del issue #%d, en los acuerdos del triage", n), text})
+		}
+	}
+	withAgreements(issue.Number)
+	if bd == nil {
+		return docs
+	}
+	for _, t := range bd.tickets {
+		if _, ok := bd.published[t.ID]; !ok {
+			docs = append(docs, specDoc{fmt.Sprintf("el ticket %q de %s", t.ID, workspace.TicketsFile), t.Body})
+		}
+	}
+	for _, s := range openSubIssues(bd) {
+		docs = append(docs, specDoc{fmt.Sprintf("el ticket #%d", s.Number), s.Body})
+		withAgreements(s.Number)
+	}
+	return docs
+}
+
+// checkOutsidePaths rejects docs, the spec of an issue, if one of them names
 // an absolute path outside the checkout at repoDir that exists on the disk:
 // the Atomic Agents only read the repo and the branch of the Run. A path that
 // starts with ~/ is under the home of the user, and a path under
-// ignoredPrefixes never counts. It checks the tickets of the local Breakdown
-// not yet published and the open sub-issues.
-func checkOutsidePaths(repoDir string, issue Issue, bd *breakdown) error {
+// ignoredPrefixes never counts.
+func checkOutsidePaths(repoDir string, docs []specDoc) error {
 	checkout, err := filepath.Abs(repoDir)
 	if err != nil {
 		return preflightErr("no se pudo resolver la ruta del checkout %s: %v", repoDir, err)
 	}
-	found := findPaths(issue, bd, func(text string) []string { return outsidePaths(text, checkout) })
+	found := findPaths(docs, func(text string) []string { return outsidePaths(text, checkout) })
 	if len(found) > 0 {
 		return preflightErr("hay rutas absolutas de afuera del checkout, que los Atomic Agents no pueden leer: %s. "+
 			"Lo que un ticket necesita para construirse tiene que estar en el repo, o en la rama del Run, antes de correr la factory: "+
@@ -270,15 +344,14 @@ func checkOutsidePaths(repoDir string, issue Issue, bd *breakdown) error {
 	return nil
 }
 
-// checkProtectedPaths rejects an issue, or a ticket of its Breakdown, that
+// checkProtectedPaths rejects docs, the spec of an issue, if one of them
 // names a path under one of dirs, the ProtectedDirs of runtime: an Atomic
 // Agent of runtime cannot edit it, so the Run would stop when a Role has to.
-// It checks the same documents as checkOutsidePaths.
-func checkProtectedPaths(issue Issue, bd *breakdown, runtime RuntimeName, dirs []string) error {
+func checkProtectedPaths(docs []specDoc, runtime RuntimeName, dirs []string) error {
 	if len(dirs) == 0 {
 		return nil
 	}
-	found := findPaths(issue, bd, func(text string) []string { return protectedPaths(text, dirs) })
+	found := findPaths(docs, func(text string) []string { return protectedPaths(text, dirs) })
 	if len(found) > 0 {
 		return preflightErr("hay rutas que los Atomic Agents del runtime %s no pueden editar: %s. "+
 			"Ese cambio lo hace el HumanEngineer, antes del Run o en un PR aparte: "+
@@ -287,27 +360,9 @@ func checkProtectedPaths(issue Issue, bd *breakdown, runtime RuntimeName, dirs [
 	return nil
 }
 
-// findPaths returns, for the issue and for each ticket of its Breakdown that
-// is still to build, the paths that paths finds in its body, as
-// «<document>: <path>, <path>». The tickets still to build are those of the
-// local Breakdown not yet published and the open sub-issues.
-func findPaths(issue Issue, bd *breakdown, paths func(text string) []string) []string {
-	type doc struct{ name, body string }
-	docs := []doc{{fmt.Sprintf("el issue #%d", issue.Number), issue.Body}}
-	if bd != nil {
-		for _, t := range bd.tickets {
-			if _, ok := bd.published[t.ID]; !ok {
-				docs = append(docs, doc{fmt.Sprintf("el ticket %q de %s", t.ID, workspace.TicketsFile), t.Body})
-			}
-		}
-		subs := slices.Collect(maps.Values(bd.published))
-		slices.SortFunc(subs, func(a, b SubIssue) int { return a.Number - b.Number })
-		for _, s := range subs {
-			if s.State != StateClosed {
-				docs = append(docs, doc{fmt.Sprintf("el ticket #%d", s.Number), s.Body})
-			}
-		}
-	}
+// findPaths returns, for each of docs, the paths that paths finds in its
+// text, as «<document>: <path>, <path>».
+func findPaths(docs []specDoc, paths func(text string) []string) []string {
 	var found []string
 	for _, d := range docs {
 		if ps := paths(d.body); len(ps) > 0 {
