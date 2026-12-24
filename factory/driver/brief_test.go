@@ -46,7 +46,7 @@ func section(t *testing.T, brief, name string) string {
 	// The prompt of the Role has level-2 headings of its own, so a section
 	// ends at the next fixed section.
 	next := len(rest)
-	for _, fixed := range []string{"Attempt", "Ticket", "Issue padre", answersSection, "Punto fijo", reviewModeSection, "Behavior Changes", "Falla", "Context pointers"} {
+	for _, fixed := range []string{"Attempt", "Ticket", "Issue padre", agreementsSection, answersSection, "Punto fijo", reviewModeSection, "Behavior Changes", "Falla", "Context pointers"} {
 		if i := strings.Index(rest, "\n## "+fixed+"\n"); i >= 0 && i < next && fixed != name {
 			next = i
 		}

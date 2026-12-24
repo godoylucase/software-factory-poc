@@ -50,4 +50,20 @@ Una `open_question` se contesta con un comentario en el issue donde quedó la pr
 | El **Implementer** de un ticket, en su implementación y en su integración | Lo del ticket y lo del issue padre, nunca lo de otro ticket. |
 | El **Reviewer**, el **PR Writer** y el **Implementer** de las correcciones del review, con **Breakdown** | Lo del issue padre y lo de todos sus tickets, separado por issue. |
 
-El **Driver** lee los comentarios de cada issue una vez por arranque: una respuesta que llega con el **Run** en curso puede no entrar hasta el próximo **Resume**. Si no los puede leer, el **Run** frena antes de invocar al **Atomic Agent**; volvé a correr el comando.
+El mismo reparto vale para los [acuerdos del triage](#acuerdos-del-triage).
+
+El **Driver** lee los comentarios de cada issue una vez por arranque: una respuesta que llega con el **Run** en curso puede no entrar hasta el próximo **Resume**. El [preflight](preflight.md) lee los del issue y los de cada sub-issue abierto, y frena si no puede; los de un ticket que el **Run** publica, o de un sub-issue cerrado, se leen cuando un **Brief** los necesita, y si no se pueden leer el **Run** frena antes de invocar al **Atomic Agent**. En los dos casos, volvé a correr el comando.
+
+## Acuerdos del triage
+
+El triage suele dejar lo acordado en un comentario del issue, bajo un encabezado «Agent Brief». El **Driver** lo suma al **Brief** de los tres **Roles** en una sección «Acuerdos del triage», antes de «Preguntas y respuestas», que solo aparece si hay algo. Cada comentario va citado, así que sus encabezados no se confunden con los del **Brief**. El HumanEngineer no tiene que copiarlo al cuerpo.
+
+**Dónde empieza.** En el último comentario con un encabezado de markdown «Agent Brief», de cualquier nivel, anterior a la primera pregunta del **Implementer** (o el último de todos, si no hay preguntas). Lo que el **Driver** reconoce es el encabezado: la línea entera, sin distinguir mayúsculas, con la misma regla que *Testing Decisions*. Nombrarlo en una oración no cuenta.
+
+**Qué comentarios entran.** Ese comentario y los que le siguen hasta la primera pregunta, en orden, sin los que empiezan con un marcador de la factory, como el [**Run Summary**](auditoria.md#run-summary). Lo comentado antes del Agent Brief no entra: las notas de triage suelen traer opciones descartadas. Sin un Agent Brief en los comentarios, la sección no aparece. Desde la primera pregunta, todo va a [«Preguntas y respuestas»](#preguntas-y-respuestas), y ningún comentario aparece en las dos.
+
+**Si el cuerpo ya tiene el encabezado «Agent Brief»**, el comentario del Agent Brief no se repite, pero los que le siguen entran igual.
+
+**De quién.** El mismo filtro de las respuestas: `OWNER`, `MEMBER` o `COLLABORATOR`. Un Agent Brief o un comentario posterior de otro autor no entra y deja un aviso `WARN` en el [log](uso.md#log) que nombra a su autor.
+
+**Qué manda.** Lo más nuevo: una respuesta prevalece sobre lo acordado en el triage, y lo acordado en el triage prevalece sobre el cuerpo del issue. Dentro del triage, un comentario posterior prevalece sobre uno anterior. El **Brief** lo dice. No se mira la fecha de edición del cuerpo.

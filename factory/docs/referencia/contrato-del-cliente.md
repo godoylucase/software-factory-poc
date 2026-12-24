@@ -33,7 +33,7 @@ Para actualizar la factory, repite los pasos 1 y 4. Un test de la factory ([`con
 
 - **La rama base de `github.base_branch`** (por defecto `main`) en `origin`. El **Driver** crea la rama del **Run** desde `origin/<base>`, calcula el punto fijo del review contra `origin/<base>` y abre el PR contra `<base>`. El remoto se llama `origin`, y eso no se configura. `factory-doctor` comprueba que existan `origin` y `origin/<base>`.
 - **Las etiquetas `ready-for-agent` y `needs-info`.** El preflight exige `ready-for-agent` en el issue; un ticket solo entra en la frontera con ella. El **Driver** la cambia por `needs-info` cuando un **Implementer** devuelve `open_question`. [`factory-doctor`](instalar.md#comprobar-el-contrato) comprueba que existan las dos.
-- **Una sección *Testing Decisions* en el issue**: un encabezado de markdown con ese texto, de cualquier nivel. El preflight rechaza el issue sin ella.
+- **Una sección *Testing Decisions* en el issue**: un encabezado de markdown con ese texto, de cualquier nivel, en el cuerpo del issue o en sus [acuerdos del triage](resume.md#acuerdos-del-triage) (el comentario con el encabezado «Agent Brief» y los que le siguen). El preflight rechaza el issue sin ella.
 
 **Si usa Breakdown**
 

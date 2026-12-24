@@ -300,10 +300,14 @@ func TestAnswers_TheRunStopsIfItCannotReadTheComments(t *testing.T) {
 		tickets string
 		// failing is the issue whose comments GitHub does not return.
 		failing int
+		// wantMsg are what the error says besides the cause.
+		wantMsg []string
 	}{
-		{name: "Direct Run", failing: issueNumber},
-		{name: "ticket of a Breakdown", tickets: ticketsJSON(ticket("a")), failing: 101},
-		{name: "parent of a Breakdown", tickets: ticketsJSON(ticket("a")), failing: issueNumber},
+		// The preflight reads the comments of the issue.
+		{name: "Direct Run", failing: issueNumber, wantMsg: []string{"preflight", "#42"}},
+		{name: "parent of a Breakdown", tickets: ticketsJSON(ticket("a")), failing: issueNumber, wantMsg: []string{"preflight", "#42"}},
+		// A ticket the Run publishes is read by its Stage.
+		{name: "ticket of a Breakdown", tickets: ticketsJSON(ticket("a")), failing: 101, wantMsg: []string{"Stage implementation", "#101", "make factory ISSUE=42"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -317,15 +321,16 @@ func TestAnswers_TheRunStopsIfItCannotReadTheComments(t *testing.T) {
 
 			err := driver.Run(t.Context(), env.opts)
 
-			require.ErrorContains(t, err, "Stage implementation")
 			require.ErrorContains(t, err, "HTTP 502")
-			require.ErrorContains(t, err, "make factory ISSUE=42")
+			for _, msg := range tt.wantMsg {
+				require.ErrorContains(t, err, msg)
+			}
 			require.Empty(t, invokedRoles(env.runtime), "invokes no Atomic Agent")
 		})
 	}
 }
 
-func TestAnswers_TheResumeStopsInItsStageIfItCannotReadTheComments(t *testing.T) {
+func TestAnswers_TheResumeStopsIfItCannotReadTheComments(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -337,7 +342,9 @@ func TestAnswers_TheResumeStopsInItsStageIfItCannotReadTheComments(t *testing.T)
 		// between is what the HumanEngineer does before the Resume.
 		between func(t *testing.T, env *preflightEnv)
 		// failing is the issue whose comments GitHub does not return.
-		failing   int
+		failing int
+		// wantStage is where the Resume stops: the preflight reads the
+		// comments of the issue and of its open sub-issues.
 		wantStage string
 	}{
 		{
@@ -347,7 +354,7 @@ func TestAnswers_TheResumeStopsInItsStageIfItCannotReadTheComments(t *testing.T)
 				rt.script(driver.RoleReviewer, reviewerBlocked)
 			},
 			failing:   issueNumber,
-			wantStage: "Stage review",
+			wantStage: "preflight",
 		},
 		{
 			name:    "review of a Breakdown, with a ticket already done",
@@ -355,6 +362,20 @@ func TestAnswers_TheResumeStopsInItsStageIfItCannotReadTheComments(t *testing.T)
 			first: func(rt *fakeRuntime) {
 				rt.script(driver.RoleImplementer, ticketDone("a"))
 				rt.script(driver.RoleReviewer, reviewerBlocked)
+			},
+			failing:   101,
+			wantStage: "preflight",
+		},
+		{
+			// The preflight does not read a closed sub-issue: the review does.
+			name:    "review of a Breakdown, with a ticket already done and closed",
+			tickets: ticketsJSON(ticket("a")),
+			first: func(rt *fakeRuntime) {
+				rt.script(driver.RoleImplementer, ticketDone("a"))
+				rt.script(driver.RoleReviewer, reviewerBlocked)
+			},
+			between: func(_ *testing.T, env *preflightEnv) {
+				env.github.closeIssue(101)
 			},
 			failing:   101,
 			wantStage: "Stage review",
@@ -367,7 +388,7 @@ func TestAnswers_TheResumeStopsInItsStageIfItCannotReadTheComments(t *testing.T)
 			},
 			between:   answerOpenQuestion,
 			failing:   issueNumber,
-			wantStage: "Stage review",
+			wantStage: "preflight",
 		},
 		{
 			name: "pull request",
@@ -376,7 +397,7 @@ func TestAnswers_TheResumeStopsInItsStageIfItCannotReadTheComments(t *testing.T)
 				rt.script(driver.RolePRWriter, fakeAttempt{report: prWriterBlocked})
 			},
 			failing:   issueNumber,
-			wantStage: "Stage pr",
+			wantStage: "preflight",
 		},
 	}
 	for _, tt := range tests {
@@ -387,7 +408,7 @@ func TestAnswers_TheResumeStopsInItsStageIfItCannotReadTheComments(t *testing.T)
 				writeTickets(t, env, tt.tickets)
 			}
 			tt.first(env.runtime)
-			require.ErrorContains(t, driver.Run(t.Context(), env.opts), tt.wantStage, "the first invocation stops at the Stage")
+			require.Error(t, driver.Run(t.Context(), env.opts), "the first invocation stops")
 			if tt.between != nil {
 				tt.between(t, env)
 			}

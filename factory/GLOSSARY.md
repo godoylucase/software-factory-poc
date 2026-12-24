@@ -65,7 +65,7 @@ _Evitar_: Judge, auditor
 _Evitar_: Redactor, describer
 
 **Brief**:
-Entrada de un **Atomic Agent** que arma el **Driver**: el **Role**, el ticket, el issue padre, las preguntas del **Implementer** con sus respuestas, la **Failure** a corregir y context pointers al repo.
+Entrada de un **Atomic Agent** que arma el **Driver**: el **Role**, el ticket, el issue padre, lo acordado en el triage en los comentarios (desde el último con el encabezado «Agent Brief»), las preguntas del **Implementer** con sus respuestas, la **Failure** a corregir y context pointers al repo.
 _Evitar_: Prompt, contexto, input
 
 **Report**:
