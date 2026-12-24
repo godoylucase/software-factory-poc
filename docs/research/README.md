@@ -23,3 +23,5 @@ Si termina en una decisión, la decisión va a su lugar y el research queda como
 
 - [Herramientas de agentes de código y la software factory](herramientas-de-agentes-de-codigo.md): pi, herdr, Orca y otras, ordenadas por capa, y su relación con el **Driver**.
 - [Evals de los Roles](evals-de-los-roles.md): qué **Role** conviene evaluar primero, con qué casos y a qué costo.
+- [Alcance de un Atomic Agent y exposición del repo público](alcance-de-un-atomic-agent.md): qué puede ejecutar cada **Role**, qué texto de un tercero llega a un **Brief**, qué se publica y qué opciones hay para acotarlo.
+- [Merge automático en GitHub según el riesgo](merge-automatico-en-github.md): qué permiten auto-merge, los rulesets, los code owners y otra identidad para mergear solos los PRs de riesgo bajo, según el plan y la visibilidad del repo.
