@@ -50,8 +50,10 @@ En el reporte decí primero que se mergeó sin CI en verde, qué mostraba el CI 
 Llegás acá con el resultado de cada check o target del paso 3 ya leído y en verde: el merge va en un comando propio, nunca encadenado a la verificación. Pasá el SHA completo que verificaste:
 
 ```bash
-gh pr merge <n> --squash --match-head-commit <sha>
+gh pr merge <n> --squash --admin --match-head-commit <sha>
 ```
+
+`main` exige una review aprobatoria y GitHub no deja que el HumanEngineer apruebe los PRs que salen con su propio usuario. `--admin` saltea esa exigencia: la aprobación es que él haya corrido este comando. No saltea el paso 3, así que nunca lo uses para mergear algo que ese paso mandó a frenar.
 
 ## 5. Verificar `main`
 
