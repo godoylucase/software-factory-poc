@@ -58,11 +58,16 @@ func newRepo(t *testing.T) string {
 }
 
 // writeFile writes content to dir/name, creating its directories.
+// It writes through os.Root because gosec reports os.WriteFile here only in some
+// runs: it checks at most 32 callers, in random order, and few pass file content.
 func writeFile(t *testing.T, dir, name, content string) {
 	t.Helper()
-	path := filepath.Join(dir, name)
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
-	require.NoError(t, os.WriteFile(path, []byte(content), 0o600)) //nolint:gosec // the tests write in their temporary directories
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, root.Close()) }()
+	require.NoError(t, root.MkdirAll(filepath.Dir(name), 0o750))
+	require.NoError(t, root.WriteFile(name, []byte(content), 0o600))
 }
 
 // commitAll commits every file of the repo.
