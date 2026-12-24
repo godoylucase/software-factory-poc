@@ -83,6 +83,6 @@ Estos ajustes no viven en el código: se cambian en GitHub. No son parte del con
 | Estrategia de merge | Solo squash; merge commit y rebase desactivados | El título del PR queda como mensaje del commit en `main` y los commits intermedios de la factory (`Refs #<ticket>`) no tienen que cumplir Conventional Commits. |
 | Mensaje del squash | Título = título del PR; cuerpo = cuerpo del PR | El título del PR ya está validado por CI; el cuerpo trae los `Closes #<n>` que cierran los issues. |
 | Borrar rama al mergear | Activado | Las ramas de integración y de ticket no quedan colgadas en el remoto. |
-| Protección de rama | No disponible | El repo es privado en plan gratuito. «CI es el gate» es una convención: se mergea solo con CI en verde. Pasar a un plan de pago o hacer público el repo habilitaría exigir los checks. |
+| Protección de `main` | Ruleset «Proteger main»: solo PRs, con una aprobación que se descarta si entran commits nuevos; sin force push ni borrado; el rol admin puede saltear la aprobación, pero solo desde un PR | Cada PR necesita el OK del HumanEngineer. La excepción existe porque GitHub no deja aprobar un PR propio y los de la factory salen con su usuario: los mergea con `--admin`, como hace `/merge-pr`. No exige los checks: «CI es el gate» es una convención, y se mergea solo con CI en verde. |
 
-Se aplicaron al crear el repo. Si el repo se recrea o se mueve, hay que repetirlos.
+Los de merge se aplicaron al crear el repo; la protección de `main`, el 2026-12-24, con el repo ya público. Si el repo se recrea o se mueve, hay que repetirlos.
