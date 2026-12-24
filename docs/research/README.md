@@ -22,3 +22,4 @@ Si termina en una decisión, la decisión va a su lugar y el research queda como
 ## Índice
 
 - [Herramientas de agentes de código y la software factory](herramientas-de-agentes-de-codigo.md): pi, herdr, Orca y otras, ordenadas por capa, y su relación con el **Driver**.
+- [Evals de los Roles](evals-de-los-roles.md): qué **Role** conviene evaluar primero, con qué casos y a qué costo.
