@@ -2,6 +2,7 @@ package driver_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -21,6 +22,11 @@ const specWithAgreements = "junto con la sección «Acuerdos del triage»"
 // text.
 func agentBrief(text string) string {
 	return "## Agent Brief\n\n" + text + "\n\n### Acuerdos\n\n- Una decisión."
+}
+
+// crlf is text with the line endings of the web of GitHub.
+func crlf(text string) string {
+	return strings.ReplaceAll(text, "\n", "\r\n")
 }
 
 // allRoles are the three Roles that get a Brief.
@@ -100,6 +106,40 @@ func TestAgreements_TheHeadingIsTheWholeLine(t *testing.T) {
 		require.NotContains(t, brief, "\n## "+agreementsSection+"\n", "the Brief of the %s", role)
 		require.NotContains(t, brief, "encabezado-con-mas-texto", "the Brief of the %s", role)
 	}
+}
+
+// The web of GitHub ends the lines of a comment with \r\n.
+func TestAgreements_TheHeadingMayEndWithCRLF(t *testing.T) {
+	t.Parallel()
+
+	t.Run("in a comment", func(t *testing.T) {
+		t.Parallel()
+		env := newPreflightEnv(t)
+		env.github.commentAs(issueNumber, "ana", driver.AssociationMember, crlf(agentBrief("brief-de-la-web")))
+
+		happyRun(t, env)
+
+		for _, role := range allRoles {
+			got := section(t, onlyBrief(t, env.runtime, role), agreementsSection)
+			require.Contains(t, got, "brief-de-la-web", "the Brief of the %s", role)
+		}
+	})
+
+	t.Run("in the body", func(t *testing.T) {
+		t.Parallel()
+		env := newPreflightEnv(t)
+		env.github.addIssue(driver.Issue{
+			Number: issueNumber, Title: "Algo", Labels: []string{"ready-for-agent"},
+			Body: crlf("## Agent Brief\n\nbrief-del-cuerpo\n\n## Testing Decisions\n\n- Tests externos.\n"),
+		})
+		env.github.commentAs(issueNumber, "ana", driver.AssociationMember, agentBrief("brief-repetido"))
+
+		happyRun(t, env)
+
+		for _, role := range allRoles {
+			require.NotContains(t, onlyBrief(t, env.runtime, role), "brief-repetido", "the Brief of the %s", role)
+		}
+	})
 }
 
 func TestAgreements_OnlyTheLastAgentBriefEnters(t *testing.T) {

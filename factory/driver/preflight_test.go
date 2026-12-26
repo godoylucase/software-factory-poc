@@ -637,6 +637,15 @@ func TestPreflight_Passes(t *testing.T) {
 			},
 		},
 		{
+			name: "issue written on the web of GitHub, whose lines end with CRLF",
+			arrange: func(_ *testing.T, env *preflightEnv) {
+				env.github.addIssue(driver.Issue{
+					Number: issueNumber, Title: "Algo", Labels: []string{"ready-for-agent"},
+					Body: crlf("## What to build\n\nAlgo.\n\n## Testing Decisions\n\n- Tests externos.\n"),
+				})
+			},
+		},
+		{
 			name: "with FACTORY_RUNTIME empty, which means claude",
 			arrange: func(_ *testing.T, env *preflightEnv) {
 				env.opts.Runtime = ""

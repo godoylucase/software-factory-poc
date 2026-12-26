@@ -8,8 +8,9 @@ import (
 )
 
 // agentBriefHeading matches the heading of an Agent Brief, the one the
-// triage leaves: a whole line, of any level and in any case.
-var agentBriefHeading = regexp.MustCompile(`(?mi)^#{1,6}[ \t]+Agent Brief[ \t]*$`)
+// triage leaves: a whole line, of any level and in any case. The line may end
+// with CRLF, as GitHub keeps what is written on its web.
+var agentBriefHeading = regexp.MustCompile(`(?mi)^#{1,6}[ \t]+Agent Brief[ \t\r]*$`)
 
 // agreementsIntro opens the section of the agreements of the triage of a
 // Brief.

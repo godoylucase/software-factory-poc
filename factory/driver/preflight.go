@@ -21,8 +21,9 @@ const readyLabel = "ready-for-agent"
 // needsInfoLabel is the label of an issue with an open question of spec.
 const needsInfoLabel = "needs-info"
 
-// testingDecisions matches the heading of the Testing Decisions section.
-var testingDecisions = regexp.MustCompile(`(?mi)^#{1,6}[ \t]+Testing Decisions[ \t]*$`)
+// testingDecisions matches the heading of the Testing Decisions section, whose
+// line may end with CRLF.
+var testingDecisions = regexp.MustCompile(`(?mi)^#{1,6}[ \t]+Testing Decisions[ \t\r]*$`)
 
 // runSetup is what a passed preflight hands to the rest of the Run:
 // the config, the adapters, the issue and the base of the Run.
