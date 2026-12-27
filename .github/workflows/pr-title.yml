@@ -1,5 +1,7 @@
 # Valida que el título del PR siga Conventional Commits: con squash merge es
-# el mensaje del commit que interpreta release-please.
+# el mensaje del commit que interpreta release-please. Un draft no se valida: no
+# se puede mergear, y el de un Run lleva el título del issue hasta que el Driver
+# escribe el definitivo y lo marca listo.
 name: pr-title
 
 on:
@@ -9,12 +11,14 @@ on:
       - reopened
       - edited
       - synchronize
+      - ready_for_review
 
 permissions: {}
 
 jobs:
   semantic-title:
     name: Título semántico
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
