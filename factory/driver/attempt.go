@@ -206,14 +206,15 @@ func (a attempt) fail(f fault) attemptResult {
 
 // runAttempts runs the Attempts of round, within the Attempts of the config
 // for its Stage, until one is accepted. It returns the worktree it left, or
-// the error that stops the Run. Every Brief carries the questions and answers
-// of the round: if they cannot be read, the Run stops without any Attempt.
+// the error that stops the Run. Every Brief carries the agreements of the
+// triage and the questions and answers of the round: if they cannot be read,
+// the Run stops without any Attempt.
 func (r *run) runAttempts(ctx context.Context, round attemptRound, worktree string) (string, error) {
-	answers, err := r.roundAnswers(ctx, round)
+	agreements, answers, err := r.roundComments(ctx, round)
 	if err != nil {
 		return worktree, err
 	}
-	round.data.Answers = answers
+	round.data.Agreements, round.data.Answers = agreements, answers
 	maxAttempts := r.cfg.Attempts(round.stage)
 	var failed *fault
 	for n := 1; n <= maxAttempts; n++ {

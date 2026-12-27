@@ -39,8 +39,11 @@ type briefData struct {
 	Parent Issue
 	// Direct says that the Run is a Direct Run, so the ticket is the issue.
 	Direct bool
+	// Agreements are the agreements of the triage in the comments of the
+	// issues, as roundComments writes them; empty if there are none.
+	Agreements string
 	// Answers are the questions of the Implementer and the answers of the
-	// HumanEngineer, as roundAnswers writes them; empty if there are none.
+	// HumanEngineer, as roundComments writes them; empty if there are none.
 	Answers string
 	// Failure is what the Attempt has to fix, as failureBrief writes it;
 	// empty in the first Attempt.

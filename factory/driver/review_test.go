@@ -685,7 +685,7 @@ func TestBrief_PromptOfTheReviewer_TakesTheAnswersAsPartOfTheSpec(t *testing.T) 
 
 	role := section(t, reviewerBrief(t), "Role")
 
-	require.Contains(t, role, "el issue como spec, junto con la sección «Preguntas y respuestas» si el **Brief** la trae")
+	require.Contains(t, role, "el issue como spec, junto con las secciones «Acuerdos del triage» y «Preguntas y respuestas» si el **Brief** las trae")
 	require.Contains(t, role, "pasásela completa al subagente del eje Spec", "the subagent does not see the Brief")
 	require.Contains(t, role, "una respuesta prevalece sobre el cuerpo del issue")
 	require.Contains(t, role, "Recorré del mismo modo cada respuesta de la sección «Preguntas y respuestas»")

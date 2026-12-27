@@ -51,6 +51,8 @@ type fakeGitHub struct {
 	nextIssue       int
 	// authChecks counts the calls to CheckAuth.
 	authChecks int
+	// commentReads counts the calls to Comments, by issue.
+	commentReads map[int]int
 	// missingLabels are the labels the repository lacks: HasLabel reports
 	// every other label as present.
 	missingLabels []string
@@ -80,6 +82,7 @@ func newFakeGitHub() *fakeGitHub {
 		issues:          map[int]*fakeIssue{},
 		prComments:      map[int][]driver.Comment{},
 		prCommentWrites: map[int][]string{},
+		commentReads:    map[int]int{},
 		nextPRID:        1000,
 		nextIssue:       100,
 	}
@@ -360,9 +363,17 @@ func ownComment(body string) driver.Comment {
 	return driver.Comment{Author: fakeLogin, Association: driver.AssociationOwner, Body: body}
 }
 
+// commentsRead returns how many times Comments was called for issue.
+func (g *fakeGitHub) commentsRead(issue int) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.commentReads[issue]
+}
+
 func (g *fakeGitHub) Comments(_ context.Context, issue int) ([]driver.Comment, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.commentReads[issue]++
 	if err := g.commentsErr[issue]; err != nil {
 		return nil, err
 	}

@@ -65,8 +65,12 @@ _Evitar_: Judge, auditor
 _Evitar_: Redactor, describer
 
 **Brief**:
-Entrada de un **Atomic Agent** que arma el **Driver**: el **Role**, el ticket, el issue padre, las preguntas del **Implementer** con sus respuestas, la **Failure** a corregir y context pointers al repo.
+Entrada de un **Atomic Agent** que arma el **Driver**: el **Role**, el ticket, el issue padre, los **Acuerdos del triage**, las preguntas del **Implementer** con sus respuestas, la **Failure** a corregir y context pointers al repo.
 _Evitar_: Prompt, contexto, input
+
+**Acuerdos del triage**:
+Lo que el triage dejó en los comentarios de un issue: el último comentario con el encabezado «Agent Brief», de un autor con permisos en el repo, y los que le siguen hasta la primera pregunta del **Implementer**. El **Driver** los suma a cada **Brief** en una sección propia. El encabezado «Agent Brief» es el nombre que les da el triage, pero no son un **Brief**: son parte del spec que el **Brief** lleva.
+_Evitar_: Agent Brief (para nombrar la sección o lo que contiene), notas de triage
 
 **Report**:
 Salida estructurada de un **Atomic Agent**, validada contra el schema de su **Role**, con solo lo que el **Driver** no puede averiguar por su cuenta.
