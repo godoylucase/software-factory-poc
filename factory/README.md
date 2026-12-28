@@ -44,6 +44,8 @@ El diseño está en el [ADR «Factory v2»](docs/adr/0001-deterministic-driver-a
 
 ## Empezar
 
+> **Usá la factory solo con issues escritos por gente de confianza.** Un **Run** ejecuta, sin sandbox y con los permisos de quien lo lanza, el código que los **Atomic Agents** escriben a partir del issue, y publica su rama antes de que una persona mire el diff.
+
 Hace falta, en la máquina de quien corre el **Run**:
 
 - Go, en la versión que pide [`go.mod`](go.mod), aunque el proyecto use otro lenguaje: el **Driver** corre desde el código fuente.
