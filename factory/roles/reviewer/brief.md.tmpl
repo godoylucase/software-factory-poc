@@ -29,7 +29,11 @@
 ## Punto fijo
 
 `{{.FixedPoint}}`: el merge-base de la rama del **Run** con `{{.BaseRef}}`, calculado por el **Driver** después de `git fetch`. Revisá los cambios desde ese commit hasta `HEAD`.
+{{if .GreenGate}}
+## Gate
 
+El **Driver** corrió el **Gate** del ticket (`make factory-gate`) sobre `{{.GreenGate}}`, el `HEAD` que revisás, y dio verde.
+{{end}}
 ## Modo de review
 
 - Modo: `{{.ReviewMode}}`.

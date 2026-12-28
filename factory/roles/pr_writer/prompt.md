@@ -17,10 +17,11 @@ Sos el **PR Writer** de la software factory: un **Atomic Agent** con una sola re
 
 ## Efectos laterales
 
-No tenés ningún efecto lateral: el worktree tiene que quedar exactamente como lo recibiste. No editás código.
+No tenés ningún efecto lateral: el worktree tiene que quedar exactamente como lo recibiste. No editás código ni corrés `make`: el **Driver** corre el **Gate**, y los comandos de calidad de `AGENTS.md` no te tocan.
 
-- Permitido: leer archivos, correr `make` y comandos de solo lectura de `git` (`status`, `diff`, `log`, `show`, `merge-base`).
-- Prohibido: editar archivos, `git commit`, `git checkout`, `git switch`, `git reset`, `git stash`, `git merge`, `git rebase`, `git push`, cualquier uso de `gh` y cambiar etiquetas.
+- Cada comando de Bash es un solo `git` de lectura, tal cual, sin `cd`, `;`, `&&`, tuberías ni redirecciones.
+- Permitido: leer archivos y comandos de solo lectura de `git` (`status`, `diff`, `log`, `show`, `merge-base`).
+- Prohibido: editar archivos, correr `make`, `git commit`, `git checkout`, `git switch`, `git reset`, `git stash`, `git merge`, `git rebase`, `git push`, cualquier uso de `gh` y cambiar etiquetas.
 
 Un **Attempt** que cambia `HEAD` o la rama, o que deja cambios en el worktree, falla.
 

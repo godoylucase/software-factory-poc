@@ -60,7 +60,7 @@ func (r *run) review(ctx context.Context, worktree string, pr PullRequest) error
 		}
 		var report reviewerReport
 		worktree, err = r.runAttempts(ctx, r.readOnlyRound(StageReview, RoleReviewer, start,
-			briefData{FixedPoint: fixedPoint, Diff: size, ReviewMode: r.cfg.Review.modeFor(size)}, &report), worktree)
+			briefData{FixedPoint: fixedPoint, Diff: size, ReviewMode: r.cfg.Review.modeFor(size), GreenGate: r.greenGateOn(start)}, &report), worktree)
 		if err != nil {
 			return err
 		}
@@ -90,6 +90,16 @@ func (r *run) review(ctx context.Context, worktree string, pr PullRequest) error
 	}
 	publish(fmt.Sprintf("corregidos en %s. %s", commit, oneLine(fix.Summary)))
 	return nil
+}
+
+// greenGateOn returns commit if this invocation ran the Gate green on it, so
+// the Brief of the Reviewer says so; empty if it did not, as in a Resume that
+// starts at the review.
+func (r *run) greenGateOn(commit string) string {
+	if r.gates.green(commit) {
+		return commit
+	}
+	return ""
 }
 
 // reviewMode is how the Reviewer reviews, as its Brief names it.

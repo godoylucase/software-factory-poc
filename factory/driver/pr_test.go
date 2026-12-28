@@ -176,6 +176,10 @@ func TestBrief_PromptOfThePRWriter(t *testing.T) {
 	require.Contains(t, role, "No afirmes nada sobre si los targets del **Gate** se corrieron ni sobre su resultado",
 		"the Driver writes what the Evidence says about the Gate")
 	require.Contains(t, role, "Tu Evidence cuenta qué prueba el diff", "the Evidence keeps telling what the diff proves")
+	require.NotContains(t, role, "correr `make` y", "make is not allowed: the Driver runs the Gate")
+	require.Contains(t, role, "ni corrés `make`")
+	require.Contains(t, role, "los comandos de calidad de `AGENTS.md` no te tocan")
+	require.Equal(t, 1, strings.Count(role, readOnlyCommandShape), "says the shape of the commands once")
 	for _, forbidden := range []string{"git commit", "git checkout", "git push", "gh", "etiquetas"} {
 		require.Contains(t, role, forbidden, "lists the forbidden side effect %s", forbidden)
 	}

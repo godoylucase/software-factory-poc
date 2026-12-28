@@ -56,6 +56,8 @@ type run struct {
 	// invocation on it.
 	clock   Clock
 	started time.Time
+	// gates are the commits on which this invocation ran the Gate green.
+	gates greenGates
 }
 
 // attemptsDir is the folder of the audit of the Attempts of this invocation.

@@ -146,6 +146,41 @@ func TestReview_InvokesTheReviewerWithTheFixedPointAndTheIssue(t *testing.T) {
 	require.Equal(t, noFindingsReport, string(report))
 }
 
+// gateSection is the section of the Brief of the Reviewer that says the Gate
+// is green on the commit it reviews.
+const gateSection = "Gate"
+
+func TestReview_TheBriefSaysTheGateIsGreenWhenTheDriverRanItOnTheCommit(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.runtime.script(driver.RoleImplementer, implementationDone)
+
+	require.NoError(t, driver.Run(t.Context(), env.opts))
+
+	reviewed := strings.TrimSpace(runGit(t, env.repo.remote, "rev-parse", runBranch+"~1"))
+	gate := section(t, env.runtime.received(driver.RoleReviewer)[0].Brief, gateSection)
+	require.Contains(t, gate, "verde")
+	require.Contains(t, gate, reviewed, "the commit of the Implementer, on which the Driver ran the Gate")
+	require.Contains(t, gate, "factory-gate")
+}
+
+func TestReview_TheBriefDoesNotNameTheGateWhenTheDriverDidNotRunItOnTheCommit(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.runtime.script(driver.RoleImplementer, implementationDone)
+	env.runtime.script(driver.RoleReviewer, reviewerBlocked)
+	require.Error(t, driver.Run(t.Context(), env.opts))
+	rt := freshRuntime(env)
+
+	// The Resume starts at the review: this invocation never ran the Gate on
+	// the commit of the Implementer.
+	require.NoError(t, driver.Run(t.Context(), env.opts))
+
+	invs := rt.received(driver.RoleReviewer)
+	require.Len(t, invs, 1)
+	require.NotContains(t, sections(invs[0].Brief), gateSection)
+}
+
 func TestReview_TheFixedPointIsTheMergeBaseWithOriginMain(t *testing.T) {
 	t.Parallel()
 	env := newPreflightEnv(t)
@@ -593,11 +628,28 @@ func TestBrief_PromptOfTheReviewer_SaysTheShapeOfTheCommandsAndToNameOnlyTheSeen
 
 	role := section(t, reviewerBrief(t), "Role")
 
-	require.Equal(t, 1, strings.Count(role, commandShape), "says the shape of the commands once")
+	require.Equal(t, 1, strings.Count(role, readOnlyCommandShape), "says the shape of the commands once")
 	require.NotContains(t, role, "Para editar usás Edit y Write.", "the Reviewer does not edit")
 	_, report, ok := strings.Cut(role, "\n## Report\n")
 	require.True(t, ok, "has a section Report")
 	require.Contains(t, report, seenCommandsOnly, "the Report names only the commands whose result was seen")
+}
+
+// The Reviewer does not run make: the Driver runs the Gate before the review.
+func TestBrief_PromptOfTheReviewer_DoesNotOfferMake(t *testing.T) {
+	t.Parallel()
+
+	role := section(t, reviewerBrief(t), "Role")
+
+	require.NotContains(t, role, "`make <target>`", "make is not a command it may run")
+	require.NotContains(t, role, "correr `make` y", "make is not allowed")
+	require.NotContains(t, modeRule(t, role, twoAxesMode), "**Gate**", "in two axes the main agent does not run the Gate")
+	require.Contains(t, role, "No corrés `make`, ni vos ni tus subagentes")
+	require.Contains(t, role, "los comandos de calidad de `AGENTS.md` no te tocan")
+	require.Contains(t, role, "Si el **Brief** trae la sección «Gate», el **Gate** dio verde sobre el commit que revisás; "+
+		"si no la trae, no afirmes nada sobre el **Gate**.")
+	require.Contains(t, role, "Una sospecha que solo se confirmaría corriendo un test va como **Finding** si el código la sostiene, "+
+		"y su `summary` dice que el test no se corrió.")
 }
 
 // The Reviewer closes the review only after going through every decision of

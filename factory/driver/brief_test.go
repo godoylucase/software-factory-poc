@@ -46,7 +46,7 @@ func section(t *testing.T, brief, name string) string {
 	// The prompt of the Role has level-2 headings of its own, so a section
 	// ends at the next fixed section.
 	next := len(rest)
-	for _, fixed := range []string{"Attempt", "Ticket", "Issue padre", agreementsSection, answersSection, "Punto fijo", reviewModeSection, "Behavior Changes", "Falla", "Context pointers"} {
+	for _, fixed := range []string{"Attempt", "Ticket", "Issue padre", agreementsSection, answersSection, "Punto fijo", gateSection, reviewModeSection, "Behavior Changes", "Falla", "Context pointers"} {
 		if i := strings.Index(rest, "\n## "+fixed+"\n"); i >= 0 && i < next && fixed != name {
 			next = i
 		}
@@ -191,6 +191,11 @@ func TestBrief_PromptOfTheImplementer_CarriesTheRulesOfTheRole(t *testing.T) {
 // The commands that the permissions admit are a single make or git, as is, so
 // the prompts say that exact shape instead of letting the agent find it out.
 const commandShape = "Cada comando de Bash es un solo `make <target>` o un `git` de lectura, tal cual, " +
+	"sin `cd`, `;`, `&&`, tuberías ni redirecciones."
+
+// readOnlyCommandShape is commandShape for a Role that does not edit, which
+// does not run make: only a git that reads.
+const readOnlyCommandShape = "Cada comando de Bash es un solo `git` de lectura, tal cual, " +
 	"sin `cd`, `;`, `&&`, tuberías ni redirecciones."
 
 // seenCommandsOnly is the rule of the Report that keeps a Role from naming a

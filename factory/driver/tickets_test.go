@@ -377,6 +377,9 @@ func TestBreakdown_ReviewAndPROnTheIntegrationBranch(t *testing.T) {
 	require.Equal(t, runWorktree(env), reviews[0].Worktree, "the worktree of the integration branch")
 	require.Contains(t, section(t, reviews[0].Brief, "Ticket"), "#42: Algo", "the issue of the Run is the spec of the review")
 	require.Contains(t, section(t, reviews[0].Brief, "Issue padre"), "**Breakdown**")
+	integrated := strings.TrimSpace(runGit(t, env.repo.remote, "rev-parse", runBranch+"~1"))
+	require.Contains(t, section(t, reviews[0].Brief, gateSection), integrated,
+		"the Driver ran the Gate green on the last ticket integrated, the commit under review")
 	writer := env.runtime.received(driver.RolePRWriter)
 	require.Len(t, writer, 1)
 	changes := section(t, writer[0].Brief, "Behavior Changes")
