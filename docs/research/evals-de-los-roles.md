@@ -4,6 +4,16 @@
 
 ¿Le sirven evals a la factory, para qué **Role** conviene empezar y cuánto cuestan? Un eval acá es correr un **Role** sobre casos fijos y puntuar su **Report**, para saber si un cambio de prompt, de modelo o de effort lo mejora o lo empeora.
 
+## Qué se decidió después
+
+El 2026-12-27, en [#72](https://github.com/godoylucase/software-factory-poc/issues/72): **no se construye un motor de evals.** Bajar un 20 % el costo del review ahorra un 7 % de un **Run**, y comparar dos configs con un motor tardaría unos 56 **Runs** en pagarse. Tampoco se siembran defectos ni se agrega «Eval» al glosario.
+
+- **El ruido, medido en [#69](https://github.com/godoylucase/software-factory-poc/issues/69):** el **Reviewer** volvió a encontrar 22 de sus 27 **Findings** y trajo 12 nuevos.
+- **La única prueba que se hizo** es [el Reviewer con effort medium](reviewer-con-effort-medium.md), con reglas fijadas de antemano. No pasó: sigue `high`.
+- **Si hay que comparar otra config del Reviewer**, se vuelve a discutir el motor.
+
+Lo que sigue es la investigación original, que recomendaba construirlo.
+
 ## Fuentes y fecha
 
 Consultadas el 2026-12-24.
@@ -103,8 +113,4 @@ Sí conviene, solo para el **Reviewer** y antes de seguir bajando tokens: sin es
 2. **Sembrar entre 8 y 12 defectos** repartidos en esos cuatro casos, la mitad por eje.
 3. **Usarlo en #33** (effort `medium`) y después en #34. Fijar antes de correrlo qué pérdida se acepta.
 
-### Preguntas abiertas
-
-- ¿Qué pérdida de **Findings** se acepta a cambio de cuánto ahorro? La decide el HumanEngineer.
-- ¿El motor va en `factory/` desde el principio, o arranca en la raíz hasta probar que sirve?
-- «Eval» sería un término nuevo del glosario si se construye.
+Las preguntas que quedaban abiertas (qué pérdida se acepta, dónde vive el motor y si «Eval» entra al glosario) se contestaron en #72.
