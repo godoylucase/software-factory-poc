@@ -136,10 +136,10 @@ func TestRuntime_Invoke_TranslatesAnInvocationThatEdits(t *testing.T) {
 	}
 }
 
-// TestRuntime_Invoke_AnInvocationThatDoesNotEditRunsMakeButCannotEditFiles
-// checks that an Invocation without Edits keeps claude from editing files,
-// whatever its Role.
-func TestRuntime_Invoke_AnInvocationThatDoesNotEditRunsMakeButCannotEditFiles(t *testing.T) {
+// TestRuntime_Invoke_AnInvocationThatDoesNotEditCannotEditFilesNorRunMake
+// checks that an Invocation without Edits keeps claude from editing files and
+// from running make, whatever its Role: the Driver runs the Gate.
+func TestRuntime_Invoke_AnInvocationThatDoesNotEditCannotEditFilesNorRunMake(t *testing.T) {
 	t.Parallel()
 
 	for _, role := range []driver.Role{driver.RoleImplementer, driver.RoleReviewer, driver.RolePRWriter} {
@@ -167,7 +167,7 @@ func TestRuntime_Invoke_AnInvocationThatDoesNotEditRunsMakeButCannotEditFiles(t 
 				"--json-schema", schema,
 				"--permission-prompts", "none",
 				"--permission-mode", "dontAsk",
-				"--allowedTools", "Skill", "Agent", "Bash(make)", "Bash(make *)",
+				"--allowedTools", "Skill", "Agent",
 				"Bash(git status)", "Bash(git status *)", "Bash(git diff)", "Bash(git diff *)",
 				"Bash(git log)", "Bash(git log *)", "Bash(git show)", "Bash(git show *)",
 				"Bash(git merge-base *)",

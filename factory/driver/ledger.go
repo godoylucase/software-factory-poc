@@ -79,6 +79,7 @@ func (r *run) record(ctx context.Context, worktree string, entry ledgerEntry) er
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("no se pudo commitear: %w: %s", err, strings.TrimSpace(string(out)))
 	}
+	r.gates.committed(ctx, worktree)
 	return nil
 }
 

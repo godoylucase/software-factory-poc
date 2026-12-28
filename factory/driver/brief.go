@@ -29,6 +29,10 @@ type briefData struct {
 	// ReviewMode is how the Reviewer reviews Diff; empty for the other
 	// Roles.
 	ReviewMode reviewMode
+	// GreenGate is the commit the Reviewer reviews if the Driver ran the Gate
+	// green on it in this invocation; empty if it did not, or for the other
+	// Roles.
+	GreenGate string
 	// BehaviorChanges are the Behavior-Change: trailers of the commits of
 	// the Run; only the PR Writer gets them.
 	BehaviorChanges []string

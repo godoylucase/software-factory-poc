@@ -59,23 +59,29 @@ type permissions struct {
 	disallowed []string
 }
 
-// runMake are the tools every Role may use besides git: its skills, its
-// subagents and make.
-var runMake = []string{"Skill", "Agent", "Bash(make)", "Bash(make *)"}
+// skills are the tools every Role may use besides git: its skills and its
+// subagents.
+var skills = []string{"Skill", "Agent"}
 
-// editing are the permissions of an Atomic Agent that edits the worktree.
-// Every Atomic Agent runs make and reads git.
+// runMake is make, which runs code with every permission of whoever launches
+// the Driver. Only an Atomic Agent that edits runs it: the Driver runs the
+// Gate for the others.
+var runMake = []string{"Bash(make)", "Bash(make *)"}
+
+// editing are the permissions of an Atomic Agent that edits the worktree: it
+// runs make and reads git.
 var editing = permissions{
 	mode:       "acceptEdits",
-	allowed:    slices.Concat(runMake, readOnlyGit),
+	allowed:    slices.Concat(skills, runMake, readOnlyGit),
 	disallowed: slices.Concat(forbidden, singlePass),
 }
 
 // readOnly are the permissions of an Atomic Agent that does not edit the
-// worktree.
+// worktree: it reads git and does not run make. dontAsk denies whatever is
+// not allowed.
 var readOnly = permissions{
 	mode:       "dontAsk",
-	allowed:    slices.Concat(runMake, readOnlyGit),
+	allowed:    slices.Concat(skills, readOnlyGit),
 	disallowed: slices.Concat(forbidden, singlePass, []string{"Edit", "Write", "NotebookEdit"}),
 }
 
