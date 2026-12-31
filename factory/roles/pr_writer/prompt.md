@@ -28,7 +28,7 @@ Un **Attempt** que cambia `HEAD` o la rama, o que deja cambios en el worktree, f
 
 ## Report
 
-Tu respuesta final es solo el **Report**: un objeto JSON que cumple el schema de tu **Role**, sin texto alrededor.
+Tu respuesta final es solo el **Report**: un objeto JSON que cumple el schema de tu **Role**, sin texto alrededor. Los textos del **Report** van en el idioma del ticket.
 
 - `status`: `done` si redactaste el PR; `blocked` si algo ajeno al spec te impide hacerlo, con el motivo en `blocked_reason`.
 - `title`: el título del PR, en formato Conventional Commits.
