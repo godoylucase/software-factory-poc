@@ -590,8 +590,34 @@ func TestClient_FindPullRequest(t *testing.T) {
 	}, pr)
 	require.Equal(t, []ghCall{{args: []string{
 		"pr", "list", "--repo", repo, "--head", "factory/issue-42", "--state", "open",
-		"--json", "number,url,headRefName,baseRefName,title,body,isDraft",
+		"--limit", "100", "--json", "number,url,headRefName,baseRefName,title,body,isDraft,isCrossRepository",
 	}}}, f.calls(t))
+}
+
+func TestClient_FindPullRequest_SkipsForks(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.respond(t, 1, `[
+		{"number":9,"url":"https://github.com/owner/repo/pull/9","headRefName":"factory/issue-42","baseRefName":"main","title":"ajeno","body":"","isDraft":false,"isCrossRepository":true},
+		{"number":7,"url":"https://github.com/owner/repo/pull/7","headRefName":"factory/issue-42","baseRefName":"main","title":"feat: algo","body":"Closes #42","isDraft":true,"isCrossRepository":false}
+	]`)
+
+	pr, ok, err := newClient(f).FindPullRequest(t.Context(), "factory/issue-42")
+
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, 7, pr.Number)
+}
+
+func TestClient_FindPullRequest_OnlyForks(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.respond(t, 1, `[{"number":9,"url":"https://github.com/owner/repo/pull/9","headRefName":"factory/issue-42","baseRefName":"main","title":"ajeno","body":"","isDraft":true,"isCrossRepository":true}]`)
+
+	_, ok, err := newClient(f).FindPullRequest(t.Context(), "factory/issue-42")
+
+	require.NoError(t, err)
+	require.False(t, ok)
 }
 
 func TestClient_FindPullRequest_None(t *testing.T) {

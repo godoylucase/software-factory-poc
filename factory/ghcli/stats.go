@@ -88,22 +88,25 @@ func (c *Client) PullRequestCommits(ctx context.Context, number int) ([]stats.Co
 }
 
 // LastPullRequest implements stats.GitHub with `gh pr list`, which lists the
-// most recent pull request first.
+// most recent pull request first. It ignores pull requests from forks.
 func (c *Client) LastPullRequest(ctx context.Context, branch string) (stats.PullRequest, bool, error) {
 	out, err := c.run(ctx, "", "pr", "list", "--repo", c.repo, "--head", branch, "--state", "all",
-		"--limit", "1", "--json", "number,state")
+		"--limit", headPullRequestsLimit, "--json", "number,state,isCrossRepository")
 	if err != nil {
 		return stats.PullRequest{}, false, err
 	}
-	var raw []struct {
-		Number int    `json:"number"`
-		State  string `json:"state"`
+	type rawPR struct {
+		Number            int    `json:"number"`
+		State             string `json:"state"`
+		IsCrossRepository bool   `json:"isCrossRepository"`
 	}
+	var raw []rawPR
 	if err := json.Unmarshal(out, &raw); err != nil {
 		return stats.PullRequest{}, false, fmt.Errorf("gh pr list --head %s: salida ilegible: %w", branch, err)
 	}
-	if len(raw) == 0 {
+	pr, ok := firstOwn(raw, func(pr rawPR) bool { return pr.IsCrossRepository })
+	if !ok {
 		return stats.PullRequest{}, false, nil
 	}
-	return stats.PullRequest{Number: raw[0].Number, State: strings.ToLower(raw[0].State)}, true, nil
+	return stats.PullRequest{Number: pr.Number, State: strings.ToLower(pr.State)}, true, nil
 }

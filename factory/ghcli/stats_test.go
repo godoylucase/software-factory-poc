@@ -106,10 +106,33 @@ func TestClient_LastPullRequest(t *testing.T) {
 			require.Equal(t, tt.want, pr)
 			require.Equal(t, []ghCall{{args: []string{
 				"pr", "list", "--repo", repo, "--head", "factory/issue-42", "--state", "all",
-				"--limit", "1", "--json", "number,state",
+				"--limit", "100", "--json", "number,state,isCrossRepository",
 			}}}, f.calls(t))
 		})
 	}
+}
+
+func TestClient_LastPullRequest_SkipsForks(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.respond(t, 1, `[{"number":9,"state":"OPEN","isCrossRepository":true},{"number":7,"state":"MERGED","isCrossRepository":false}]`)
+
+	pr, ok, err := newClient(f).LastPullRequest(t.Context(), "factory/issue-42")
+
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, stats.PullRequest{Number: 7, State: stats.PullRequestMerged}, pr)
+}
+
+func TestClient_LastPullRequest_OnlyForks(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.respond(t, 1, `[{"number":9,"state":"OPEN","isCrossRepository":true}]`)
+
+	_, ok, err := newClient(f).LastPullRequest(t.Context(), "factory/issue-42")
+
+	require.NoError(t, err)
+	require.False(t, ok)
 }
 
 func TestClient_LastPullRequest_None(t *testing.T) {

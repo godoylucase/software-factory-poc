@@ -426,30 +426,49 @@ func (c *Client) UpsertComment(ctx context.Context, issue int, marker, body stri
 	return err
 }
 
+// headPullRequestsLimit is how many pull requests of a branch the searches
+// read: enough for pull requests from forks with the same branch name not to
+// hide the one of the repository.
+const headPullRequestsLimit = "100"
+
+// firstOwn returns the first pull request of prs, which `gh pr list` lists
+// most recent first, that is not from a fork.
+func firstOwn[T any](prs []T, crossRepository func(T) bool) (T, bool) {
+	for _, pr := range prs {
+		if !crossRepository(pr) {
+			return pr, true
+		}
+	}
+	var zero T
+	return zero, false
+}
+
 // FindPullRequest implements driver.GitHub with `gh pr list`. It only finds
-// open pull requests.
+// open pull requests, and ignores those from forks.
 func (c *Client) FindPullRequest(ctx context.Context, branch string) (driver.PullRequest, bool, error) {
 	out, err := c.run(ctx, "", "pr", "list", "--repo", c.repo, "--head", branch, "--state", "open",
-		"--json", "number,url,headRefName,baseRefName,title,body,isDraft")
+		"--limit", headPullRequestsLimit, "--json", "number,url,headRefName,baseRefName,title,body,isDraft,isCrossRepository")
 	if err != nil {
 		return driver.PullRequest{}, false, err
 	}
-	var raw []struct {
-		Number      int    `json:"number"`
-		URL         string `json:"url"`
-		HeadRefName string `json:"headRefName"`
-		BaseRefName string `json:"baseRefName"`
-		Title       string `json:"title"`
-		Body        string `json:"body"`
-		IsDraft     bool   `json:"isDraft"`
+	type rawPR struct {
+		Number            int    `json:"number"`
+		URL               string `json:"url"`
+		HeadRefName       string `json:"headRefName"`
+		BaseRefName       string `json:"baseRefName"`
+		Title             string `json:"title"`
+		Body              string `json:"body"`
+		IsDraft           bool   `json:"isDraft"`
+		IsCrossRepository bool   `json:"isCrossRepository"`
 	}
+	var raw []rawPR
 	if err := json.Unmarshal(out, &raw); err != nil {
 		return driver.PullRequest{}, false, fmt.Errorf("gh pr list --head %s: salida ilegible: %w", branch, err)
 	}
-	if len(raw) == 0 {
+	pr, ok := firstOwn(raw, func(pr rawPR) bool { return pr.IsCrossRepository })
+	if !ok {
 		return driver.PullRequest{}, false, nil
 	}
-	pr := raw[0]
 	return driver.PullRequest{
 		Number: pr.Number,
 		URL:    pr.URL,
