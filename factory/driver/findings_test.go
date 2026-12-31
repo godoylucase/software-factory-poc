@@ -101,7 +101,7 @@ func TestFindings_ArePublishedOnThePullRequestBeforeTheCorrectionAndMarkedCorrec
 	pr := runPullRequest(t, env)
 	require.False(t, pr.Draft)
 	commit := strings.TrimSpace(runGit(t, env.repo.remote, "rev-parse", "--short", runBranch))
-	require.Equal(t, []string{findingsCommentWith("corregidos en " + commit + ". Corrige los Findings.")},
+	require.Equal(t, []string{correctedComment(commit)},
 		visibleComments(t, env.github.pullRequestComments(pr.Number)), "the same comment, updated")
 	require.Equal(t, recordedFindings(0), summaryOf(t, env).ReviewFindings)
 	require.Contains(t, runSummaries(env)[0], "Findings: 1 de Standards y 1 de Spec.", "the readable block does not change")
@@ -175,7 +175,8 @@ func TestFindings_AFailedAttemptOfTheReviewerPublishesNothing(t *testing.T) {
 		pr := runPullRequest(t, env)
 		comments := env.github.pullRequestComments(pr.Number)
 		require.Len(t, comments, 1)
-		require.True(t, strings.HasSuffix(comments[0], findingsList), comments[0])
+		require.True(t, strings.HasSuffix(comments[0],
+			findingsListWith("Agrega el comentario del paquete. (corrección)", "Agrega el test del reintento. (corrección)")), comments[0])
 		for _, body := range env.github.pullRequestCommentWrites(pr.Number) {
 			require.NotContains(t, body, "dirty.go", "the failed Attempt publishes nothing")
 		}
@@ -226,7 +227,7 @@ func TestFindings_AResumeAfterACommitOfTheHumanEngineerRepeatsTheReviewWithItsOw
 	rt.script(driver.RoleReviewer, fakeAttempt{report: `{"status": "done", "summary": "Uno.", "findings": [
 	  {"axis": "spec", "file": "fix.go", "line": 3, "summary": "Falta un caso.", "suggestion": "Agregalo."}
 	]}`})
-	rt.script(driver.RoleImplementer, fakeAttempt{edits: fixEdits, report: fixReport})
+	rt.script(driver.RoleImplementer, fakeAttempt{edits: fixEdits, report: fixOneReport})
 
 	require.NoError(t, driver.Run(t.Context(), env.opts))
 
@@ -238,7 +239,8 @@ func TestFindings_AResumeAfterACommitOfTheHumanEngineerRepeatsTheReviewWithItsOw
 	require.True(t, strings.HasSuffix(comments[0], findingsList), "the comment of the Resume 0 keeps its list")
 	require.True(t, strings.HasPrefix(comments[1], findingsMarkerOf("1")))
 	require.Contains(t, comments[1], "Estado: corregidos en ")
-	require.True(t, strings.HasSuffix(comments[1], "### Spec\n\n1. `fix.go:3`: Falta un caso.\n   Sugerencia: Agregalo.\n"), comments[1])
+	require.True(t, strings.HasSuffix(comments[1],
+		"### Spec\n\n1. `fix.go:3`: Falta un caso.\n   Sugerencia: Agregalo.\n   Qué se hizo: Agrega el caso. (corrección)\n"), comments[1])
 	require.NotContains(t, comments[1], "### Standards", "an axis without Findings has no title")
 
 	want := append(recordedFindings(0), driver.RunFinding{
@@ -275,6 +277,8 @@ func TestFindings_ThatCannotBePublishedWarnAndTheRunGoesOn(t *testing.T) {
 		name     string
 		setup    func(env *preflightEnv)
 		reviewer fakeAttempt
+		// fix is the Report of the correction; fixReport if empty.
+		fix      string
 		wantWarn string
 		// wantWarnings is how many warnings about the Findings there are: one
 		// per write of the comment that fails.
@@ -302,6 +306,7 @@ func TestFindings_ThatCannotBePublishedWarnAndTheRunGoesOn(t *testing.T) {
 			reviewer: fakeAttempt{report: `{"status": "done", "summary": "Largo.", "findings": [
 			  {"axis": "spec", "file": "a.go", "summary": "` + strings.Repeat("x", 70000) + `", "suggestion": "Acortalo."}
 			]}`},
+			fix:          fixOneReport,
 			wantWarn:     "GitHub acepta hasta 65536",
 			wantWarnings: 2,
 		},
@@ -311,7 +316,11 @@ func TestFindings_ThatCannotBePublishedWarnAndTheRunGoesOn(t *testing.T) {
 			t.Parallel()
 			env := newPreflightEnv(t)
 			tt.setup(env)
-			env.runtime.script(driver.RoleImplementer, implementationDone, fakeAttempt{edits: fixEdits, report: fixReport})
+			fix := tt.fix
+			if fix == "" {
+				fix = fixReport
+			}
+			env.runtime.script(driver.RoleImplementer, implementationDone, fakeAttempt{edits: fixEdits, report: fix})
 			env.runtime.script(driver.RoleReviewer, tt.reviewer)
 
 			require.NoError(t, driver.Run(t.Context(), env.opts))
@@ -342,7 +351,7 @@ func TestFindings_ARunWithABreakdownPublishesThemOnItsPullRequest(t *testing.T) 
 
 	pr := runPullRequest(t, env)
 	commit := strings.TrimSpace(runGit(t, env.repo.remote, "rev-parse", "--short", runBranch))
-	require.Equal(t, []string{findingsCommentWith("corregidos en " + commit + ". Corrige los Findings.")},
+	require.Equal(t, []string{correctedComment(commit)},
 		visibleComments(t, env.github.pullRequestComments(pr.Number)))
 	require.Equal(t, recordedFindings(0), summaryOf(t, env).ReviewFindings)
 }
@@ -426,7 +435,7 @@ func TestFindings_AResumeThatStoppedInTheCorrectionCorrectsThePublishedFindings(
 				require.Equal(t, "fix.go", filesOf(t, env, runBranch), "the review commit carries the corrections")
 				require.Equal(t, "done", remoteLog(t, env, "%(trailers:key=Factory-Review,valueonly)"))
 				commit := strings.TrimSpace(runGit(t, env.repo.remote, "rev-parse", "--short", runBranch))
-				require.Equal(t, []string{findingsCommentWith("corregidos en " + commit + ". Corrige los Findings.")},
+				require.Equal(t, []string{correctedComment(commit)},
 					visibleComments(t, env.github.pullRequestComments(pr.Number)),
 					"the same comment of the Findings, which ends corrected")
 
@@ -462,7 +471,7 @@ func TestFindings_AResumeCorrectsTheFindingsOfTheMostRecentComment(t *testing.T)
 	require.Len(t, comments, 2)
 	older := comments[0]
 	rt := freshRuntime(env)
-	rt.script(driver.RoleImplementer, fakeAttempt{edits: fixEdits, report: fixReport})
+	rt.script(driver.RoleImplementer, fakeAttempt{edits: fixEdits, report: fixOneReport})
 
 	require.NoError(t, driver.Run(t.Context(), env.opts))
 
@@ -569,7 +578,7 @@ func TestFindings_TheHiddenBlockKeepsEveryFindingWhole(t *testing.T) {
 	require.True(t, ok)
 	require.NotContains(t, block, "-->", "nothing in the hidden block closes the HTML comment")
 	rt := freshRuntime(env)
-	rt.script(driver.RoleImplementer, fakeAttempt{edits: fixEdits, report: fixReport})
+	rt.script(driver.RoleImplementer, fakeAttempt{edits: fixEdits, report: fixOneReport})
 
 	require.NoError(t, driver.Run(t.Context(), env.opts))
 

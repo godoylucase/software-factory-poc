@@ -46,6 +46,19 @@
           "reason": {"enum": ["doubt", "ask_always", "contradiction"]}
         }
       }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["finding", "action", "kind"],
+        "properties": {
+          "finding": {"type": "integer", "minimum": 1},
+          "action": {"type": "string", "minLength": 1},
+          "kind": {"enum": ["correction", "autonomous_decision"]}
+        }
+      }
     }
   },
   "allOf": [

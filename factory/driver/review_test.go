@@ -29,13 +29,29 @@ const findingsReport = `{
   ]
 }`
 
-// fixReport is a valid done Report of the Implementer of the correction round.
+// fixReport is a valid done Report of the Implementer of the correction round
+// of two Findings, as findingsReport has.
 const fixReport = `{
   "status": "done",
   "summary": "Corrige los Findings.",
   "behavior_changes": [{"description": "Run reintenta una vez más"}],
   "autonomous_decisions": [],
-  "open_questions": []
+  "open_questions": [],
+  "findings": [
+    {"finding": 1, "action": "Agrega el comentario del paquete.", "kind": "correction"},
+    {"finding": 2, "action": "Agrega el test del reintento.", "kind": "correction"}
+  ]
+}`
+
+// fixOneReport is a valid done Report of the Implementer of the correction
+// round of a single Finding.
+const fixOneReport = `{
+  "status": "done",
+  "summary": "Corrige el Finding.",
+  "behavior_changes": [],
+  "autonomous_decisions": [],
+  "open_questions": [],
+  "findings": [{"finding": 1, "action": "Agrega el caso.", "kind": "correction"}]
 }`
 
 // retryableSubagentsWithoutReport is an error of the runtime of the Reviewer

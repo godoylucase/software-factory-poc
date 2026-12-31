@@ -3,7 +3,10 @@ package driver
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
+
+	"github.com/godoylucase/software-factory-poc/factory/workspace"
 )
 
 // implement runs the Stage of implementation: it invokes the Implementer,
@@ -50,6 +53,9 @@ type implementerAttempt struct {
 	start string
 	// rep receives the Report of the Attempt.
 	rep *implementerReport
+	// findings is how many Findings the correction of the review corrects,
+	// which a done Report accounts for one by one; 0 in the other rounds.
+	findings int
 }
 
 func (k *implementerAttempt) report() any { return k.rep }
@@ -59,11 +65,17 @@ func (k *implementerAttempt) check(context.Context, attempt) (*fault, error) {
 	return nil, nil
 }
 
-// settle asks on GitHub with open_question; otherwise the Gate of the ticket
-// has to be green.
+// settle asks on GitHub with open_question; otherwise, in the correction of
+// the review, the Report has to account for every Finding, or the Attempt
+// fails by schema, and the Gate of the ticket has to be green.
 func (k *implementerAttempt) settle(ctx context.Context, a attempt) (attemptResult, error) {
 	if k.rep.Status == statusOpenQuestion {
 		return k.ask(ctx, a)
+	}
+	if k.findings > 0 {
+		if err := k.rep.checkFindings(k.findings); err != nil {
+			return a.fail(fault{kind: faultSchema, err: err, reportPath: filepath.Join(a.dir, workspace.ReportFile)}), nil
+		}
 	}
 	return k.runGate(ctx, a)
 }

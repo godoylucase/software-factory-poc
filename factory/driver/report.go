@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
@@ -23,6 +24,72 @@ type implementerReport struct {
 	BehaviorChanges     []behaviorChange     `json:"behavior_changes"`
 	AutonomousDecisions []autonomousDecision `json:"autonomous_decisions"`
 	OpenQuestions       []openQuestion       `json:"open_questions"`
+	// Findings are what the Implementer did with each Finding, in the
+	// correction of the review; empty in the other rounds.
+	Findings []findingOutcome `json:"findings"`
+}
+
+// findingOutcome is what the Implementer did with a Finding, by its number in
+// the Brief: in one line, and whether it was a correction or an Autonomous
+// Decision.
+type findingOutcome struct {
+	Finding int    `json:"finding"`
+	Action  string `json:"action"`
+	Kind    string `json:"kind"`
+}
+
+// outcomeDecision is the kind of a findingOutcome settled with an Autonomous
+// Decision, as the schema of the Report names it; the other kind is a
+// correction.
+const outcomeDecision = "autonomous_decision"
+
+// text returns o as the comment of the Findings shows it, next to its
+// Finding.
+func (o findingOutcome) text() string {
+	kind := "corrección"
+	if o.Kind == outcomeDecision {
+		kind = "**Autonomous Decision**"
+	}
+	return fmt.Sprintf("%s (%s)", oneLine(o.Action), kind)
+}
+
+// checkFindings checks that r accounts for each of count Findings, by their
+// number in the Brief: all of them, none repeated nor out of range, and that
+// one settled with an Autonomous Decision comes with the decisions recorded.
+// Its error says every problem.
+func (r implementerReport) checkFindings(count int) error {
+	var problems []string
+	seen := make(map[int]bool, len(r.Findings))
+	for _, o := range r.Findings {
+		switch {
+		case o.Finding < 1 || o.Finding > count:
+			problems = append(problems, fmt.Sprintf("nombra el Finding %d, que no existe: el Brief trae %d", o.Finding, count))
+		case seen[o.Finding]:
+			problems = append(problems, fmt.Sprintf("repite el Finding %d", o.Finding))
+		}
+		seen[o.Finding] = true
+		if o.Kind == outcomeDecision && len(r.AutonomousDecisions) == 0 {
+			problems = append(problems, fmt.Sprintf("el Finding %d dice que fue una Autonomous Decision y `autonomous_decisions` está vacía", o.Finding))
+		}
+	}
+	for n := 1; n <= count; n++ {
+		if !seen[n] {
+			problems = append(problems, fmt.Sprintf("falta el Finding %d", n))
+		}
+	}
+	if len(problems) == 0 {
+		return nil
+	}
+	return fmt.Errorf("la lista `findings` tiene que traer una entrada por Finding: %s", strings.Join(problems, "; "))
+}
+
+// outcomes returns the entries of r by the number of their Finding.
+func (r implementerReport) outcomes() map[int]findingOutcome {
+	out := make(map[int]findingOutcome, len(r.Findings))
+	for _, o := range r.Findings {
+		out[o.Finding] = o
+	}
+	return out
 }
 
 type behaviorChange struct {

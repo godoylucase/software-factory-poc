@@ -33,7 +33,7 @@ func TestDecisions_TheReviewerAndTheCorrectionGetTheRecordedDecisions(t *testing
 	env := newPreflightEnv(t)
 	env.runtime.script(driver.RoleImplementer,
 		fakeAttempt{edits: featureEdits, report: doneWith(t, "Agrega feature.go.", trickyText)},
-		fakeAttempt{edits: fixEdits, report: doneWith(t, "Corrige los Findings.")})
+		fakeAttempt{edits: fixEdits, report: fixedWith(t, bothCorrected)})
 	env.runtime.script(driver.RoleReviewer, fakeAttempt{report: findingsReport})
 
 	require.NoError(t, driver.Run(t.Context(), env.opts))
@@ -88,7 +88,7 @@ func TestDecisions_WithBreakdownTheReviewerGetsThemAllAndATicketOnlyItsOwn(t *te
 			fakeAttempt{edits: map[string]string{"Makefile": scriptedMakefile}, report: doneWith(t, "Arregla el Gate.", fix)})
 		env.runtime.scriptTicket(102, held(b, holdB))
 		env.runtime.script(driver.RoleReviewer, fakeAttempt{report: findingsReport})
-		env.runtime.scriptTicket(issueNumber, fakeAttempt{edits: fixEdits, report: doneWith(t, "Corrige los Findings.")})
+		env.runtime.scriptTicket(issueNumber, fakeAttempt{edits: fixEdits, report: fixedWith(t, bothCorrected)})
 
 		require.NoError(t, runBThenA(t, env, holdA, holdB))
 

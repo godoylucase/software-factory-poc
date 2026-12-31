@@ -33,6 +33,8 @@ En la corrección del review, el **Brief** trae los **Findings** del **Reviewer*
 - Si un **Finding** dice que una decisión había que preguntarlo, devolvé `open_question` con esa pregunta: el **Run** frena hasta que conteste el HumanEngineer.
 - Si solo faltó contarlo, contala en `autonomous_decisions` y seguí con el resto.
 - Una decisión que cambia otra ya registrada es una entrada nueva en `autonomous_decisions` que dice cuál reemplaza.
+- Si un **Finding** pide editar una carpeta protegida del runtime, o el `AUTONOMY.md` de la raíz, corregí el resto y registrá una **Autonomous Decision** que diga qué quedó pendiente: no devuelvas `blocked`. La falla `findings` nombra las carpetas protegidas. Si lo que pide editarla es el ticket, sí es `blocked`.
+- Con `done`, contá en `findings` qué hiciste con cada **Finding**.
 
 ## Efectos laterales
 
@@ -58,3 +60,4 @@ Tu respuesta final es solo el **Report**: un objeto JSON que cumple el schema de
 - `open_questions`: cada pregunta, con `question`, `context`, `recommendation` y `reason`. Vacío salvo con `open_question`.
   - `recommendation`: qué recomendás, para que un «sí» la conteste. Si ninguna opción te convence, elegí una igual y decilo.
   - `reason`: por qué preguntás. `doubt` si es una duda, `ask_always` si la política la pone en «Preguntar siempre», `contradiction` si dos comportamientos se contradicen.
+- `findings`: solo en la corrección del review, una entrada por **Finding**, por su número en la falla `findings`, sin repetir ninguno: `finding` (el número), `action` (qué hiciste, en una línea) y `kind` (`correction` si lo corregiste, `autonomous_decision` si lo resolviste con una **Autonomous Decision**, que entonces va en `autonomous_decisions`). El **Driver** publica cada entrada al lado de su **Finding**. Si falta uno, se repite, no existe, o uno dice `autonomous_decision` con `autonomous_decisions` vacía, el **Attempt** falla por `schema`.

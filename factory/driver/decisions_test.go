@@ -88,7 +88,7 @@ func TestDecisions_TheImplementationAndTheCorrectionReachThePullRequestApart(t *
 	fix := decisionNamed("corrección")
 	env.runtime.script(driver.RoleImplementer,
 		fakeAttempt{edits: featureEdits, report: doneWith(t, "Agrega feature.go.", trickyText)},
-		fakeAttempt{edits: fixEdits, report: doneWith(t, "Corrige los Findings.", fix)})
+		fakeAttempt{edits: fixEdits, report: fixedWith(t, bothCorrected, fix)})
 	env.runtime.script(driver.RoleReviewer, fakeAttempt{report: findingsReport})
 
 	require.NoError(t, driver.Run(t.Context(), env.opts))
@@ -122,7 +122,7 @@ func TestDecisions_TheRunSummaryCarriesThemWithTheirOriginTheirTicketAndTheirRes
 	fix := decisionNamed("corrección")
 	env.runtime.script(driver.RoleImplementer,
 		fakeAttempt{edits: featureEdits, report: doneWith(t, "Agrega feature.go.", trickyText)},
-		fakeAttempt{edits: fixEdits, report: doneWith(t, "Corrige los Findings.", fix)})
+		fakeAttempt{edits: fixEdits, report: fixedWith(t, bothCorrected, fix)})
 	env.runtime.script(driver.RoleReviewer, fakeAttempt{report: findingsReport})
 
 	require.NoError(t, driver.Run(t.Context(), env.opts))
@@ -203,7 +203,7 @@ func TestDecisions_TheRunSummaryRecordsTheResumeOfEachDecision(t *testing.T) {
 	env.runtime.script(driver.RoleReviewer, reviewerBlocked)
 	require.Error(t, driver.Run(t.Context(), env.opts))
 	freshRuntime(env)
-	env.runtime.script(driver.RoleImplementer, fakeAttempt{edits: fixEdits, report: doneWith(t, "Corrige los Findings.", fix)})
+	env.runtime.script(driver.RoleImplementer, fakeAttempt{edits: fixEdits, report: fixedWith(t, bothCorrected, fix)})
 	env.runtime.script(driver.RoleReviewer, fakeAttempt{report: findingsReport})
 
 	require.NoError(t, driver.Run(t.Context(), env.opts))

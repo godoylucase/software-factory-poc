@@ -37,9 +37,9 @@ type finding struct {
 // correct all of them, verified by the Gate of the ticket. There is a single
 // round. It ends in a commit with Factory-Review: done, empty without
 // Findings, and pushes it. The comment of the Findings ends saying whether
-// they were corrected. The Briefs of the Reviewer and of the Implementer of
-// the correction carry the Autonomous Decisions of the Run Ledger, of every
-// ticket.
+// they were corrected and, next to each one, what was done with it. The
+// Briefs of the Reviewer and of the Implementer of the correction carry the
+// Autonomous Decisions of the Run Ledger, of every ticket.
 //
 // A Resume that finds on pr the Findings of a review of the same commit that
 // the Run did not end does not invoke the Reviewer: it corrects those
@@ -79,11 +79,13 @@ func (r *run) review(ctx context.Context, worktree string, pr PullRequest) error
 		published, resume = publishedReview{Commit: start, Findings: report.Findings}, r.resume
 	}
 	findings := published.Findings
-	publish := func(state string) { r.publishFindings(ctx, pr, resume, published, state) }
+	publish := func(state string, outcomes map[int]findingOutcome) {
+		r.publishFindings(ctx, pr, resume, published, state, outcomes)
+	}
 
 	var fix implementerReport
 	if len(findings) > 0 {
-		publish("corrección pendiente.")
+		publish("corrección pendiente.", nil)
 		worktree, fix, err = r.correct(ctx, worktree, start, findings, decisions)
 	}
 	var commit string
@@ -96,10 +98,10 @@ func (r *run) review(ctx context.Context, worktree string, pr PullRequest) error
 	if err != nil {
 		// Only the short cause: the message of err is for the terminal, with
 		// local paths and the end of the log of the Gate.
-		publish(fmt.Sprintf("sin corregir: el **Run** frenó por %s.", exitOf(err).render()))
+		publish(fmt.Sprintf("sin corregir: el **Run** frenó por %s.", exitOf(err).render()), nil)
 		return err
 	}
-	publish(fmt.Sprintf("corregidos en %s. %s", commit, oneLine(fix.Summary)))
+	publish(fmt.Sprintf("corregidos en %s.", commit), fix.outcomes())
 	return nil
 }
 
@@ -172,13 +174,16 @@ func diffSizeOf(ctx context.Context, worktree, fixedPoint string) (diffSize, err
 
 // correct runs the round in which the Implementer corrects findings on
 // worktree, which starts from start, with decisions, the section of the
-// Autonomous Decisions already recorded. It returns the worktree it left and
-// the Report of the Implementer.
+// Autonomous Decisions already recorded. Its Brief names the protected
+// directories of the runtime, and its done Report has to say what was done
+// with each Finding. It returns the worktree it left and the Report of the
+// Implementer.
 func (r *run) correct(ctx context.Context, worktree, start string, findings []finding, decisions string) (string, implementerReport, error) {
 	r.summary.correctionStarted()
 	var fix implementerReport
 	round := r.implementerRound(StageReview, start, nil,
-		&fault{kind: faultFindings, origin: originReview, findings: findings}, &fix)
+		&fault{kind: faultFindings, origin: originReview, findings: findings, protected: r.runtime.ProtectedDirs()}, &fix)
+	round.kind = &implementerAttempt{r: r, stage: StageReview, start: start, rep: &fix, findings: len(findings)}
 	round.data.Decisions = decisions
 	worktree, err := r.runAttempts(ctx, round, worktree)
 	return worktree, fix, err

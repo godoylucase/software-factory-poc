@@ -172,6 +172,8 @@ type fault struct {
 	problems []string
 	// findings are the Findings of the Reviewer, for a findings.
 	findings []finding
+	// protected are the ProtectedDirs of the runtime, for a findings.
+	protected []string
 	// report is the Report the Falla carries, if any: the one of the
 	// Attempt that failed, or the one of the implementation of the ticket
 	// for a Falla of the merge.
@@ -219,7 +221,7 @@ func (f fault) brief() string {
 	case faultConflict:
 		text = f.conflictBrief()
 	case faultFindings:
-		text = findingsBrief(f.findings)
+		text = findingsBrief(f.findings, f.protected)
 	case faultSchema:
 		text = fmt.Sprintf("Falla `schema` del Attempt %d: tu **Report** no cumple el schema de tu **Role** (%v).", f.attempt, f.err)
 	case faultSideEffect:
@@ -325,11 +327,22 @@ func (f fault) sideEffectBrief() string {
 }
 
 // findingsBrief is the Falla `findings` of the Brief of the Implementer in
-// the correction round: every Finding of the Reviewer.
-func findingsBrief(findings []finding) string {
+// the correction round: every Finding of the Reviewer, numbered, and the
+// protected directories of the runtime, which no Run can edit.
+func findingsBrief(findings []finding, protected []string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Falla `findings`: el **Reviewer** devolvió %d **Findings** sobre los cambios del **Run**. "+
-		"Corregilos todos, sin excepción, y dejá el **Gate** del ticket en verde.\n\n", len(findings))
+		"Corregilos todos, sin excepción, y dejá el **Gate** del ticket en verde. "+
+		"En `findings` de tu **Report**, contá qué hiciste con cada uno, por su número.\n\n", len(findings))
+	if len(protected) == 0 {
+		b.WriteString("El runtime no declara carpetas protegidas.\n\n")
+	} else {
+		dirs := make([]string, 0, len(protected))
+		for _, d := range protected {
+			dirs = append(dirs, "`"+d+"`")
+		}
+		fmt.Fprintf(&b, "Carpetas protegidas del runtime, que un **Run** no puede editar: %s.\n\n", strings.Join(dirs, ", "))
+	}
 	for i, f := range findings {
 		where := f.File
 		if f.Line != nil {
