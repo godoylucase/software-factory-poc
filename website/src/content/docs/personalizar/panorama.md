@@ -35,10 +35,10 @@ Esto define qué checks pueden correr por su cuenta:
 | Agente | Edita archivos | Puede ejecutar |
 | --- | --- | --- |
 | `Implementer` | Sí | `make <target>`, `git` de solo lectura |
-| `Reviewer` | No | `make <target>`, `git` de solo lectura |
-| `PRWriter` | No | `make <target>`, `git` de solo lectura |
+| `Reviewer` | No | `git` de solo lectura |
+| `PRWriter` | No | `git` de solo lectura |
 
-Ninguno puede commitear, pushear ni usar `gh`: eso lo hace el `Driver`. Y el único comando de tu stack que pueden ejecutar es un target de `make`. Un `npm test` o un `go test ./...` suelto no corre. Tiene que estar detrás de un target.
+Ninguno puede commitear, pushear ni usar `gh`: eso lo hace el `Driver`. De tu stack, el `Implementer` solo puede ejecutar targets de `make`: un `npm test` o un `go test ./...` suelto no corre, tiene que estar detrás de un target. El `Reviewer` y el `PRWriter` no ejecutan nada de tu stack. Leen el código, y el `Gate` lo corre el `Driver`.
 
 ## Lo que no se personaliza
 

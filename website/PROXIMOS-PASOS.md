@@ -39,7 +39,7 @@ El `--force` importa después de tocar `astro.config.mjs` o los colores del cód
 2. **Probar las guías en un repo vacío**, siguiéndolas al pie de la letra: instalar, correr `make factory-doctor` y completar un `Run` con un issue chico.
 3. **Revisar los textos.** No pasaron por una revisión de estilo aparte (el skill `reviewing-technical-prose`).
 4. **Completar el contenido.** Faltan el formato de `tickets.json`, cómo leer la salida de `make factory-stats` y capturas del `Dashboard`.
-5. **Evitar que se desactualice.** Varios datos están dos veces, en `factory/README.md` y en el sitio. Hay que elegir cuál manda y sumar a CI que el sitio compile.
+5. **Evitar que se desactualice.** Varios datos están dos veces, en `factory/README.md` y en el sitio. Hay que elegir cuál manda. Que el sitio compile ya lo comprueba el workflow `docs` en cada PR que lo toca, pero no detecta un dato viejo.
 6. **Sacar el aviso de borrador.** Está en `src/content.config.ts`.
 
 ## Decisiones tomadas

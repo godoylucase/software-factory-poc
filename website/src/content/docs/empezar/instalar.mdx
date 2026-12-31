@@ -7,6 +7,10 @@ import { Steps, Aside } from '@astrojs/starlight/components';
 
 La factory se copia dentro de tu repo, en la carpeta `factory/`. Al terminar esta página, `make factory-doctor` te va a confirmar que todo está en su lugar.
 
+<Aside type="danger" title="Usala solo con issues de gente de confianza">
+Un `Run` ejecuta el código que los agentes escriben a partir del issue, sin sandbox y con los permisos de quien lo lanza. Además, publica su rama antes de que una persona mire el diff. Un issue escrito con mala intención puede hacer en tu máquina cualquier cosa que puedas hacer vos.
+</Aside>
+
 ## Antes de empezar
 
 En tu máquina necesitás:

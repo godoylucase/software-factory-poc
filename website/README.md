@@ -1,6 +1,6 @@
 # Sitio de documentación de la factory
 
-> **En progreso.** Es una prueba de concepto: no está publicada y sus pasos no se probaron en un repo real. Qué falta y cómo retomarla está en [PROXIMOS-PASOS.md](PROXIMOS-PASOS.md).
+> **En progreso.** Es una prueba de concepto: está [publicada](https://godoylucase.github.io/software-factory-poc/) con un aviso de borrador, y sus pasos no se probaron en un repo real. Qué falta y cómo retomarla está en [PROXIMOS-PASOS.md](PROXIMOS-PASOS.md).
 
 Documentación para quien usa la factory, hecha con [Starlight](https://starlight.astro.build/). Las páginas están en `src/content/docs/`.
 

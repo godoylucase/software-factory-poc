@@ -6,6 +6,17 @@
 
 **Respuesta corta.** Un **Atomic Agent** de cualquier **Role** puede ejecutar código arbitrario con los permisos del usuario que lanzó el **Driver**: alcanza con `make`. Las reglas de permisos ordenan lo que hace un modelo que colabora, no contienen a uno que sigue instrucciones ajenas. Y hay más caminos para el texto de un tercero que los comentarios que ya se filtran: el cuerpo del issue editado después de etiquetado y los comentarios que el **Driver** reconoce por su marcador sin mirar quién los escribió.
 
+## Qué se decidió después
+
+Entre el 2026-12-27 y el 2026-12-28:
+
+- **Sandbox**, en [#12](https://github.com/godoylucase/software-factory-poc/issues/12): los **Atomic Agents** y el **Gate** van a correr dentro de uno, con `sandbox-runtime` si el prototipo ([#82](https://github.com/godoylucase/software-factory-poc/issues/82)) lo confirma. El spec es [#83](https://github.com/godoylucase/software-factory-poc/issues/83). Hasta entonces, un **Run** sigue corriendo sin aislamiento.
+- **El Reviewer y el PR Writer ya no pueden correr `make`** ([#84](https://github.com/godoylucase/software-factory-poc/issues/84)). Donde este documento dice que cualquier **Role** ejecuta código con `make`, hoy vale solo para el **Implementer**.
+- **`SECURITY.md` y la advertencia** de usar la factory solo con issues de gente de confianza ([#85](https://github.com/godoylucase/software-factory-poc/issues/85)).
+- **Los marcadores sin autor y los PRs de forks** tienen su issue: [#74](https://github.com/godoylucase/software-factory-poc/issues/74) y [#75](https://github.com/godoylucase/software-factory-poc/issues/75).
+
+Lo que sigue es la investigación original, con los permisos de esa fecha.
+
 ## Fuentes y fecha
 
 Consultadas el 2026-12-24.

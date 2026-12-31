@@ -150,12 +150,12 @@ El criterio: todo lo que tu CI exige para mergear y se corre en pocos minutos. C
 
 Lo que tarda mucho o necesita un entorno aparte (una matriz de versiones, pruebas de punta a punta, armar imágenes) conviene dejarlo en tu [CI](/personalizar/ci-y-github/), que corre sin que el agente espere.
 
-## Los agentes solo corren `make`
+## El `Implementer` solo corre `make`
 
-Tanto el `Implementer` como el `Reviewer` y el `PRWriter` ejecutan únicamente `make <target>`, sin `cd`, `&&` ni redirecciones. Por eso:
+De tu stack, el `Implementer` ejecuta únicamente `make <target>`, sin `cd`, `&&` ni redirecciones. El `Reviewer` y el `PRWriter` no pueden correr `make`: el `Gate` lo corre el `Driver`. Por eso:
 
-- Cada herramienta que quieras que usen tiene que estar detrás de un target con un nombre claro.
-- El `Implementer` corre `make factory-gate` antes de devolver `done`, y además los comandos de calidad que lea en `AGENTS.md`. Listalos ahí, por nombre de target:
+- Cada herramienta que quieras que use tiene que estar detrás de un target con un nombre claro.
+- Corre `make factory-gate` antes de devolver `done`, y además los comandos de calidad que lea en `AGENTS.md`. Listalos ahí, por nombre de target:
 
   ```markdown
   ## Comandos de calidad
