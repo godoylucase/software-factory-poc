@@ -8,7 +8,11 @@ TODO(factory): las convenciones que un agente tiene que respetar y no deduce del
 
 ## Estándares de código
 
-La guía de estilo y cuándo preguntar están en `CODING_STANDARDS.md`. Quien implementa lo lee antes de escribir código; quien revisa lo usa como referencia de Standards.
+La guía de estilo está en `CODING_STANDARDS.md`. Quien implementa lo lee antes de escribir código; quien revisa lo usa como referencia de Standards.
+
+## Autonomía
+
+Qué decide solo un agente y qué le pregunta al HumanEngineer está en `AUTONOMY.md`.
 
 ## Comandos de calidad
 

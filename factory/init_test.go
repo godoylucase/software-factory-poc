@@ -20,6 +20,7 @@ var clientTemplates = map[string]string{
 	"AGENTS.md":                          "AGENTS.md",
 	"CODING_STANDARDS.md":                "CODING_STANDARDS.md",
 	"GLOSSARY.md":                        "GLOSSARY.md",
+	"AUTONOMY.md":                        "AUTONOMY.md",
 	"CLAUDE.md":                          "CLAUDE.md",
 	".gitignore":                         "gitignore",
 	".github/ISSUE_TEMPLATE/factory.yml": "issue-form.yml",
@@ -104,6 +105,16 @@ func TestFactoryInit_MarksWhatTheClientCompletes(t *testing.T) {
 	}
 }
 
+func TestFactoryInit_TheAutonomyPolicyIsInItsOwnFile(t *testing.T) {
+	t.Parallel()
+	policy := "\n" + template(t, "AUTONOMY.md")
+	for _, section := range []string{"# Autonomía", "## Decidir y contarlo", "## Preguntar siempre", "## Ante la duda"} {
+		require.Contains(t, policy, "\n"+section+"\n", "el template de AUTONOMY.md tiene %q", section)
+	}
+	require.NotContains(t, template(t, "CODING_STANDARDS.md"), "Cuándo preguntar", "cuándo preguntar va en AUTONOMY.md")
+	require.Contains(t, template(t, "AGENTS.md"), "AUTONOMY.md", "el template de AGENTS.md manda a AUTONOMY.md")
+}
+
 func TestFactoryInit_TheGateOfTheTemplateFailsUntilCompleted(t *testing.T) {
 	t.Parallel()
 	client := newDeployedRepo(t)
@@ -145,6 +156,7 @@ func TestFactoryInit_NeverChangesAnExistingFile(t *testing.T) {
 		"AGENTS.md":                          "# Proyecto\n",
 		"CODING_STANDARDS.md":                "# Estándares propios\n",
 		"GLOSSARY.md":                        "# Glosario propio\n",
+		"AUTONOMY.md":                        "# Autonomía propia\n",
 		"CLAUDE.md":                          "Instrucciones propias.\n",
 		".gitignore":                         "/out/\n",
 		".github/ISSUE_TEMPLATE/factory.yml": "name: propio\n",

@@ -92,6 +92,9 @@ _Evitar_: Check en prosa, validation
 Cambio que declara un **Implementer** y que quien usa la librería nota distinto (firma, error o semántica); alimenta el Merge Danger del PR y el eje Spec del review.
 _Evitar_: Breaking change, side effect
 
+**Autonomy Policy**:
+Reglas de cada cliente, en su `AUTONOMY.md`, que dicen qué decide solo un **Atomic Agent** durante un **Run** y qué le pregunta al HumanEngineer. No cubre qué PR se mergea sin preguntar.
+
 **Finding**:
 Observación de un **Reviewer** sobre el eje Standards o el eje Spec, que un **Implementer** corrige.
 _Evitar_: Issue, comentario, hallazgo menor

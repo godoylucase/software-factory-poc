@@ -13,7 +13,3 @@ TODO(factory): las reglas propias del proyecto que la guía base no cubre o que 
 ## Lo que hace cumplir la herramienta
 
 TODO(factory): qué comprueban el formato, el lint y los tests, para que el review no lo revise a mano.
-
-## Cuándo preguntar
-
-TODO(factory): las decisiones que un agente no toma solo, por ejemplo agregar una dependencia, cambiar una interfaz pública o abrir un seam de test nuevo. Ante una de ellas, el **Implementer** devuelve `open_question` en lugar de elegir.

@@ -39,6 +39,8 @@ const (
 	stateDir = ".factory/"
 	// claudeFile imports AGENTS.md for the runtime claude.
 	claudeFile = "CLAUDE.md"
+	// autonomyFile is the Autonomy Policy of the client, always at the root.
+	autonomyFile = "AUTONOMY.md"
 )
 
 // agentsImport matches the line of CLAUDE.md that imports AGENTS.md.
@@ -271,17 +273,29 @@ func definesTarget(db, target string) bool {
 }
 
 // checkFiles checks the files of the client in dir: the context pointers,
-// the link of AGENTS.md to the rule of /to-tickets, the import of CLAUDE.md,
-// that git ignores .factory/ and that no TODO(factory): is left.
+// the Autonomy Policy, the link of AGENTS.md to the rule of /to-tickets, the
+// import of CLAUDE.md, that git ignores .factory/ and that no TODO(factory):
+// is left. The Autonomy Policy is a requirement of its own, whether the
+// context pointers list it or not.
 func checkFiles(ctx context.Context, dir string, pointers []string) []Problem {
 	var problems []Problem
 	for _, p := range pointers {
+		if filepath.Clean(p) == autonomyFile {
+			continue
+		}
 		if !isFile(filepath.Join(dir, p)) {
 			problems = append(problems, Problem{
 				Requirement: fmt.Sprintf("falta `%s`, un context pointer de la config", p),
 				Fix:         fmt.Sprintf("crealo (`make -f factory/factory.mk factory-init` crea los del template que falten) o sacalo de `context_pointers` en la config, salvo %s, que va siempre", firstContextPointer),
 			})
 		}
+	}
+
+	if !isFile(filepath.Join(dir, autonomyFile)) {
+		problems = append(problems, Problem{
+			Requirement: fmt.Sprintf("falta `%s`, la Autonomy Policy: qué decide solo un Atomic Agent durante un Run y qué le pregunta al HumanEngineer", autonomyFile),
+			Fix:         "crealo desde el template con `make -f factory/factory.mk factory-init` y commitealo en la rama base",
+		})
 	}
 
 	if agents, err := os.ReadFile(filepath.Join(dir, firstContextPointer)); err == nil && !bytes.Contains(agents, []byte(toTicketsRule)) { //nolint:gosec // a file of the client

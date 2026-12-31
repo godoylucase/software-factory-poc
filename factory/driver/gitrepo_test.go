@@ -46,6 +46,7 @@ var clientFiles = map[string]string{
 	"CLAUDE.md":           "@AGENTS.md\n",
 	"CODING_STANDARDS.md": "# Estándares\n",
 	"GLOSSARY.md":         "# Glosario\n",
+	"AUTONOMY.md":         "# Autonomía\n",
 	".gitignore":          ".factory/\n",
 }
 

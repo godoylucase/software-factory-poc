@@ -256,6 +256,14 @@ func TestFactoryDoctor_DetectsEachMissingRequirement(t *testing.T) {
 			want: "falta `AGENTS.md`",
 		},
 		{
+			name: "sin AUTONOMY.md",
+			remove: func(t *testing.T, client string) {
+				t.Helper()
+				require.NoError(t, os.Remove(filepath.Join(client, "AUTONOMY.md")))
+			},
+			want: "falta `AUTONOMY.md`",
+		},
+		{
 			name: "un TODO(factory): pendiente",
 			remove: func(t *testing.T, client string) {
 				t.Helper()
@@ -342,6 +350,23 @@ func TestFactoryDoctor_DetectsEachMissingRequirement(t *testing.T) {
 			require.NotContains(t, out, doctorOK)
 		})
 	}
+}
+
+func TestFactoryDoctor_RequiresTheAutonomyPolicyEvenIfNoContextPointerListsIt(t *testing.T) {
+	t.Parallel()
+	client, _ := newCompleteClient(t)
+	config, err := os.ReadFile(filepath.Join(client, "factory.json")) //nolint:gosec // the config of the client of the test
+	require.NoError(t, err)
+	require.NotContains(t, string(config), "AUTONOMY.md", "context_pointers no la lista")
+	require.NoError(t, os.Remove(filepath.Join(client, "AUTONOMY.md")))
+
+	out, err := runDoctor(t, client, "")
+
+	require.Error(t, err, out)
+	require.Contains(t, out, "falta `AUTONOMY.md`, la Autonomy Policy")
+	require.Contains(t, out, "Arreglo: crealo desde el template con `make -f factory/factory.mk factory-init` y commitealo en la rama base")
+	require.Equal(t, 1, strings.Count(out, "Arreglo:"), out)
+	require.NotContains(t, out, doctorOK)
 }
 
 func TestFactoryDoctor_DetectsEachMissingRequirementOutsideTheRepo(t *testing.T) {

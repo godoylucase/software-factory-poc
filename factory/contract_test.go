@@ -21,6 +21,14 @@ func TestClientContract_FromAnEmptyRepoToAGreenDoctor(t *testing.T) {
 	require.NoError(t, err, out)
 	out, err = runInit(t, client)
 	require.NoError(t, err, out)
+	require.FileExists(t, filepath.Join(client, "AUTONOMY.md"), "factory-init crea la Autonomy Policy")
+	require.NotContains(t, tree(t, client)["AUTONOMY.md"], todoMark, "la Autonomy Policy no tiene nada por completar")
+	// The client adjusts its policy: a second factory-init leaves it as is.
+	const ownPolicy = "# Autonomía\n\nPreguntar todo.\n"
+	writeFile(t, client, "AUTONOMY.md", ownPolicy)
+	out, err = runInit(t, client)
+	require.NoError(t, err, out)
+	require.Equal(t, ownPolicy, tree(t, client)["AUTONOMY.md"], "factory-init no toca la Autonomy Policy que ya existe")
 
 	// What lives outside the checkout: the fakes of gh and claude, and origin
 	// with the base branch.
