@@ -11,7 +11,7 @@ Este repo es el origen de la factory y también su primer cliente: la factory se
 | Ruta | Qué es |
 | --- | --- |
 | [`factory/`](factory/) | El producto: el **Driver**, los prompts de los **Roles**, los templates, el glosario y los ADRs. Es lo único que recibe un cliente con `make deploy`. Su manual es [`factory/README.md`](factory/README.md): [cómo funciona](factory/README.md#cómo-funciona), [cómo empezar](factory/README.md#empezar) y la [referencia](factory/README.md#referencia), un archivo por tema en [`factory/docs/referencia/`](factory/docs/referencia/). |
-| [`website/`](website/) | Sitio de documentación para quien usa la factory. Es una prueba de concepto, todavía no está publicado. |
+| [`website/`](website/) | Sitio de documentación para quien usa la factory. Está [publicado](https://godoylucase.github.io/software-factory-poc/) como borrador. |
 | [`docs/agents/`](docs/agents/) | Configuración de este repo para los agentes: issue tracker, etiquetas de triage, dominio y manual operativo de los **Runs**. |
 | [`.claude/skills/`](.claude/skills/) | Las skills `factory` (lanzar y seguir un **Run**) y `merge-pr`. |
 | [`AGENTS.md`](AGENTS.md), [`factory.json`](factory.json), [`Makefile`](Makefile) | Este repo como cliente de la factory. No se distribuyen. |
