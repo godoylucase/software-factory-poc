@@ -20,8 +20,9 @@ type GitHub interface {
 	// OpenIssuesWithLabel returns the numbers of the open issues that have
 	// label.
 	OpenIssuesWithLabel(ctx context.Context, label string) ([]int, error)
-	// PullRequest returns the most recent pull request from head to base, in
-	// any state, and whether there is one.
+	// PullRequest returns the most recent pull request from this repository
+	// whose head is head and whose base is base, in any state, ignoring pull
+	// requests from forks, and whether there is one.
 	PullRequest(ctx context.Context, head, base string) (PullRequest, bool, error)
 	// Issue reads an issue: title, body, labels and state.
 	Issue(ctx context.Context, number int) (driver.Issue, error)
