@@ -13,7 +13,7 @@ import (
 const factoryMark = "<!-- factory:"
 
 // associationsWithPermissions are the associations of the authors whose
-// comments enter a Brief.
+// comments enter a Brief and whose marked comments count.
 var associationsWithPermissions = []string{AssociationOwner, AssociationMember, AssociationCollaborator}
 
 // issueComments is what the Briefs take from the comments of an issue.
@@ -142,6 +142,14 @@ func splitComments(ctx context.Context, log *runLog, issue int, body string, com
 // only at the start, where the Driver writes it: a comment may name one.
 func (c Comment) startsWith(marker string) bool {
 	return strings.HasPrefix(strings.TrimSpace(c.Body), marker)
+}
+
+// HasMarker says whether c is a comment marked with marker that counts: its
+// body starts with marker, without counting spaces, and its author has
+// permissions on the repo. On a public repo anyone can write a marker; a
+// comment that does not count is as if it did not exist.
+func (c Comment) HasMarker(marker string) bool {
+	return c.hasPermissions() && c.startsWith(marker)
 }
 
 // isFactory says whether c is a comment of the Driver, whatever its marker.

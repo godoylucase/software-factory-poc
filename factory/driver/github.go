@@ -32,11 +32,11 @@ type GitHub interface {
 	// EditLabels adds and removes labels of an issue.
 	EditLabels(ctx context.Context, issue int, add, remove []string) error
 	// FindComment returns the body of the first comment of an issue that
-	// contains marker, and whether there is one.
+	// has marker, as Comment.HasMarker says, and whether there is one.
 	FindComment(ctx context.Context, issue int, marker string) (string, bool, error)
 	// UpsertComment replaces the body of the first comment of an issue that
-	// contains marker, or publishes body as a new comment if there is none.
-	// body must contain marker.
+	// has marker, as Comment.HasMarker says, or publishes body as a new
+	// comment if there is none. body must start with marker.
 	UpsertComment(ctx context.Context, issue int, marker, body string) error
 	// FindPullRequest returns the open pull request whose head is branch, and
 	// whether there is one.

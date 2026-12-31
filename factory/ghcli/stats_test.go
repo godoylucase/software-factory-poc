@@ -11,10 +11,11 @@ import (
 func TestClient_CommentsWithMarker(t *testing.T) {
 	t.Parallel()
 	f := newFakeGH(t)
-	f.respond(t, 1, `{"id":3001,"issue_url":"https://api.github.com/repos/owner/repo/issues/12","body":"<!-- m -->\nel summary","updated_at":"2026-12-01T10:00:00Z"}
-{"id":3002,"issue_url":"https://api.github.com/repos/owner/repo/issues/13","body":"otro comentario","updated_at":"2026-12-01T11:00:00Z"}
+	f.respond(t, 1, `{"id":3001,"issue_url":"https://api.github.com/repos/owner/repo/issues/12","body":"<!-- m -->\nel summary","updated_at":"2026-12-01T10:00:00Z","association":"OWNER"}
+{"id":3002,"issue_url":"https://api.github.com/repos/owner/repo/issues/13","body":"otro comentario","updated_at":"2026-12-01T11:00:00Z","association":"OWNER"}
 
-{"id":3003,"issue_url":"https://api.github.com/repos/owner/repo/issues/7","body":"antes <!-- m --> después","updated_at":"2026-12-02T09:30:00Z"}
+{"id":3003,"issue_url":"https://api.github.com/repos/owner/repo/issues/7","body":" <!-- m -->\notro summary","updated_at":"2026-12-02T09:30:00Z","association":"MEMBER"}
+{"id":3004,"issue_url":"https://api.github.com/repos/owner/repo/issues/8","body":"<!-- m -->\nde un colaborador","updated_at":"2026-12-02T10:30:00Z","association":"COLLABORATOR"}
 `)
 
 	comments, err := newClient(f).CommentsWithMarker(t.Context(), "<!-- m -->")
@@ -22,11 +23,32 @@ func TestClient_CommentsWithMarker(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []stats.Comment{
 		{ID: 3001, Issue: 12, Body: "<!-- m -->\nel summary", UpdatedAt: "2026-12-01T10:00:00Z"},
-		{ID: 3003, Issue: 7, Body: "antes <!-- m --> después", UpdatedAt: "2026-12-02T09:30:00Z"},
+		{ID: 3003, Issue: 7, Body: " <!-- m -->\notro summary", UpdatedAt: "2026-12-02T09:30:00Z"},
+		{ID: 3004, Issue: 8, Body: "<!-- m -->\nde un colaborador", UpdatedAt: "2026-12-02T10:30:00Z"},
 	}, comments)
 	require.Equal(t, []ghCall{{args: []string{
-		"api", "--paginate", "repos/" + repo + "/issues/comments?per_page=100", "--jq", ".[] | {id, issue_url, body, updated_at}",
+		"api", "--paginate", "repos/" + repo + "/issues/comments?per_page=100",
+		"--jq", ".[] | {id, issue_url, body, updated_at, association: .author_association}",
 	}}}, f.calls(t))
+}
+
+// A Run Summary that does not count does not appear: not one of an author
+// without permissions on the repo, not one with the marker in the middle. One
+// of them before the real one of the same issue does not cover it.
+func TestClient_CommentsWithMarker_LeavesOutTheOnesThatDoNotCount(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.respond(t, 1, `{"id":3001,"issue_url":"https://api.github.com/repos/owner/repo/issues/12","body":"<!-- m -->\najeno","updated_at":"2026-12-01T10:00:00Z","association":"NONE"}
+{"id":3002,"issue_url":"https://api.github.com/repos/owner/repo/issues/12","body":"nombra <!-- m --> en el medio","updated_at":"2026-12-01T10:30:00Z","association":"OWNER"}
+{"id":3003,"issue_url":"https://api.github.com/repos/owner/repo/issues/12","body":"<!-- m -->\npropio","updated_at":"2026-12-01T11:00:00Z","association":"OWNER"}
+`)
+
+	comments, err := newClient(f).CommentsWithMarker(t.Context(), "<!-- m -->")
+
+	require.NoError(t, err)
+	require.Equal(t, []stats.Comment{
+		{ID: 3003, Issue: 12, Body: "<!-- m -->\npropio", UpdatedAt: "2026-12-01T11:00:00Z"},
+	}, comments)
 }
 
 func TestClient_CommentsWithMarker_Fails(t *testing.T) {
@@ -44,8 +66,8 @@ func TestClient_CommentsWithMarker_UnreadableOutput(t *testing.T) {
 
 	for name, stdout := range map[string]string{
 		"not JSON":          "no es JSON\n",
-		"an issue_url bad":  `{"issue_url":"https://api.github.com/repos/owner/repo/issues/x","body":"<!-- m -->"}` + "\n",
-		"no number in path": `{"issue_url":"","body":"<!-- m -->"}` + "\n",
+		"an issue_url bad":  `{"issue_url":"https://api.github.com/repos/owner/repo/issues/x","body":"<!-- m -->","association":"OWNER"}` + "\n",
+		"no number in path": `{"issue_url":"","body":"<!-- m -->","association":"OWNER"}` + "\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
