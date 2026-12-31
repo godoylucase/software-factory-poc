@@ -104,7 +104,7 @@ Observación de un **Reviewer** sobre el eje Standards o el eje Spec, que un **I
 _Evitar_: Issue, comentario, hallazgo menor
 
 **Intervention**:
-Acción del HumanEngineer que un **Run** necesitó para llegar al merge: un **Resume**, sea cual sea la causa que lo hizo necesario, una pregunta abierta contestada (junto con el **Resume** que le sigue, es una sola), un commit propio en la rama del PR o el cierre del PR sin mergear. Aprobar el **Breakdown**, mergear y traer la base a la rama del PR sin conflictos no son Interventions.
+Acción del HumanEngineer que un **Run** necesitó para llegar al merge: un **Resume**, sea cual sea la causa que lo hizo necesario, una pregunta abierta contestada (junto con el **Resume** que le sigue, es una sola), un commit propio en la rama del PR o el cierre del PR sin mergear. Aprobar el **Breakdown**, mergear y traer la base a la rama del PR sin conflictos no son Interventions. Tampoco lo es un arranque que frena en el preflight, ni lo que el HumanEngineer corrige para volver a arrancar.
 _Evitar_: Ayuda, override, toque humano
 
 **Autonomous Run**:

@@ -32,13 +32,14 @@ No tenés ningún efecto lateral: el worktree tiene que quedar exactamente como 
 
 - Cada comando de Bash es un solo `git` de lectura, tal cual, sin `cd`, `;`, `&&`, tuberías ni redirecciones.
 - Permitido: leer archivos y comandos de solo lectura de `git` (`status`, `diff`, `log`, `show`, `merge-base`).
+- Usá `git grep` sin `-A`, `-B` ni `-C` y sin globs en las rutas: para ver el contexto de un resultado, abrí el archivo con `Read`. Pasale esta regla de `git grep` a cada subagente que lances.
 - Prohibido: editar archivos, correr `make`, `git commit`, `git checkout`, `git switch`, `git reset`, `git stash`, `git merge`, `git rebase`, `git push`, cualquier uso de `gh` y cambiar etiquetas.
 
 Un **Attempt** que cambia `HEAD` o la rama, o que deja cambios en el worktree, falla.
 
 ## Report
 
-Tu respuesta final es solo el **Report**: un objeto JSON que cumple el schema de tu **Role**, sin texto alrededor.
+Tu respuesta final es solo el **Report**: un objeto JSON que cumple el schema de tu **Role**, sin texto alrededor. Los textos del **Report** van en el idioma del ticket.
 
 - `status`: `done` si terminaste el review, con o sin **Findings**; `blocked` si algo ajeno al spec te impide revisar, con el motivo en `blocked_reason`.
 - `summary`: qué revisaste, en una o dos oraciones. En `summary` nombrá solo los comandos cuyo resultado viste.

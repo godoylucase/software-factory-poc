@@ -24,6 +24,8 @@ Las **Interventions** de un **Run** terminado son:
 - **El PR cerrado sin mergear**, del tipo «PR cerrado sin mergear».
 - **El issue cerrado sin PR**, del tipo «issue cerrado sin PR».
 
+Un arranque que frena en el [preflight](preflight.md) no es una **Intervention**, ni lo que el HumanEngineer corrige para volver a arrancar: el preflight frena antes de leer el **Run Summary**, así que ese arranque no registra una salida ni un **Resume**.
+
 Un **Run** terminado es un **Autonomous Run** si su PR se mergeó y no tiene ninguna **Intervention**.
 
 El costo por PR mergeado se calcula por runtime y por modelo, con las filas de la tabla de tokens del **Run Summary**. Para cada runtime y modelo suma los tokens de todos los **Runs** que lo usaron, en cualquier estado (también los en curso, los que no se mergearon y los **Attempts** fallidos, porque también se pagan), y divide la suma por la cantidad de esos **Runs** con su PR mergeado, redondeando al token. Los tokens nuevos, la escritura de cache, la lectura de cache y la salida van por separado, como en el **Run Summary**, porque se cobran distinto; no hay USD. Si ningún **Run** de un runtime y modelo tiene su PR mergeado, la fila lo dice en vez de dividir. Un **Run** con algún campo de tokens en `null`, o con un **Run Summary** de antes de que se separara el cache (que solo tiene `input`), queda fuera del costo, en la suma y en la cantidad de PRs, pero sigue contando para el porcentaje. Un **Run** cuyo PR no se puede leer queda sin datos, pero sus tokens suman, como los de un PR que no se mergeó.
