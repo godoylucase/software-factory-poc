@@ -38,7 +38,8 @@ type GitHub interface {
 	// has marker, as Comment.HasMarker says, or publishes body as a new
 	// comment if there is none. body must start with marker.
 	UpsertComment(ctx context.Context, issue int, marker, body string) error
-	// FindPullRequest returns the open pull request whose head is branch, and
+	// FindPullRequest returns the most recent open pull request from this
+	// repository whose head is branch, ignoring pull requests from forks, and
 	// whether there is one.
 	FindPullRequest(ctx context.Context, branch string) (PullRequest, bool, error)
 	// CreateDraftPullRequest opens a draft pull request.

@@ -27,6 +27,8 @@ Hay una fila por issue con carpeta `issue-<n>` en alguna `.factory/`, con el iss
 | PR listo | la última línea del log es la del PR listo para review o, si el log no dice nada, GitHub tiene abierto y fuera de borrador el PR de la rama `factory/issue-<n>` contra la rama base. |
 | mergeado | GitHub tiene mergeado el PR de la rama `factory/issue-<n>` contra la rama base, salvo que el **Driver** esté en curso. |
 
+El PR de la rama `factory/issue-<n>` es el más reciente contra la rama base que no viene de un fork: uno abierto desde un fork no cuenta, aunque su rama se llame igual, y si solo hay PRs de forks la fila no muestra ninguno.
+
 La lista va por urgencia, en el orden de la tabla: primero lo que necesita al HumanEngineer (necesita respuesta, frenado e interrumpido), después lo que corre, lo que espera y al final lo terminado. Dentro de un mismo estado, primero el de actividad más reciente. Una carpeta vieja, o a la que le faltan archivos, aparece con «sin datos» en lo que falte, y una que no se puede leer no rompe la página.
 
 Arriba de la lista, cinco contadores agrupan los estados por lo que le piden al HumanEngineer, y un clic en uno filtra la lista (otro clic saca el filtro):

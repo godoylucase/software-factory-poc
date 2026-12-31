@@ -36,24 +36,26 @@ func (c *Client) OpenIssuesWithLabel(ctx context.Context, label string) ([]int, 
 }
 
 // PullRequest implements dashboard.GitHub with `gh pr list`, which lists the
-// most recent pull request first.
+// most recent pull request first. It ignores pull requests from forks.
 func (c *Client) PullRequest(ctx context.Context, head, base string) (dashboard.PullRequest, bool, error) {
 	out, err := c.run(ctx, "", "pr", "list", "--repo", c.repo, "--head", head, "--base", base, "--state", "all",
-		"--limit", "1", "--json", "url,state,isDraft")
+		"--limit", headPullRequestsLimit, "--json", "url,state,isDraft,isCrossRepository")
 	if err != nil {
 		return dashboard.PullRequest{}, false, err
 	}
-	var raw []struct {
-		URL     string `json:"url"`
-		State   string `json:"state"`
-		IsDraft bool   `json:"isDraft"`
+	type rawPR struct {
+		URL               string `json:"url"`
+		State             string `json:"state"`
+		IsDraft           bool   `json:"isDraft"`
+		IsCrossRepository bool   `json:"isCrossRepository"`
 	}
+	var raw []rawPR
 	if err := json.Unmarshal(out, &raw); err != nil {
 		return dashboard.PullRequest{}, false, fmt.Errorf("gh pr list --head %s: salida ilegible: %w", head, err)
 	}
-	if len(raw) == 0 {
+	pr, ok := firstOwn(raw, func(pr rawPR) bool { return pr.IsCrossRepository })
+	if !ok {
 		return dashboard.PullRequest{}, false, nil
 	}
-	pr := raw[0]
 	return dashboard.PullRequest{URL: pr.URL, State: strings.ToLower(pr.State), Draft: pr.IsDraft}, true, nil
 }

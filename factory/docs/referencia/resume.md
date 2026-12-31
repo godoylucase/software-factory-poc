@@ -34,6 +34,8 @@ Cómo retomar según la causa del freno:
 
 **De quién son las marcas.** Un comentario del **Driver**, como el de la publicación del **Breakdown**, los **Findings** del PR o el [**Run Summary**](auditoria.md#run-summary), cuenta solo si su autor tiene permisos en el repo (`OWNER`, `MEMBER` o `COLLABORATOR`, el mismo filtro de las [respuestas](#preguntas-y-respuestas)) y si empieza con su marcador, sin contar espacios: nombrarlo en el medio no cuenta. Uno que no cuenta es como si no existiera, sin aviso en el log: el **Driver** sigue buscando en los siguientes y, si no hay otro, publica el suyo, sin editar nunca el ajeno. En un repo público cualquiera puede escribir un marcador, y así un tercero no saltea al **Reviewer** ni da por publicado un **Breakdown**. Lo mismo valen el [**Dashboard**](dashboard-detalle.md) y las [estadísticas](estadisticas.md).
 
+**De quién es el PR.** El PR del **Run** es el de la rama `factory/issue-<n>` del propio repo: un PR abierto desde un fork no cuenta, aunque su rama se llame igual. El **Driver** toma el más reciente de los abiertos que no vienen de un fork; si solo hay PRs de forks, abre el suyo, sin tocar nunca el ajeno. Así un tercero no termina un **Run** con un PR suyo listo para review ni hace que el **Driver** le escriba el título y el cuerpo a uno en draft. El [**Dashboard**](dashboard.md) y las [estadísticas](estadisticas.md) aplican el mismo filtro.
+
 Un **Resume** funciona igual con `.factory/` borrada, salvo una publicación cortada, que necesita `tickets.json`: fuera de eso, el **Driver** nunca la lee para decidir.
 
 ## Preguntas y respuestas

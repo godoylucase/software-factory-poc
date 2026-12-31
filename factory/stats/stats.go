@@ -26,8 +26,9 @@ type GitHub interface {
 	// that have marker, as driver.Comment.HasMarker says, in the order GitHub
 	// lists them.
 	CommentsWithMarker(ctx context.Context, marker string) ([]Comment, error)
-	// LastPullRequest returns the most recent pull request from branch, in
-	// any state, and whether there is one.
+	// LastPullRequest returns the most recent pull request from this
+	// repository whose head is branch, in any state, ignoring pull requests
+	// from forks, and whether there is one.
 	LastPullRequest(ctx context.Context, branch string) (PullRequest, bool, error)
 	// Issue reads an issue.
 	Issue(ctx context.Context, number int) (driver.Issue, error)

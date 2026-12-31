@@ -85,10 +85,36 @@ func TestClient_PullRequest(t *testing.T) {
 			require.Equal(t, tt.want, pr)
 			require.Equal(t, []ghCall{{args: []string{
 				"pr", "list", "--repo", repo, "--head", "factory/issue-42", "--base", "trunk", "--state", "all",
-				"--limit", "1", "--json", "url,state,isDraft",
+				"--limit", "100", "--json", "url,state,isDraft,isCrossRepository",
 			}}}, f.calls(t))
 		})
 	}
+}
+
+func TestClient_PullRequest_SkipsForks(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.respond(t, 1, `[
+		{"url":"https://github.com/owner/repo/pull/9","state":"OPEN","isDraft":false,"isCrossRepository":true},
+		{"url":"https://github.com/owner/repo/pull/7","state":"MERGED","isDraft":false,"isCrossRepository":false}
+	]`)
+
+	pr, ok, err := newClient(f).PullRequest(t.Context(), "factory/issue-42", "trunk")
+
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, dashboard.PullRequest{URL: "https://github.com/owner/repo/pull/7", State: dashboard.PullRequestMerged}, pr)
+}
+
+func TestClient_PullRequest_OnlyForks(t *testing.T) {
+	t.Parallel()
+	f := newFakeGH(t)
+	f.respond(t, 1, `[{"url":"https://github.com/owner/repo/pull/9","state":"OPEN","isDraft":false,"isCrossRepository":true}]`)
+
+	_, ok, err := newClient(f).PullRequest(t.Context(), "factory/issue-42", "trunk")
+
+	require.NoError(t, err)
+	require.False(t, ok)
 }
 
 func TestClient_PullRequest_None(t *testing.T) {
