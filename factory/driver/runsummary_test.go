@@ -39,8 +39,11 @@ func fullRunSummary() driver.RunSummary {
 			{Stage: driver.StageImplementation, Seconds: 95},
 			{Stage: driver.StageReview, Resume: 1, Seconds: 125},
 		},
-		OpenQuestions:    1,
-		Questions:        []driver.RunQuestions{{Ticket: 102, Questions: []string{"¿Qué devuelve?", "¿Y sin issue?"}}},
+		OpenQuestions: 1,
+		Questions: []driver.RunQuestions{{Ticket: 102, Questions: []driver.RunQuestion{
+			{Question: "¿Qué devuelve?", Recommendation: "Un error.", Reason: "doubt"},
+			{Question: "¿Y sin issue?", Recommendation: "Lo mismo.", Reason: "contradiction"},
+		}}},
 		Findings:         map[string]int{"standards": 1, "spec": 1},
 		CorrectionRounds: 1,
 		ReviewFindings: []driver.RunFinding{
@@ -136,6 +139,26 @@ func TestParseRunSummary_TheTimesOfAPreviousDriverWithoutThemAreNull(t *testing.
 	require.Equal(t, []driver.RunAttempt{{Stage: driver.StageImplementation, Attempt: 1, Role: driver.RoleImplementer, Outcome: driver.OutcomeOK}},
 		got.Attempts, "the duration, the turns and the tools in null")
 	require.Equal(t, []driver.RunExit{{Stage: driver.StagePR, Cause: driver.ExitPRReady}}, got.Exits, "the times of the exit in null")
+}
+
+func TestParseRunSummary_ReadsTheQuestionsOfAPreviousDriverWithoutRecommendationNorReason(t *testing.T) {
+	t.Parallel()
+	// A previous Driver wrote each question as text, without what the
+	// Implementer recommends nor why it asks.
+	body := driver.SummaryMarker + "\n```json\n" +
+		`{"mode":"breakdown","issue":7,"started_at":"2026-12-01T10:00:00Z",` +
+		`"questions":[{"ticket":102,"questions":["¿Qué devuelve?","¿Y sin issue?"]}]}` + "\n```\n"
+
+	got, err := driver.ParseRunSummary(body)
+
+	require.NoError(t, err)
+	require.Equal(t, []driver.RunQuestions{{Ticket: 102, Questions: []driver.RunQuestion{
+		{Question: "¿Qué devuelve?"}, {Question: "¿Y sin issue?"},
+	}}}, got.Questions)
+	comment, err := got.Comment()
+	require.NoError(t, err)
+	require.Contains(t, comment, "- #102: **¿Qué devuelve?**\n- #102: **¿Y sin issue?**\n", "without recommendation nor reason")
+	require.NotContains(t, comment, `"recommendation"`, "the unknown data are not written")
 }
 
 func TestParseRunSummary_MarksTheRowsOfADriverThatDidNotSplitTheInput(t *testing.T) {

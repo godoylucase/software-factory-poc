@@ -29,7 +29,8 @@ Reports con `open_question`: 1. Reports con `blocked`: 0.
 
 ### Preguntas abiertas
 
-- #102: ¿Qué devuelve? ¿Y sin issue?
+- #102: **¿Qué devuelve?** Recomienda: Un error. Pregunta por: duda.
+- #102: **¿Y sin issue?** Recomienda: Lo mismo. Pregunta por: contradicción.
 
 Findings: 1 de Standards y 1 de Spec. Rondas de corrección: 1.
 
@@ -133,8 +134,16 @@ Tiempo de reloj hasta el PR listo: 1h2m5s.
     {
       "ticket": 102,
       "questions": [
-        "¿Qué devuelve?",
-        "¿Y sin issue?"
+        {
+          "question": "¿Qué devuelve?",
+          "recommendation": "Un error.",
+          "reason": "doubt"
+        },
+        {
+          "question": "¿Y sin issue?",
+          "recommendation": "Lo mismo.",
+          "reason": "contradiction"
+        }
       ]
     }
   ],

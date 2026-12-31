@@ -128,18 +128,23 @@ func implementationEntry(ticket Issue, report implementerReport) ledgerEntry {
 	}
 }
 
-// askQuestions comments intro and the open questions of report on the issue
-// number, with questionMarker, and moves it from ready-for-agent to
-// needs-info.
+// askQuestions records the open questions of report in the Run Summary,
+// comments them on the issue number after intro, with questionMarker, each
+// with what the Implementer recommends and why it asks, and moves the issue
+// from ready-for-agent to needs-info.
 func (r *run) askQuestions(ctx context.Context, stage Stage, attempt, number int, intro string, report implementerReport) error {
+	asked := make([]RunQuestion, 0, len(report.OpenQuestions))
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\n%s\n\n", questionMarker, intro)
 	for _, q := range report.OpenQuestions {
+		asked = append(asked, q.asked())
 		fmt.Fprintf(&b, "- **%s**\n", oneLine(q.Question))
 		if c := strings.TrimSpace(q.Context); c != "" {
 			fmt.Fprintf(&b, "\n  %s\n", oneLine(c))
 		}
+		fmt.Fprintf(&b, "\n  Recomendación: %s\n\n  Por qué pregunta: %s.\n", oneLine(q.Recommendation), reasonText(q.Reason))
 	}
+	r.summary.ticketAsked(number, asked)
 	if err := r.github.Comment(ctx, number, b.String()); err != nil {
 		return attemptErr(stage, attempt, "el Implementer devolvió `open_question` y no se pudo comentar la pregunta en el issue #%d: %v", number, err)
 	}

@@ -175,12 +175,16 @@ func TestSummary_RecordsTheFindingsByAxisAndOneByOne(t *testing.T) {
 func TestSummary_RecordsTheQuestionsAndThePublishedTickets(t *testing.T) {
 	t.Parallel()
 	w := newSummaryWorld(t, githubWithIssue(), "breakdown", []int{}, 0)
-	w.summary.TicketAsked(102, "¿Qué devuelve?", "¿Y sin issue?")
+	questions := []driver.RunQuestion{
+		{Question: "¿Qué devuelve?", Recommendation: "Un error.", Reason: "doubt"},
+		{Question: "¿Y sin issue?", Recommendation: "Lo mismo.", Reason: "ask_always"},
+	}
+	w.summary.TicketAsked(102, questions...)
 	w.summary.TicketsPublished(101, 102)
 
 	got := w.published(t)
 
-	require.Equal(t, []driver.RunQuestions{{Ticket: 102, Questions: []string{"¿Qué devuelve?", "¿Y sin issue?"}}}, got.Questions)
+	require.Equal(t, []driver.RunQuestions{{Ticket: 102, Questions: questions}}, got.Questions)
 	require.Equal(t, []int{101, 102}, got.Tickets)
 }
 
@@ -429,7 +433,7 @@ func TestSummary_ConcurrentEventsLoseNone(t *testing.T) {
 			w.summary.TokensSpent(driver.RoleImplementer, "claude", "opus", 0, 1, cachedTokens(1, 1, 1, 1))
 			w.summary.Reviewed(0, driver.ReviewerFinding{Axis: "spec", File: "a.go", Summary: "s"})
 			w.summary.CorrectionStarted()
-			w.summary.TicketAsked(100+i, "¿?")
+			w.summary.TicketAsked(100+i, driver.RunQuestion{Question: "¿?", Recommendation: "Sí.", Reason: "doubt"})
 			w.summary.Warn(fmt.Sprintf("aviso %d", i))
 			w.summary.TicketsPublished(100 + i)
 			w.summary.Exited(driver.StopErr(driver.StageImplementation, driver.ExitBlocked))

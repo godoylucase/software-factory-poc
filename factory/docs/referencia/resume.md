@@ -42,7 +42,7 @@ Un **Resume** funciona igual con `.factory/` borrada, salvo una publicación cor
 
 ## Preguntas y respuestas
 
-Una `open_question` se contesta con un comentario en el issue donde quedó la pregunta: el del **Run**, o el sub-issue del ticket. No hace falta editar el cuerpo. El **Brief** lleva las preguntas y las respuestas en una sección «Preguntas y respuestas», que solo aparece si hay alguna y que dice que una respuesta completa el spec y prevalece si contradice el cuerpo.
+Una `open_question` se contesta con un comentario en el issue donde quedó la pregunta: el del **Run**, o el sub-issue del ticket. No hace falta editar el cuerpo. Cada pregunta del comentario trae su contexto, la recomendación del **Implementer** y por qué pregunta (duda, «Preguntar siempre» de la **Autonomy Policy** o contradicción): un «sí» acepta la recomendación. Las mismas preguntas quedan en el [**Run Summary**](auditoria.md#run-summary). El **Brief** lleva las preguntas y las respuestas en una sección «Preguntas y respuestas», que solo aparece si hay alguna y que dice que una respuesta completa el spec y prevalece si contradice el cuerpo.
 
 **Qué comentarios entran.** El comentario del **Driver** con las preguntas empieza con el marcador `<!-- factory:open-question -->`. Desde el primero con ese marcador entran, en orden, todas las preguntas y todo comentario posterior que no empiece con un marcador de la factory. Lo comentado antes de la primera pregunta no entra, y el [**Run Summary**](auditoria.md#run-summary) tampoco. Las preguntas que publicó un **Driver** anterior, sin el marcador, no se reconocen.
 

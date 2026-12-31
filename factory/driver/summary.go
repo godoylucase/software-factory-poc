@@ -40,8 +40,9 @@ type RunSummary struct {
 	// open_question and with blocked.
 	OpenQuestions int `json:"open_questions"`
 	Blocked       int `json:"blocked"`
-	// Questions are the open questions of the Implementer of each ticket of
-	// a Run with a Breakdown, in the order they were asked.
+	// Questions are the open questions of the Implementer, by ticket (the
+	// issue in a Direct Run and in the correction), in the order they were
+	// asked.
 	Questions []RunQuestions `json:"questions"`
 	// Findings counts the Findings of the Reviewer by axis.
 	Findings map[string]int `json:"findings"`
@@ -118,8 +119,46 @@ type RunStage struct {
 // RunQuestions are the open questions the Implementer of a ticket asked in
 // one Attempt.
 type RunQuestions struct {
-	Ticket    int      `json:"ticket"`
-	Questions []string `json:"questions"`
+	Ticket    int           `json:"ticket"`
+	Questions []RunQuestion `json:"questions"`
+}
+
+// RunQuestion is an open question of the Implementer, with what it
+// recommends and why it asks: doubt, ask_always or contradiction. A previous
+// Driver wrote only the question, so both are empty, unknown, and left out of
+// the JSON.
+type RunQuestion struct {
+	Question       string `json:"question"`
+	Recommendation string `json:"recommendation,omitempty"`
+	Reason         string `json:"reason,omitempty"`
+}
+
+// UnmarshalJSON reads a question, the one of a previous Driver as plain text
+// included.
+func (q *RunQuestion) UnmarshalJSON(data []byte) error {
+	var text string
+	if err := json.Unmarshal(data, &text); err == nil {
+		*q = RunQuestion{Question: text}
+		return nil
+	}
+	type plain RunQuestion
+	return json.Unmarshal(data, (*plain)(q))
+}
+
+// render returns q as the readable block shows it, without what a previous
+// Driver did not record.
+func (q RunQuestion) render() string {
+	out := "**" + q.Question + "**"
+	if q.Recommendation != "" {
+		out += " Recomienda: " + q.Recommendation
+		if !strings.HasSuffix(q.Recommendation, ".") {
+			out += "."
+		}
+	}
+	if q.Reason != "" {
+		out += " Pregunta por: " + reasonText(q.Reason) + "."
+	}
+	return out
 }
 
 // RunAttempt is one Attempt of a Stage.
@@ -339,8 +378,10 @@ func (s RunSummary) render() (string, error) {
 	fmt.Fprintf(&b, "Reports con `open_question`: %d. Reports con `blocked`: %d.\n\n", s.OpenQuestions, s.Blocked)
 	if len(s.Questions) > 0 {
 		b.WriteString("### Preguntas abiertas\n\n")
-		for _, q := range s.Questions {
-			fmt.Fprintf(&b, "- #%d: %s\n", q.Ticket, strings.Join(q.Questions, " "))
+		for _, qs := range s.Questions {
+			for _, q := range qs.Questions {
+				fmt.Fprintf(&b, "- #%d: %s\n", qs.Ticket, q.render())
+			}
 		}
 		b.WriteString("\n")
 	}
@@ -683,8 +724,9 @@ func (s *summary) correctionStarted() {
 	s.record(func(rs *RunSummary) { rs.CorrectionRounds++ })
 }
 
-// ticketAsked records the open questions the Implementer of ticket asked.
-func (s *summary) ticketAsked(ticket int, questions []string) {
+// ticketAsked records the open questions the Implementer of ticket (the issue
+// in a Direct Run and in the correction) asked.
+func (s *summary) ticketAsked(ticket int, questions []RunQuestion) {
 	s.record(func(rs *RunSummary) {
 		rs.Questions = append(rs.Questions, RunQuestions{Ticket: ticket, Questions: questions})
 	})

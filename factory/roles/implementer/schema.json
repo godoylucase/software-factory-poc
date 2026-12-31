@@ -38,10 +38,12 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["question", "context"],
+        "required": ["question", "context", "recommendation", "reason"],
         "properties": {
           "question": {"type": "string", "minLength": 1},
-          "context": {"type": "string"}
+          "context": {"type": "string"},
+          "recommendation": {"type": "string", "minLength": 1},
+          "reason": {"enum": ["doubt", "ask_always", "contradiction"]}
         }
       }
     }

@@ -39,9 +39,40 @@ type autonomousDecision struct {
 	Reason    string `json:"reason"`
 }
 
+// openQuestion is a question of the Implementer, with what it recommends, so
+// that a «sí» answers it, and why it asks: one of the reasons to ask.
 type openQuestion struct {
-	Question string `json:"question"`
-	Context  string `json:"context"`
+	Question       string `json:"question"`
+	Context        string `json:"context"`
+	Recommendation string `json:"recommendation"`
+	Reason         string `json:"reason"`
+}
+
+// The reasons of the Implementer to ask, as the schema of its Report names
+// them: a doubt, a rule of «Preguntar siempre» of the Autonomy Policy, or two
+// behaviors that contradict each other.
+const (
+	reasonDoubt         = "doubt"
+	reasonAskAlways     = "ask_always"
+	reasonContradiction = "contradiction"
+)
+
+// reasonText returns reason as the comments of the Driver show it.
+func reasonText(reason string) string {
+	switch reason {
+	case reasonDoubt:
+		return "duda"
+	case reasonAskAlways:
+		return "«Preguntar siempre»"
+	case reasonContradiction:
+		return "contradicción"
+	}
+	return reason
+}
+
+// asked returns q as the Run Summary records it.
+func (q openQuestion) asked() RunQuestion {
+	return RunQuestion{Question: oneLine(q.Question), Recommendation: oneLine(q.Recommendation), Reason: q.Reason}
 }
 
 // validateReport validates raw against schema by itself, without trusting the

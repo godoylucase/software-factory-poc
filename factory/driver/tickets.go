@@ -339,11 +339,6 @@ func (r *run) skipTicket(ctx context.Context, ts *tickets, number int) error {
 // them in the Run Summary. It returns errTicketQuestion, so the Run skips the
 // ticket and goes on.
 func (r *run) askTicketQuestions(ctx context.Context, stage Stage, ticket Issue, attempt int, report implementerReport) error {
-	questions := make([]string, 0, len(report.OpenQuestions))
-	for _, q := range report.OpenQuestions {
-		questions = append(questions, oneLine(q.Question))
-	}
-	r.summary.ticketAsked(ticket.Number, questions)
 	intro := fmt.Sprintf("El **Implementer** tiene preguntas sobre el spec de este ticket (Stage %s, Attempt %d del **Run** del issue #%d). "+
 		"Contestalas con un comentario en este issue, volvé a poner `%s` y corré `make factory ISSUE=%d` para retomar el **Run**.",
 		stage, attempt, r.issue.Number, readyLabel, r.issue.Number)
