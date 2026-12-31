@@ -58,7 +58,11 @@ func readOnce(t *testing.T, path, content string) func() bool {
 	return read.Load
 }
 
-// fifoPoll is how long readOnce waits between two looks at its FIFO.
+// fifoPoll is how long readOnce waits between two looks at its FIFO. It waits
+// on the real clock, not on synctest: it watches a kernel FIFO that another
+// goroutine or process empties, and poll can wait for the FIFO to have data
+// but not for it to become empty, so readOnce has to look at it again after a
+// real interval.
 const fifoPoll = time.Millisecond
 
 // drained waits until someone has read everything written to the FIFO f;
