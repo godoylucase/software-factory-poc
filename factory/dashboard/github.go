@@ -28,8 +28,8 @@ type GitHub interface {
 	// SubIssues reads the sub-issues of an issue, open and closed, with their
 	// dependencies, in the order GitHub lists them.
 	SubIssues(ctx context.Context, issue int) ([]driver.SubIssue, error)
-	// FindComment returns the body of the first comment of issue that
-	// contains marker, and whether there is one.
+	// FindComment returns the body of the first comment of issue that has
+	// marker, as driver.Comment.HasMarker says, and whether there is one.
 	FindComment(ctx context.Context, issue int, marker string) (string, bool, error)
 }
 

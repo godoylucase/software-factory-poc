@@ -32,6 +32,8 @@ Cómo retomar según la causa del freno:
 - PR listo para review: no hay nada que retomar; revisá el PR en GitHub y mergealo.
 - Publicación cortada: volvé a correr el comando desde el mismo checkout, con `tickets.json` en su lugar. Si lo borraste, restauralo o volvé a correr `/to-tickets <n>` con los mismos `id`: sin él, el **Driver** frena si ya hay sub-issues publicados, y si no llegó a crear ninguno corre el issue como **Direct Run**.
 
+**De quién son las marcas.** Un comentario del **Driver**, como el de la publicación del **Breakdown**, los **Findings** del PR o el [**Run Summary**](auditoria.md#run-summary), cuenta solo si su autor tiene permisos en el repo (`OWNER`, `MEMBER` o `COLLABORATOR`, el mismo filtro de las [respuestas](#preguntas-y-respuestas)) y si empieza con su marcador, sin contar espacios: nombrarlo en el medio no cuenta. Uno que no cuenta es como si no existiera, sin aviso en el log: el **Driver** sigue buscando en los siguientes y, si no hay otro, publica el suyo, sin editar nunca el ajeno. En un repo público cualquiera puede escribir un marcador, y así un tercero no saltea al **Reviewer** ni da por publicado un **Breakdown**. Lo mismo valen el [**Dashboard**](dashboard-detalle.md) y las [estadísticas](estadisticas.md).
+
 Un **Resume** funciona igual con `.factory/` borrada, salvo una publicación cortada, que necesita `tickets.json`: fuera de eso, el **Driver** nunca la lee para decidir.
 
 ## Preguntas y respuestas

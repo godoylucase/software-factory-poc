@@ -9,16 +9,18 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/godoylucase/software-factory-poc/factory/driver"
 	"github.com/godoylucase/software-factory-poc/factory/stats"
 )
 
 var _ stats.GitHub = (*Client)(nil)
 
 // CommentsWithMarker implements stats.GitHub by listing every comment of the
-// issues of the repository with the API, a hundred per page.
+// issues of the repository with the API, a hundred per page. It leaves out
+// the comments that do not count, as driver.Comment.HasMarker says.
 func (c *Client) CommentsWithMarker(ctx context.Context, marker string) ([]stats.Comment, error) {
 	out, err := c.run(ctx, "", "api", "--paginate", fmt.Sprintf("repos/%s/issues/comments?per_page=100", c.repo),
-		"--jq", ".[] | {id, issue_url, body, updated_at}")
+		"--jq", ".[] | {id, issue_url, body, updated_at, association: .author_association}")
 	if err != nil {
 		return nil, err
 	}
@@ -30,15 +32,16 @@ func (c *Client) CommentsWithMarker(ctx context.Context, marker string) ([]stats
 			continue
 		}
 		var raw struct {
-			ID        int64  `json:"id"`
-			IssueURL  string `json:"issue_url"`
-			Body      string `json:"body"`
-			UpdatedAt string `json:"updated_at"`
+			ID          int64  `json:"id"`
+			IssueURL    string `json:"issue_url"`
+			Body        string `json:"body"`
+			UpdatedAt   string `json:"updated_at"`
+			Association string `json:"association"`
 		}
 		if err := json.Unmarshal(scanner.Bytes(), &raw); err != nil {
 			return nil, fmt.Errorf("gh api comments del repo: salida ilegible: %w", err)
 		}
-		if !strings.Contains(raw.Body, marker) {
+		if !(driver.Comment{Association: raw.Association, Body: raw.Body}).HasMarker(marker) {
 			continue
 		}
 		number, err := strconv.Atoi(raw.IssueURL[strings.LastIndex(raw.IssueURL, "/")+1:])

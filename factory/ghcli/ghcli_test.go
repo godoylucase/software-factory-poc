@@ -392,10 +392,80 @@ func TestClient_EditLabels_NothingToChange(t *testing.T) {
 }
 
 // comments is the output of the comments listing: one JSON object per line.
-const comments = `{"id":11,"body":"un comentario"}
-{"id":12,"body":"<!-- run-summary -->\nviejo"}
-{"id":13,"body":"<!-- run-summary --> otro"}
+const comments = `{"id":11,"body":"un comentario","author":"lucia","association":"OWNER"}
+{"id":12,"body":"<!-- run-summary -->\nviejo","author":"lucia","association":"OWNER"}
+{"id":13,"body":"<!-- run-summary --> otro","author":"lucia","association":"OWNER"}
 `
+
+// A comment with a marker counts only if its author has permissions on the
+// repo: anyone can write one on a public repo.
+func TestClient_FindComment_SkipsTheOnesOfAnAuthorWithoutPermissions(t *testing.T) {
+	t.Parallel()
+
+	for _, association := range []string{driver.AssociationOwner, driver.AssociationMember, driver.AssociationCollaborator} {
+		t.Run(association, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeGH(t)
+			f.respond(t, 1, `{"id":11,"body":"<!-- run-summary -->\najeno","author":"otro","association":"NONE"}
+{"id":12,"body":"<!-- run-summary -->\nde un contribuidor","author":"otro","association":"CONTRIBUTOR"}
+{"id":13,"body":"  <!-- run-summary -->\npropio","author":"lucia","association":"`+association+`"}
+`)
+
+			body, ok, err := newClient(f).FindComment(t.Context(), 42, "<!-- run-summary -->")
+
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.Equal(t, "  <!-- run-summary -->\npropio", body)
+		})
+	}
+}
+
+func TestClient_FindComment_NoneThatCounts(t *testing.T) {
+	t.Parallel()
+
+	for name, stdout := range map[string]string{
+		"only one of an author without permissions": `{"id":11,"body":"<!-- run-summary -->\najeno","author":"otro","association":"NONE"}` + "\n",
+		"the marker in the middle":                  `{"id":11,"body":"nombra <!-- run-summary --> en el medio","author":"lucia","association":"OWNER"}` + "\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeGH(t)
+			f.respond(t, 1, stdout)
+
+			_, ok, err := newClient(f).FindComment(t.Context(), 42, "<!-- run-summary -->")
+
+			require.NoError(t, err)
+			require.False(t, ok)
+		})
+	}
+}
+
+// A comment that does not count is as if it did not exist: UpsertComment
+// publishes a new one and never edits it.
+func TestClient_UpsertComment_CreatesItWhenOnlyOneThatDoesNotCountIsThere(t *testing.T) {
+	t.Parallel()
+
+	for name, stdout := range map[string]string{
+		"of an author without permissions": `{"id":11,"body":"<!-- run-summary -->\najeno","author":"otro","association":"NONE"}` + "\n",
+		"with the marker in the middle":    `{"id":11,"body":"nombra <!-- run-summary -->","author":"lucia","association":"OWNER"}` + "\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeGH(t)
+			f.respond(t, 1, stdout)
+
+			err := newClient(f).UpsertComment(t.Context(), 42, "<!-- run-summary -->", "<!-- run-summary -->\nnuevo")
+
+			require.NoError(t, err)
+			calls := f.calls(t)
+			require.Len(t, calls, 2)
+			require.Equal(t, ghCall{
+				args:  []string{"issue", "comment", "42", "--repo", repo, "--body-file", "-"},
+				stdin: "<!-- run-summary -->\nnuevo",
+			}, calls[1])
+		})
+	}
+}
 
 func TestClient_FindComment(t *testing.T) {
 	t.Parallel()

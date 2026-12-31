@@ -23,7 +23,8 @@ import (
 // GitHub is what the measurement reads from GitHub. It only reads.
 type GitHub interface {
 	// CommentsWithMarker returns the comments of the issues of the repository
-	// that contain marker, in the order GitHub lists them.
+	// that have marker, as driver.Comment.HasMarker says, in the order GitHub
+	// lists them.
 	CommentsWithMarker(ctx context.Context, marker string) ([]Comment, error)
 	// LastPullRequest returns the most recent pull request from branch, in
 	// any state, and whether there is one.

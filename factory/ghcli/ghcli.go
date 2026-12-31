@@ -350,9 +350,14 @@ func (c *Client) Comments(ctx context.Context, issue int) ([]driver.Comment, err
 	}
 	out := make([]driver.Comment, 0, len(listed))
 	for _, cm := range listed {
-		out = append(out, driver.Comment{Author: cm.Author, Association: cm.Association, Body: cm.Body})
+		out = append(out, cm.driverComment())
 	}
 	return out, nil
+}
+
+// driverComment is cm as the Driver reads it.
+func (cm comment) driverComment() driver.Comment {
+	return driver.Comment{Author: cm.Author, Association: cm.Association, Body: cm.Body}
 }
 
 // FindComment implements driver.GitHub by listing the comments of the issue.
@@ -361,13 +366,15 @@ func (c *Client) FindComment(ctx context.Context, issue int, marker string) (str
 	return found.Body, ok, err
 }
 
+// findComment returns the first comment of the issue that has marker, as
+// driver.Comment.HasMarker says, and whether there is one.
 func (c *Client) findComment(ctx context.Context, issue int, marker string) (comment, bool, error) {
 	listed, err := c.listComments(ctx, issue)
 	if err != nil {
 		return comment{}, false, err
 	}
 	for _, cm := range listed {
-		if strings.Contains(cm.Body, marker) {
+		if cm.driverComment().HasMarker(marker) {
 			return cm, true, nil
 		}
 	}
@@ -400,7 +407,8 @@ func (c *Client) listComments(ctx context.Context, issue int) ([]comment, error)
 }
 
 // UpsertComment implements driver.GitHub: it edits the marked comment with
-// the API, or publishes a new one with `gh issue comment`.
+// the API, or publishes a new one with `gh issue comment`. It never edits a
+// comment that does not count, as driver.Comment.HasMarker says.
 func (c *Client) UpsertComment(ctx context.Context, issue int, marker, body string) error {
 	existing, ok, err := c.findComment(ctx, issue, marker)
 	if err != nil {
