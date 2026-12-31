@@ -358,6 +358,34 @@ func TestSummary_AResumeOnARunSummaryOfAPreviousDriverKeepsItsRowsInNull(t *test
 	require.NotNil(t, got.Exits[1].ExitedAt)
 }
 
+func TestSummary_AResumeOnARunSummaryWithoutDecisionsKeepsThemUnknown(t *testing.T) {
+	t.Parallel()
+	gh := githubWithIssue()
+	old := driver.SummaryMarker + "\n```json\n" +
+		`{"mode":"direct","issue":42,"started_at":"2026-11-30T10:00:00Z","resumes":0}` + "\n```\n"
+	require.NoError(t, gh.UpsertComment(t.Context(), issueNumber, driver.SummaryMarker, old))
+	w := newSummaryWorld(t, gh, "direct", []int{issueNumber}, -1)
+
+	w.summary.Decided(driver.RecordedDecision{Ticket: issueNumber, Origin: driver.StageReview, Decision: "d", Chosen: "c", Discarded: "x", Reason: "r"})
+
+	require.Nil(t, w.published(t).Decisions, "the decisions of the first start are unknown, so the count is too")
+}
+
+func TestSummary_RecordsTheDecisionsInTheResumeOfThisStart(t *testing.T) {
+	t.Parallel()
+	w := newSummaryWorld(t, githubWithIssue(), "breakdown", []int{101}, 2)
+
+	w.summary.Decided(
+		driver.RecordedDecision{Ticket: 101, Origin: driver.StageImplementation, Decision: "d1", Chosen: "c1", Discarded: "x1", Reason: "r1"},
+		driver.RecordedDecision{Ticket: 101, Origin: driver.StageIntegration, Decision: "d2", Chosen: "c2", Discarded: "x2", Reason: "r2"},
+	)
+
+	require.Equal(t, []driver.RunDecision{
+		{Resume: 2, Ticket: 101, Origin: driver.StageImplementation, Decision: "d1", Chosen: "c1", Discarded: "x1", Reason: "r1"},
+		{Resume: 2, Ticket: 101, Origin: driver.StageIntegration, Decision: "d2", Chosen: "c2", Discarded: "x2", Reason: "r2"},
+	}, w.published(t).Decisions)
+}
+
 func TestSummary_AccumulatesThePreviousRunSummary(t *testing.T) {
 	t.Parallel()
 	gh := githubWithIssue()

@@ -128,8 +128,24 @@ func withoutLineBreaks(s string) string {
 	return lineBreaks.Replace(strings.TrimSpace(s))
 }
 
+// recorded are the Autonomous Decisions of e as the Run Ledger keeps them:
+// what ReadLedger reads back from its commit.
+func (e ledgerEntry) recorded() []RecordedDecision {
+	out := make([]RecordedDecision, 0, len(e.decisions))
+	for _, d := range e.decisions {
+		out = append(out, RecordedDecision{
+			Ticket: e.ref, Origin: e.origin,
+			Decision: withoutLineBreaks(d.Decision), Chosen: withoutLineBreaks(d.Chosen),
+			Discarded: withoutLineBreaks(d.Discarded), Reason: withoutLineBreaks(d.Reason),
+		})
+	}
+	return out
+}
+
 // record commits everything in worktree as entry of the Run Ledger of the
-// Run. A record without a diff is an empty commit.
+// Run, and copies its Autonomous Decisions to the Run Summary once committed:
+// each commit is recorded once, so a Resume does not copy them again. A
+// record without a diff is an empty commit.
 func (r *run) record(ctx context.Context, worktree string, entry ledgerEntry) error {
 	if err := git(ctx, worktree, "add", "--all"); err != nil {
 		return fmt.Errorf("no se pudo preparar el commit: %w", err)
@@ -145,6 +161,9 @@ func (r *run) record(ctx context.Context, worktree string, entry ledgerEntry) er
 		return fmt.Errorf("no se pudo commitear: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	r.gates.committed(ctx, worktree)
+	if len(entry.decisions) > 0 {
+		r.summary.decided(entry.recorded())
+	}
 	return nil
 }
 

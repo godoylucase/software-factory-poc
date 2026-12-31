@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -64,6 +65,7 @@ func recordEntry(t *testing.T, dir string, entry ledgerEntry) string {
 	t.Helper()
 	r := &run{}
 	r.issue = Issue{Number: ledgerRun}
+	r.summary = &summary{log: slog.New(slog.DiscardHandler)}
 	require.NoError(t, r.record(t.Context(), dir, entry))
 	return ledgerGit(t, dir, "rev-parse", "--short", "HEAD")
 }

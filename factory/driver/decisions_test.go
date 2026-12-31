@@ -106,6 +106,50 @@ func TestDecisions_TheImplementationAndTheCorrectionReachThePullRequestApart(t *
 	require.Equal(t, "1", remoteLog(t, env, "%(trailers:key=Autonomous-Decision-Count,valueonly)"))
 }
 
+// runDecision is d as the Run Summary records it: from origin, on ticket, in
+// the Resume resume, with its four data as the Run Ledger keeps them.
+func runDecision(resume, ticket int, origin driver.Stage, d decision) driver.RunDecision {
+	flat := func(s string) string { return strings.ReplaceAll(s, "\n", " ") }
+	return driver.RunDecision{
+		Resume: resume, Ticket: ticket, Origin: origin,
+		Decision: flat(d.Decision), Chosen: flat(d.Chosen), Discarded: flat(d.Discarded), Reason: flat(d.Reason),
+	}
+}
+
+func TestDecisions_TheRunSummaryCarriesThemWithTheirOriginTheirTicketAndTheirResume(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	fix := decisionNamed("corrección")
+	env.runtime.script(driver.RoleImplementer,
+		fakeAttempt{edits: featureEdits, report: doneWith(t, "Agrega feature.go.", trickyText)},
+		fakeAttempt{edits: fixEdits, report: doneWith(t, "Corrige los Findings.", fix)})
+	env.runtime.script(driver.RoleReviewer, fakeAttempt{report: findingsReport})
+
+	require.NoError(t, driver.Run(t.Context(), env.opts))
+
+	require.Equal(t, []driver.RunDecision{
+		runDecision(0, issueNumber, driver.StageImplementation, trickyText),
+		runDecision(0, issueNumber, driver.StageReview, fix),
+	}, summaryOf(t, env).Decisions)
+	requireInOrder(t, runSummaries(env)[0], "### Autonomous Decisions",
+		"- #42, Resume 0, en la implementación: **"+trickyText.Decision+"** Elegido: "+trickyText.Chosen+
+			". Descartado: devolver cero y seguir. Por qué: "+trickyText.Reason+".",
+		"- #42, Resume 0, al corregir el review: **corrección qué** Elegido: corrección elegido. "+
+			"Descartado: corrección descartado. Por qué: corrección porque.",
+		"<details>")
+}
+
+func TestDecisions_WithoutDecisionsTheRunSummarySaysNinguna(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.runtime.script(driver.RoleImplementer, implementationDone)
+
+	require.NoError(t, driver.Run(t.Context(), env.opts))
+
+	require.Equal(t, []driver.RunDecision{}, summaryOf(t, env).Decisions, "none, not unknown")
+	require.Contains(t, runSummaries(env)[0], "### Autonomous Decisions\n\nNinguna.\n\n")
+}
+
 func TestDecisions_WithoutDecisionsThePullRequestSaysNinguna(t *testing.T) {
 	t.Parallel()
 	env := newPreflightEnv(t)
@@ -131,6 +175,8 @@ func TestDecisions_OnlyTheAcceptedReportIsRecordedOnce(t *testing.T) {
 	section := prDecisions(t, env)
 	requireDecision(t, section, "- **#42**, en la implementación", kept)
 	require.NotContains(t, section, dropped.Decision, "the failed Attempt is not recorded")
+	require.Equal(t, []driver.RunDecision{runDecision(0, issueNumber, driver.StageImplementation, kept)}, summaryOf(t, env).Decisions,
+		"the Run Summary records only the accepted Report, once")
 }
 
 func TestDecisions_AResumeKeepsTheRecordedDecisions(t *testing.T) {
@@ -145,6 +191,27 @@ func TestDecisions_AResumeKeepsTheRecordedDecisions(t *testing.T) {
 	require.NoError(t, driver.Run(t.Context(), env.opts))
 
 	requireDecision(t, prDecisions(t, env), "- **#42**, en la implementación", recorded)
+	require.Equal(t, []driver.RunDecision{runDecision(0, issueNumber, driver.StageImplementation, recorded)}, summaryOf(t, env).Decisions,
+		"the Resume keeps the decision of the first start, without repeating it")
+}
+
+func TestDecisions_TheRunSummaryRecordsTheResumeOfEachDecision(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	first, fix := decisionNamed("primera"), decisionNamed("corrección")
+	env.runtime.script(driver.RoleImplementer, fakeAttempt{edits: featureEdits, report: doneWith(t, "Agrega feature.go.", first)})
+	env.runtime.script(driver.RoleReviewer, reviewerBlocked)
+	require.Error(t, driver.Run(t.Context(), env.opts))
+	freshRuntime(env)
+	env.runtime.script(driver.RoleImplementer, fakeAttempt{edits: fixEdits, report: doneWith(t, "Corrige los Findings.", fix)})
+	env.runtime.script(driver.RoleReviewer, fakeAttempt{report: findingsReport})
+
+	require.NoError(t, driver.Run(t.Context(), env.opts))
+
+	require.Equal(t, []driver.RunDecision{
+		runDecision(0, issueNumber, driver.StageImplementation, first),
+		runDecision(1, issueNumber, driver.StageReview, fix),
+	}, summaryOf(t, env).Decisions)
 }
 
 func TestDecisions_CommitsOfAPreviousDriverAreSaidInsteadOfNinguna(t *testing.T) {
@@ -231,6 +298,16 @@ func TestDecisions_TheIntegration(t *testing.T) {
 				for _, d := range tt.unwanted {
 					require.NotContains(t, section, d.Decision)
 				}
+
+				recorded := summaryOf(t, env).Decisions
+				require.Contains(t, recorded, runDecision(0, 102, driver.StageImplementation, ofB))
+				for _, d := range tt.want {
+					require.Contains(t, recorded, runDecision(0, 101, driver.StageIntegration, d))
+				}
+				for _, d := range tt.unwanted {
+					require.NotContains(t, recorded, runDecision(0, 101, driver.StageIntegration, d))
+				}
+				require.Len(t, recorded, 1+len(tt.want), "each decision once")
 			})
 		})
 	}

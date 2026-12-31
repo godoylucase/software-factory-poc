@@ -32,6 +32,12 @@ Reports con `open_question`: 1. Reports con `blocked`: 0.
 - #102: **¿Qué devuelve?** Recomienda: Un error. Pregunta por: duda.
 - #102: **¿Y sin issue?** Recomienda: Lo mismo. Pregunta por: contradicción.
 
+### Autonomous Decisions
+
+- #101, Resume 0, en la implementación: **nombre del flag** Elegido: --dry. Descartado: --noop. Por qué: es el de make.
+- #101, Resume 0, en la integración: **orden** Elegido: el de a. Descartado: el de b. Por qué: a ya estaba.
+- #7, Resume 1, al corregir el review: **mensaje** Elegido: en español. Descartado: en inglés. Por qué: lo pide AGENTS.md.
+
 Findings: 1 de Standards y 1 de Spec. Rondas de corrección: 1.
 
 Resumes: 1. Salidas: `gate` (`make factory-gate`) en implementation, `pr_ready` en pr.
@@ -145,6 +151,35 @@ Tiempo de reloj hasta el PR listo: 1h2m5s.
           "reason": "contradiction"
         }
       ]
+    }
+  ],
+  "decisions": [
+    {
+      "resume": 0,
+      "ticket": 101,
+      "origin": "implementation",
+      "decision": "nombre del flag",
+      "chosen": "--dry",
+      "discarded": "--noop",
+      "reason": "es el de make"
+    },
+    {
+      "resume": 0,
+      "ticket": 101,
+      "origin": "integration",
+      "decision": "orden",
+      "chosen": "el de a",
+      "discarded": "el de b",
+      "reason": "a ya estaba."
+    },
+    {
+      "resume": 1,
+      "ticket": 7,
+      "origin": "review",
+      "decision": "mensaje",
+      "chosen": "en español",
+      "discarded": "en inglés",
+      "reason": "lo pide AGENTS.md"
     }
   ],
   "findings": {

@@ -112,7 +112,7 @@ _Evitar_: Ayuda, override, toque humano
 _Evitar_: Run exitoso, Run limpio
 
 **Run Summary**:
-Registro de un **Run** que el **Driver** publica en su issue y actualiza en cada salida, con lo que pasó en los **Attempts** y lo que gastó.
+Registro de un **Run** que el **Driver** publica en su issue y actualiza en cada salida, con lo que pasó en los **Attempts**, lo que gastó, las preguntas del **Implementer** y las **Autonomous Decisions**, copiadas del **Run Ledger**.
 _Evitar_: Métricas, reporte del Run, log
 
 **Run Ledger**:

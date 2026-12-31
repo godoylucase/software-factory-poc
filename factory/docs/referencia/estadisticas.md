@@ -7,7 +7,7 @@ make factory-stats
 make factory-stats SINCE=2026-12-08
 ```
 
-Junta los números de varios **Runs**, que el **Dashboard** muestra de a uno: qué parte de los **Runs** terminados fueron **Autonomous Runs**, qué **Interventions** necesitaron los otros, cuántos tokens cuesta cada PR mergeado y cuánto se esperó al HumanEngineer. Es un programa aparte del **Driver** ([`cmd/stats`](../../cmd/stats)) que corre desde el código fuente con `go run`; como los otros targets de [`factory.mk`](../../factory.mk), necesita Go y, si falta, lo dice. Lee GitHub con `gh`, en el repo de `factory.json`, y git del checkout desde el que corre. No escribe ni en GitHub ni en las ramas o refs de git: su única escritura es su [caché](#caché), en `.factory/stats/`. No forma parte de `make check`.
+Junta los números de varios **Runs**, que el **Dashboard** muestra de a uno: qué parte de los **Runs** terminados fueron **Autonomous Runs**, qué **Interventions** necesitaron los otros, cuántos tokens cuesta cada PR mergeado, cuánto se esperó al HumanEngineer y cuántas **Autonomous Decisions** tomó cada **Run**. Es un programa aparte del **Driver** ([`cmd/stats`](../../cmd/stats)) que corre desde el código fuente con `go run`; como los otros targets de [`factory.mk`](../../factory.mk), necesita Go y, si falta, lo dice. Lee GitHub con `gh`, en el repo de `factory.json`, y git del checkout desde el que corre. No escribe ni en GitHub ni en las ramas o refs de git: su única escritura es su [caché](#caché), en `.factory/stats/`. No forma parte de `make check`.
 
 Un **Run** es un issue con un comentario que lleva el marcador del [**Run Summary**](auditoria.md#run-summary) (`<!-- factory:run-summary -->`) al principio, de un autor que GitHub informa como `OWNER`, `MEMBER` o `COLLABORATOR`; si tiene más de uno, vale el primero. Uno de otro autor, o con el marcador en el medio, no cuenta, ni tapa al verdadero aunque sea anterior. Su PR es el de la rama del **Run** (`factory/issue-<n>`), en cualquier estado y contra cualquier base; si hay varios, el más reciente. Un PR abierto desde un fork no cuenta, aunque su rama se llame igual: si solo hay PRs de forks, el **Run** no tiene PR. Cada **Run** queda en uno de tres estados:
 
@@ -30,14 +30,17 @@ El costo por PR mergeado se calcula por runtime y por modelo, con las filas de l
 
 La espera al HumanEngineer de un **Run** terminado es la suma, entre cada salida y el arranque siguiente, del tiempo que pasó: sale del `exited_at` de cada salida y del `started_at` de la siguiente, en el [**Run Summary**](auditoria.md#run-summary). No se guarda en el **Run Summary**: se calcula cada vez. Un **Run** de un solo arranque esperó 0. Si a alguna salida le falta una de las dos horas, como en un **Run Summary** de un **Driver** anterior, o si algún arranque no registró su salida (hay menos salidas que **Resumes** más uno), la espera de ese **Run** es desconocida y no suma al total. La salida lo dice con el motivo: que el **Run Summary** no registra la hora de cada arranque y de cada salida, o que algún arranque no registró su salida, con cuántas salidas hay para cuántos arranques, porque entonces no se sabe qué salida va con qué arranque.
 
+Las **Autonomous Decisions** de un **Run** terminado son la cantidad que lista `decisions` en su [**Run Summary**](auditoria.md#autonomous-decisions), para elegir qué **Runs** mirar en la **Retro**. Un **Run Summary** que no las registró, como el de un **Driver** anterior, las tiene en «desconocida», no en cero.
+
 Imprime, en este orden:
 
 1. Los **Autonomous Runs** sobre los **Runs** terminados, con el porcentaje. Los **Runs** en curso y sin datos no entran en el porcentaje: van aparte, con su cantidad.
 2. Las **Interventions** de los **Runs** terminados, contadas por tipo, de la más frecuente a la menos.
 3. La tabla del costo por PR mergeado, con una fila por runtime y modelo y la cantidad de PRs mergeados de cada una.
 4. La espera al HumanEngineer: el total de los **Runs** terminados con la espera conocida, y la de cada **Run** terminado, por número de issue, o «desconocida» con el motivo.
-5. Cada **Run** terminado que no es autónomo, por número de issue, con su PR y cada **Intervention** con su tipo, para elegir qué mirar en la **Retro**.
-6. Los avisos: primero cada **Run** sin datos, con el motivo; después cuántos **Runs** quedaron fuera del costo y cuáles, con el motivo; y al final cada merge sin verificar, con lo que dijo git.
+5. Las **Autonomous Decisions** de cada **Run** terminado, por número de issue: su cantidad, o «desconocida» si su **Run Summary** no las registra.
+6. Cada **Run** terminado que no es autónomo, por número de issue, con su PR y cada **Intervention** con su tipo, para elegir qué mirar en la **Retro**.
+7. Los avisos: primero cada **Run** sin datos, con el motivo; después cuántos **Runs** quedaron fuera del costo y cuáles, con el motivo; y al final cada merge sin verificar, con lo que dijo git.
 
 Con `SINCE=<AAAA-MM-DD>` entran solo los **Runs** que empezaron ese día o después, en UTC como el `started_at` del **Run Summary**, así el resultado no depende de la zona horaria de la máquina; sin `SINCE` entran todos. Un **Run Summary** ilegible no dice cuándo empezó, así que entra siempre, como sin datos. Un `SINCE` con otro formato frena con el mensaje de uso, sin consultar GitHub.
 
@@ -45,7 +48,7 @@ La medición nunca frena por un **Run**: un **Run Summary** ilegible, un PR, sus
 
 ## Caché
 
-Casi todo el tiempo del comando es esperar a `gh`, y lo que crece con cada **Run** es lo que se pide por cada uno: su PR, su issue y los commits del PR. Por eso guarda en `.factory/stats/cache.json`, del checkout desde el que corre, lo que leyó de GitHub y de git para cada **Run** con el PR mergeado, que ya no cambia: el número del PR y sus commits propios. La clave es el id y el `updated_at` de su comentario de **Run Summary**; lo demás (las **Interventions** de los **Resumes**, el costo y la espera) sale del **Run Summary** en cada corrida.
+Casi todo el tiempo del comando es esperar a `gh`, y lo que crece con cada **Run** es lo que se pide por cada uno: su PR, su issue y los commits del PR. Por eso guarda en `.factory/stats/cache.json`, del checkout desde el que corre, lo que leyó de GitHub y de git para cada **Run** con el PR mergeado, que ya no cambia: el número del PR y sus commits propios. La clave es el id y el `updated_at` de su comentario de **Run Summary**; lo demás (las **Interventions** de los **Resumes**, el costo, la espera y las **Autonomous Decisions**) sale del **Run Summary** en cada corrida, así que una caché escrita antes de que se contaran las decisiones sirve igual.
 
 - **Lo que puede cambiar se mide siempre.** Un **Run** en curso, sin datos, cerrado sin mergear o con el issue cerrado sin PR se vuelve a medir en cada corrida; cuando su PR se mergea, la corrida siguiente lo guarda.
 - **Un Run Summary actualizado se vuelve a medir.** Si el `updated_at` de su comentario cambió, el **Run** se mide de nuevo desde GitHub.
