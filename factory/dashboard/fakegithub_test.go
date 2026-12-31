@@ -14,6 +14,7 @@ import (
 
 	"github.com/godoylucase/software-factory-poc/factory/dashboard"
 	"github.com/godoylucase/software-factory-poc/factory/driver"
+	"github.com/godoylucase/software-factory-poc/factory/workspace"
 )
 
 // fakeGitHub is a GitHub in memory for the tests of the Dashboard.
@@ -31,6 +32,9 @@ type fakeGitHub struct {
 	comments map[int][]string
 	// err, if set, is what every call returns.
 	err error
+	// failing are the errors of the calls that fail one by one: what a call
+	// of a method for an issue returns while err is not set.
+	failing map[call]error
 	// hold, if set, makes every call wait until it is closed or the context
 	// of the call ends: a GitHub that does not answer.
 	hold chan struct{}
@@ -50,7 +54,52 @@ func newFakeGitHub() *fakeGitHub {
 		issues:   map[int]driver.Issue{},
 		subs:     map[int][]driver.SubIssue{},
 		comments: map[int][]string{},
+		failing:  map[call]error{},
 	}
+}
+
+// call is a call of a method of the fakeGitHub for an issue.
+type call struct {
+	method string
+	issue  int
+}
+
+// The methods of the fakeGitHub that can fail for one issue.
+const (
+	callPullRequest = "PullRequest"
+	callSubIssues   = "SubIssues"
+)
+
+// failOn makes the calls of method for issue return err, while the rest
+// still answers. A nil err makes them answer again.
+func (f *fakeGitHub) failOn(method string, issue int, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err == nil {
+		delete(f.failing, call{method, issue})
+		return
+	}
+	f.failing[call{method, issue}] = err
+}
+
+// errOf is what a call of method for issue returns: the error of every call
+// if there is one, else its own. f.mu is held.
+func (f *fakeGitHub) errOf(method string, issue int) error {
+	if f.err != nil {
+		return f.err
+	}
+	return f.failing[call{method, issue}]
+}
+
+// issueOfBranch is the issue of the Run whose branch is head, among the ones
+// whose PullRequest fails, or 0 if there is none. f.mu is held.
+func (f *fakeGitHub) issueOfBranch(head string) int {
+	for c := range f.failing {
+		if c.method == callPullRequest && workspace.RunBranch(c.issue) == head {
+			return c.issue
+		}
+	}
+	return 0
 }
 
 // enter starts a call: it waits while the GitHub does not answer. Every call
@@ -160,8 +209,8 @@ func (f *fakeGitHub) PullRequest(ctx context.Context, head, base string) (dashbo
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.err != nil {
-		return dashboard.PullRequest{}, false, f.err
+	if err := f.errOf(callPullRequest, f.issueOfBranch(head)); err != nil {
+		return dashboard.PullRequest{}, false, err
 	}
 	pr, ok := f.prs[[2]string{head, base}]
 	return pr, ok, nil
@@ -193,8 +242,8 @@ func (f *fakeGitHub) SubIssues(ctx context.Context, issue int) ([]driver.SubIssu
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.err != nil {
-		return nil, f.err
+	if err := f.errOf(callSubIssues, issue); err != nil {
+		return nil, err
 	}
 	return f.subs[issue], nil
 }

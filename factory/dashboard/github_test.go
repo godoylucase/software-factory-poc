@@ -315,6 +315,68 @@ func TestHandler_SaysHowOldTheLastDataOfGitHubIsWhenItFails(t *testing.T) {
 	})
 }
 
+func TestHandler_KeepsTheLastDataOfGitHubWhenThePullRequestOfOneRunFails(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		checkout := t.TempDir()
+		writeConfig(t, checkout, validConfig)
+		writeAudit(t, checkout, 1, workspace.TicketsFile, "{}")
+		gh := newFakeGitHub()
+		gh.pullRequest(workspace.RunBranch(1), "trunk", dashboard.PullRequest{URL: "https://github.com/acme/app/pull/11", State: dashboard.PullRequestOpen})
+		writeLog(t, checkout, 3, t0, preflightOK, prReady)
+		gh.pullRequest(workspace.RunBranch(3), "trunk", dashboard.PullRequest{URL: "https://github.com/acme/app/pull/13", State: dashboard.PullRequestMerged})
+		h := newHandler(t, checkout, gh)
+		fetched := time.Now()
+		serve(t, h, http.MethodGet, "/")
+		synctest.Wait()
+		_, body := serve(t, h, http.MethodGet, "/runs")
+		want := [][2]string{{"1", "PR listo"}, {"3", "mergeado"}}
+		require.Equal(t, want, rows(t, body))
+
+		time.Sleep(time.Minute)
+		gh.failOn(callPullRequest, 3, errGitHubDown)
+		_, body = serve(t, h, http.MethodPost, "/github/refresh")
+
+		require.Equal(t, want, rows(t, body), "the list keeps the pull request it had of the Run")
+		require.Contains(t, body, "https://github.com/acme/app/pull/13")
+		require.Contains(t, body, "GitHub no respondió")
+		require.Contains(t, body, "gh: no hay conexión")
+		require.Contains(t, body, "el último dato de GitHub es de "+fetched.Local().Format("2006-01-02 15:04:05"))
+	})
+}
+
+func TestHandler_KeepsTheLastDataOfGitHubWhenTheSubIssuesOfOneRunFail(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		checkout := t.TempDir()
+		writeConfig(t, checkout, validConfig)
+		gh := newFakeGitHub()
+		// A Breakdown that stopped because its ticket 12 asked.
+		writeLog(t, checkout, 42, t0, preflightOK, stopped)
+		gh.subIssues(42, sub(11, "core", ready), sub(12, "list", []string{"needs-info"}))
+		writeLog(t, checkout, 43, t0, preflightOK, stopped)
+		gh.subIssues(43, sub(21, "core", ready))
+		gh.label("ready-for-agent", 11, 21)
+		gh.label("needs-info", 12)
+		h := newHandler(t, checkout, gh)
+		fetched := time.Now()
+		serve(t, h, http.MethodGet, "/")
+		synctest.Wait()
+		_, body := serve(t, h, http.MethodGet, "/runs")
+		want := [][2]string{{"42", "necesita respuesta"}, {"43", "frenado"}}
+		require.Equal(t, want, rows(t, body))
+
+		time.Sleep(time.Minute)
+		gh.failOn(callSubIssues, 42, errGitHubDown)
+		_, body = serve(t, h, http.MethodPost, "/github/refresh")
+
+		require.Equal(t, want, rows(t, body), "the list keeps the tickets it had of the Run")
+		require.Contains(t, body, "GitHub no respondió")
+		require.Contains(t, body, "gh: no hay conexión")
+		require.Contains(t, body, "el último dato de GitHub es de "+fetched.Local().Format("2006-01-02 15:04:05"))
+	})
+}
+
 func TestHandler_ShowsTheLocalListAndSuggestsTheDoctorWithoutAValidConfig(t *testing.T) {
 	t.Parallel()
 
