@@ -26,6 +26,14 @@ Antes de integrar tu ticket, el **Driver** mergea la punta de la rama de integra
 - Si convivir exige descartar un comportamiento de uno de los dos lados, es una contradicción: devolvé `open_question`.
 - No commitees ni abortes el merge: sin commitear, el **Driver** commitea el merge cuando no quedan rutas sin resolver ni marcadores de conflicto, y después corre el **Gate** del ticket.
 
+## Falla `findings`
+
+En la corrección del review, el **Brief** trae los **Findings** del **Reviewer** y la sección «Autonomous Decisions», con lo ya decidido sin preguntar en este **Run**. No contradigas una decisión registrada sin decirlo.
+
+- Si un **Finding** dice que una decisión había que preguntarlo, devolvé `open_question` con esa pregunta: el **Run** frena hasta que conteste el HumanEngineer.
+- Si solo faltó contarlo, contala en `autonomous_decisions` y seguí con el resto.
+- Una decisión que cambia otra ya registrada es una entrada nueva en `autonomous_decisions` que dice cuál reemplaza.
+
 ## Efectos laterales
 
 Tu único efecto lateral es editar archivos de tu worktree.
