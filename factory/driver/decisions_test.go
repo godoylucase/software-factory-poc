@@ -110,10 +110,12 @@ func TestDecisions_TheImplementationAndTheCorrectionReachThePullRequestApart(t *
 // the Resume resume, with its four data as the Run Ledger keeps them.
 func runDecision(resume, ticket int, origin driver.Stage, d decision) driver.RunDecision {
 	flat := func(s string) string { return strings.ReplaceAll(s, "\n", " ") }
-	return driver.RunDecision{
-		Resume: resume, Ticket: ticket, Origin: origin,
-		Decision: flat(d.Decision), Chosen: flat(d.Chosen), Discarded: flat(d.Discarded), Reason: flat(d.Reason),
-	}
+	return driver.RunDecision{Resume: resume, RecordedDecision: driver.RecordedDecision{
+		Ticket: ticket, Origin: origin,
+		AutonomousDecision: driver.AutonomousDecision{
+			Decision: flat(d.Decision), Chosen: flat(d.Chosen), Discarded: flat(d.Discarded), Reason: flat(d.Reason),
+		},
+	}}
 }
 
 func TestDecisions_TheRunSummaryCarriesThemWithTheirOriginTheirTicketAndTheirResume(t *testing.T) {
@@ -311,6 +313,47 @@ func TestDecisions_TheIntegration(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestDecisions_ATicketThatStopsInTheIntegrationIsRecordedByTheResumeOnly is
+// a ticket whose decisions never reach the branch of the Run, because its
+// integration stops the Run: the Resume implements it again, and the Run
+// Summary ends with the same decisions as the pull request.
+func TestDecisions_ATicketThatStopsInTheIntegrationIsRecordedByTheResumeOnly(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		lost, again, ofB := decisionNamed("perdida"), decisionNamed("de nuevo"), decisionNamed("de b")
+		a := ticketDoneWith("a", sharedBy("a"))
+		a.report = doneWith(t, "Hace el ticket a.", lost)
+		b := ticketDoneWith("b", sharedBy("b"))
+		b.report = doneWith(t, "Hace el ticket b.", ofB)
+		sc := scenario{
+			implementers: 2,
+			tickets:      ticketsJSON(ticket("a"), ticket("b")),
+			attempts:     map[int][]fakeAttempt{101: {a, {report: blockedReport}}, 102: {b}},
+			holds:        map[int]string{101: "a", 102: "b"},
+			releases:     []string{"b", "a"},
+			wantStarted:  []int{101, 102},
+		}
+		env, err := sc.run(t)
+		require.Error(t, err, "the integration of #101 stops the Run")
+		require.Equal(t, []driver.RunDecision{runDecision(0, 102, driver.StageImplementation, ofB)}, summaryOf(t, env).Decisions,
+			"the decision of #101 never reached the branch of the Run")
+		rt := freshRuntime(env)
+		redo := ticketDone("a")
+		redo.report = doneWith(t, "Hace el ticket a otra vez.", again)
+		rt.scriptTicket(101, redo)
+
+		require.NoError(t, driver.Run(t.Context(), env.opts))
+
+		section := prDecisions(t, env)
+		requireDecision(t, section, "- **#101**, en la implementación", again)
+		require.NotContains(t, section, lost.Decision)
+		require.Equal(t, []driver.RunDecision{
+			runDecision(0, 102, driver.StageImplementation, ofB),
+			runDecision(1, 101, driver.StageImplementation, again),
+		}, summaryOf(t, env).Decisions, "the same decisions as the pull request")
+	})
 }
 
 func TestBrief_PromptOfTheImplementerAsksForTheAutonomousDecisions(t *testing.T) {

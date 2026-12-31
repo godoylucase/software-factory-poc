@@ -27,16 +27,20 @@ func (r *run) implement(ctx context.Context, worktree string) (PullRequest, stri
 
 // implementerRound is a round of the Implementer in stage on ticket (nil in
 // a Direct Run): the implementation itself, or the correction of the
-// Findings in the review, which are its initial Falla (nil without one). Its
-// worktree is recreated from start, and its Attempts decode the Report into
-// report.
+// Findings in the review, which are its initial Failure (nil without one) and
+// which its done Report accounts for one by one. Its worktree is recreated
+// from start, and its Attempts decode the Report into report.
 func (r *run) implementerRound(stage Stage, start string, ticket *Issue, initial *fault, report *implementerReport) attemptRound {
+	kind := &implementerAttempt{r: r, stage: stage, ticket: ticket, start: start, rep: report}
+	if initial != nil && initial.kind == faultFindings {
+		kind.findings = len(initial.findings)
+	}
 	return attemptRound{
 		stage:   stage,
 		role:    RoleImplementer,
 		ticket:  ticket,
 		initial: initial,
-		kind:    &implementerAttempt{r: r, stage: stage, ticket: ticket, start: start, rep: report},
+		kind:    kind,
 	}
 }
 

@@ -29,7 +29,7 @@ func (r *run) finishPullRequest(ctx context.Context, worktree string, pr PullReq
 	if err != nil {
 		return stageErr(StagePR, "no se pudo leer el Run Ledger: %v", err)
 	}
-	state.decisions, state.unrecorded = ledger.Decisions, ledger.Unrecorded
+	state.decisions = ledger.DecisionLog
 
 	var report prWriterReport
 	worktree, err = r.runAttempts(ctx, r.readOnlyRound(StagePR, RolePRWriter, start,

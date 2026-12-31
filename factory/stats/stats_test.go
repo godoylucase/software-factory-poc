@@ -262,7 +262,10 @@ func TestReport_TheWaitWithoutFinishedRuns(t *testing.T) {
 func withDecisions(s driver.RunSummary, n int) driver.RunSummary {
 	s.Decisions = []driver.RunDecision{}
 	for range n {
-		s.Decisions = append(s.Decisions, driver.RunDecision{Ticket: 1, Origin: driver.StageImplementation, Decision: "d", Chosen: "c", Discarded: "x", Reason: "r"})
+		s.Decisions = append(s.Decisions, driver.RunDecision{RecordedDecision: driver.RecordedDecision{
+			Ticket: 1, Origin: driver.StageImplementation,
+			AutonomousDecision: driver.AutonomousDecision{Decision: "d", Chosen: "c", Discarded: "x", Reason: "r"},
+		}})
 	}
 	return s
 }

@@ -13,7 +13,7 @@ Esta sección cubre cómo se adapta la factory a un repo. Si todavía no la inst
 | --- | --- | --- | --- |
 | Un cambio avance solo si pasan tus checks | El target `factory-gate` de tu `Makefile` | El `Driver`, después de cada intento | [Definir el Gate](/personalizar/factory-gate/) |
 | El código siga tu arquitectura y tu estilo | `AGENTS.md`, `CODING_STANDARDS.md` y `context_pointers` | `Implementer`, `Reviewer` y `PRWriter` | [Arquitectura y estándares](/personalizar/arquitectura-y-estandares/) |
-| Un agente decida solo lo que vos dejás, y te pregunte el resto | `AUTONOMY.md` | `Implementer` y `Reviewer` | [Cuándo preguntar](/personalizar/arquitectura-y-estandares/#cuándo-preguntar) |
+| El `Implementer` decida solo lo que vos dejás, y te pregunte el resto | `AUTONOMY.md` | `Implementer` y `Reviewer` | [Cuándo preguntar](/personalizar/arquitectura-y-estandares/#cuándo-preguntar) |
 | Los agentes usen el vocabulario de tu dominio | `GLOSSARY.md` | Los tres agentes | [Arquitectura y estándares](/personalizar/arquitectura-y-estandares/) |
 | Un issue se implemente y se pruebe como querés | Las secciones del issue | `Implementer` y `Reviewer` | [Escribir issues](/personalizar/escribir-issues/) |
 | Cambiar el costo, la velocidad o la paciencia | `factory.json` | El `Driver` | [Ajustar la config](/personalizar/ajustar-config/) |
@@ -48,8 +48,8 @@ La factory no tiene ganchos ni archivos para reemplazar su comportamiento. Esto 
 - Los prompts de los tres agentes y el formato de lo que devuelven.
 - Los permisos de cada agente.
 - Que el `Reviewer` haga una sola ronda y que todos sus hallazgos se corrijan.
-- Que un agente nunca haga lo que tiene prohibido y que pregunte siempre si dos comportamientos pedidos se contradicen, diga lo que diga tu `AUTONOMY.md`.
-- Que las decisiones que un agente toma sin preguntar queden en el pull request.
+- Que el `Implementer` nunca haga lo que tiene prohibido y que pregunte siempre si dos comportamientos pedidos se contradicen, diga lo que diga tu `AUTONOMY.md`.
+- Que las decisiones que el `Implementer` toma sin preguntar queden en el pull request.
 - El orden de las etapas y el formato del cuerpo del pull request.
 - El formato del título del pull request, que siempre es Conventional Commits.
 - Los nombres de las etiquetas `ready-for-agent` y `needs-info`, y el remoto `origin`.

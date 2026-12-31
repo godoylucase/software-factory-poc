@@ -156,6 +156,7 @@ func TestAutonomy_ThePromptOfTheImplementerSendsToThePolicy(t *testing.T) {
 
 	require.NotContains(t, role, "un seam nuevo es un `open_question`", "the new seam is a rule of the policy")
 	require.NotContains(t, role, "No abras otros")
+	require.NotContains(t, role, "falta un dato del spec", "what the spec does not fix is up to the policy")
 	require.Contains(t, role, "«"+autonomySection+"»", "sends to the section of the Brief")
 	require.Contains(t, role, "gana la regla más estricta", "the stricter rule wins")
 	require.Contains(t, role, "juntá todas las preguntas", "gathers every question before stopping")

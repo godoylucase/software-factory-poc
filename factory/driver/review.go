@@ -55,7 +55,7 @@ func (r *run) review(ctx context.Context, worktree string, pr PullRequest) error
 	if err != nil {
 		return stageErr(StageReview, "no se pudo leer el Run Ledger: %v", err)
 	}
-	decisions := decisionsBrief(ledger)
+	decisions := decisionsBrief(ledger.DecisionLog)
 
 	published, resume, reused := r.publishedFindings(ctx, pr, start)
 	if reused {
@@ -79,13 +79,16 @@ func (r *run) review(ctx context.Context, worktree string, pr PullRequest) error
 		published, resume = publishedReview{Commit: start, Findings: report.Findings}, r.resume
 	}
 	findings := published.Findings
-	publish := func(state string, outcomes map[int]findingOutcome) {
+	// publishState publishes the Findings with state and without what was
+	// done with each one; publishOutcomes, with it.
+	publishOutcomes := func(state string, outcomes map[int]findingOutcome) {
 		r.publishFindings(ctx, pr, resume, published, state, outcomes)
 	}
+	publishState := func(state string) { publishOutcomes(state, nil) }
 
 	var fix implementerReport
 	if len(findings) > 0 {
-		publish("corrección pendiente.", nil)
+		publishState("corrección pendiente.")
 		worktree, fix, err = r.correct(ctx, worktree, start, findings, decisions)
 	}
 	var commit string
@@ -98,10 +101,10 @@ func (r *run) review(ctx context.Context, worktree string, pr PullRequest) error
 	if err != nil {
 		// Only the short cause: the message of err is for the terminal, with
 		// local paths and the end of the log of the Gate.
-		publish(fmt.Sprintf("sin corregir: el **Run** frenó por %s.", exitOf(err).render()), nil)
+		publishState(fmt.Sprintf("sin corregir: el **Run** frenó por %s.", exitOf(err).render()))
 		return err
 	}
-	publish(fmt.Sprintf("corregidos en %s.", commit), fix.outcomes())
+	publishOutcomes(fmt.Sprintf("corregidos en %s.", commit), fix.outcomes())
 	return nil
 }
 
@@ -183,7 +186,6 @@ func (r *run) correct(ctx context.Context, worktree, start string, findings []fi
 	var fix implementerReport
 	round := r.implementerRound(StageReview, start, nil,
 		&fault{kind: faultFindings, origin: originReview, findings: findings, protected: r.runtime.ProtectedDirs()}, &fix)
-	round.kind = &implementerAttempt{r: r, stage: StageReview, start: start, rep: &fix, findings: len(findings)}
 	round.data.Decisions = decisions
 	worktree, err := r.runAttempts(ctx, round, worktree)
 	return worktree, fix, err

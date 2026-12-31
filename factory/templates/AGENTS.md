@@ -12,7 +12,7 @@ La guía de estilo está en `CODING_STANDARDS.md`. Quien implementa lo lee antes
 
 ## Autonomía
 
-Qué decide solo un agente y qué le pregunta al HumanEngineer está en `AUTONOMY.md`.
+Qué decide solo un **Atomic Agent** y qué le pregunta al HumanEngineer está en `AUTONOMY.md`.
 
 ## Comandos de calidad
 

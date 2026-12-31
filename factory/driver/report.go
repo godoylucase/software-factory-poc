@@ -22,7 +22,7 @@ type implementerReport struct {
 	Summary             string               `json:"summary"`
 	BlockedReason       string               `json:"blocked_reason"`
 	BehaviorChanges     []behaviorChange     `json:"behavior_changes"`
-	AutonomousDecisions []autonomousDecision `json:"autonomous_decisions"`
+	AutonomousDecisions []AutonomousDecision `json:"autonomous_decisions"`
 	OpenQuestions       []openQuestion       `json:"open_questions"`
 	// Findings are what the Implementer did with each Finding, in the
 	// correction of the review; empty in the other rounds.
@@ -33,22 +33,32 @@ type implementerReport struct {
 // the Brief: in one line, and whether it was a correction or an Autonomous
 // Decision.
 type findingOutcome struct {
-	Finding int    `json:"finding"`
-	Action  string `json:"action"`
-	Kind    string `json:"kind"`
+	Finding int         `json:"finding"`
+	Action  string      `json:"action"`
+	Kind    outcomeKind `json:"kind"`
 }
 
-// outcomeDecision is the kind of a findingOutcome settled with an Autonomous
-// Decision, as the schema of the Report names it; the other kind is a
-// correction.
-const outcomeDecision = "autonomous_decision"
+// outcomeKind is how the Implementer settled a Finding, as the schema of the
+// Report names it.
+type outcomeKind string
+
+// The kinds of a findingOutcome: a correction, or an Autonomous Decision.
+const (
+	outcomeCorrection outcomeKind = "correction"
+	outcomeDecision   outcomeKind = "autonomous_decision"
+)
 
 // text returns o as the comment of the Findings shows it, next to its
 // Finding.
 func (o findingOutcome) text() string {
-	kind := "corrección"
-	if o.Kind == outcomeDecision {
+	var kind string
+	switch o.Kind {
+	case outcomeCorrection:
+		kind = "corrección"
+	case outcomeDecision:
 		kind = "**Autonomous Decision**"
+	default:
+		kind = string(o.Kind)
 	}
 	return fmt.Sprintf("%s (%s)", oneLine(o.Action), kind)
 }
@@ -96,36 +106,30 @@ type behaviorChange struct {
 	Description string `json:"description"`
 }
 
-// autonomousDecision is an Autonomous Decision of the Implementer, with its
-// four data: what had to be decided, what it chose, what it discarded and
-// why.
-type autonomousDecision struct {
-	Decision  string `json:"decision"`
-	Chosen    string `json:"chosen"`
-	Discarded string `json:"discarded"`
-	Reason    string `json:"reason"`
-}
-
 // openQuestion is a question of the Implementer, with what it recommends, so
 // that a «sí» answers it, and why it asks: one of the reasons to ask.
 type openQuestion struct {
-	Question       string `json:"question"`
-	Context        string `json:"context"`
-	Recommendation string `json:"recommendation"`
-	Reason         string `json:"reason"`
+	Question       string         `json:"question"`
+	Context        string         `json:"context"`
+	Recommendation string         `json:"recommendation"`
+	Reason         QuestionReason `json:"reason"`
 }
 
-// The reasons of the Implementer to ask, as the schema of its Report names
-// them: a doubt, a rule of «Preguntar siempre» of the Autonomy Policy, or two
-// behaviors that contradict each other.
+// QuestionReason is why the Implementer asks, as the schema of its Report
+// names it.
+type QuestionReason string
+
+// The reasons of the Implementer to ask: a doubt, a rule of «Preguntar
+// siempre» of the Autonomy Policy, or two behaviors that contradict each
+// other.
 const (
-	reasonDoubt         = "doubt"
-	reasonAskAlways     = "ask_always"
-	reasonContradiction = "contradiction"
+	reasonDoubt         QuestionReason = "doubt"
+	reasonAskAlways     QuestionReason = "ask_always"
+	reasonContradiction QuestionReason = "contradiction"
 )
 
 // reasonText returns reason as the comments of the Driver show it.
-func reasonText(reason string) string {
+func reasonText(reason QuestionReason) string {
 	switch reason {
 	case reasonDoubt:
 		return "duda"
@@ -134,7 +138,7 @@ func reasonText(reason string) string {
 	case reasonContradiction:
 		return "contradicción"
 	}
-	return reason
+	return string(reason)
 }
 
 // asked returns q as the Run Summary records it.

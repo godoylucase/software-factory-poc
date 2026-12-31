@@ -17,7 +17,7 @@ Al retomar, la copia de trabajo de la factory se crea de nuevo desde GitHub. Si 
 
 ## El agente te hizo una pregunta
 
-Pasa cuando falta una decisión que no está en el issue ni en tu repo y que tu [`AUTONOMY.md`](/personalizar/arquitectura-y-estandares/#cuándo-preguntar) no le deja tomar solo. Las preguntas llegan juntas, y cada una trae qué recomienda el agente y por qué pregunta: por duda, porque tu política lo pide o porque el issue se contradice. Si una pregunta te sobraba, ajustá tu política.
+Pasa cuando falta una decisión que no está en el issue ni en tu repo y que tu [`AUTONOMY.md`](/personalizar/arquitectura-y-estandares/#cuándo-preguntar) no le deja tomar solo. Las preguntas llegan juntas, y cada una trae qué recomienda el `Implementer` y por qué pregunta: por duda, porque tu política lo pide o porque el issue se contradice. Si una pregunta te sobraba, ajustá tu política.
 
 1. Contestá con un comentario en el issue donde está la pregunta. Un «sí» acepta la recomendación.
 2. Cambiá la etiqueta `needs-info` por `ready-for-agent`.

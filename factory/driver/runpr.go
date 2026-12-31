@@ -21,12 +21,8 @@ type prState struct {
 	done []int
 	// needsInfo are the tickets in needs-info.
 	needsInfo []int
-	// decisions are the Autonomous Decisions of the Run Ledger, the oldest
-	// first.
-	decisions []RecordedDecision
-	// unrecorded says that the Run has commits of a previous Driver, which
-	// did not record the Autonomous Decisions.
-	unrecorded bool
+	// decisions are the Autonomous Decisions of the Run Ledger.
+	decisions DecisionLog
 }
 
 // closes are the issues the pull request closes: each ticket done other than
@@ -207,18 +203,18 @@ const decisionsHeading = "## Decisiones tomadas sin preguntar" //nolint:misspell
 func decisionsSection(state prState) string {
 	var b strings.Builder
 	b.WriteString(decisionsHeading + "\n\n")
-	if state.unrecorded {
-		b.WriteString("El **Run** tiene commits de un **Driver** anterior, que no registraba lo que el **Implementer** " +
-			"decidía sin preguntar: lo de esos commits no figura acá.\n\n")
+	log := state.decisions
+	if log.Unrecorded {
+		b.WriteString(unrecordedWarning + "\n\n")
 	}
-	if len(state.decisions) == 0 {
-		if !state.unrecorded {
+	if len(log.Decisions) == 0 {
+		if !log.Unrecorded {
 			b.WriteString("Ninguna.")
 		}
 		return strings.TrimSpace(b.String())
 	}
 	var implemented, corrected []RecordedDecision
-	for _, d := range state.decisions {
+	for _, d := range log.Decisions {
 		if d.Origin == StageReview {
 			corrected = append(corrected, d)
 		} else {
@@ -243,16 +239,8 @@ func writeDecisions(b *strings.Builder, decisions []RecordedDecision) {
 		return
 	}
 	for _, d := range decisions {
-		fmt.Fprintf(b, "- **#%d**", d.Ticket)
-		switch d.Origin {
-		case StageImplementation:
-			b.WriteString(", en la implementación")
-		case StageIntegration:
-			b.WriteString(", en la integración")
-		default:
-			// The correction has its own heading.
-		}
-		fmt.Fprintf(b, ": %s\n  - Elegido: %s\n  - Descartado: %s\n  - Por qué: %s\n", d.Decision, d.Chosen, d.Discarded, d.Reason)
+		// The correction has its own heading.
+		writeDecision(b, "-", d, d.Origin != StageReview)
 	}
 	b.WriteString("\n")
 }

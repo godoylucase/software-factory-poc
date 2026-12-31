@@ -60,7 +60,7 @@ Tres secciones, cada una con una función:
 - **Excepciones**: las reglas propias del proyecto, cada una con su motivo.
 - **Lo que hace cumplir la herramienta**: qué comprueban el formato, el lint y los tests. Es lo que le dice al `Reviewer` que no lo revise a mano.
 
-Qué decide solo un agente y qué te pregunta no va acá: va en `AUTONOMY.md`.
+Qué decide solo el `Implementer` y qué te pregunta no va acá: va en `AUTONOMY.md`.
 
 ### AUTONOMY.md
 
@@ -126,7 +126,7 @@ Lo que hace cumplir la herramienta va también en la sección «Lo que hace cump
 
 ## Cuándo preguntar
 
-`AUTONOMY.md`, en la raíz de tu repo, es tu política de autonomía: dice qué decide solo un agente durante un `Run` y qué te pregunta. `factory-init` lo crea con un texto listo para usar, en tres secciones:
+`AUTONOMY.md`, en la raíz de tu repo, es tu política de autonomía: dice qué decide solo el `Implementer` durante un `Run` y qué te pregunta. `factory-init` lo crea con un texto listo para usar, en tres secciones:
 
 - **Decidir y contarlo**: lo que el issue no fija, si hay una recomendación clara y cambiarlo después del merge es otro PR común, sin romper a nadie ni migrar datos.
 - **Preguntar siempre**: cambiar el alcance, el contrato con quien usa el proyecto, seguridad, costos, una dependencia nueva, un punto de prueba nuevo, distinto de los que fijó el issue (ver [Escribir issues](/personalizar/escribir-issues/)), o algo irreversible.
@@ -137,7 +137,7 @@ Ajustalo a tu repo. Ejemplos que conviene sumar a «Preguntar siempre»:
 - Cambiar una interfaz pública o un esquema de base de datos.
 - Crear un paquete o una capa que no existe.
 
-Cada regla que sumás a «Preguntar siempre» es una pausa del `Run`. Dejá las que te importan de verdad. Dos reglas no se aflojan desde ahí: un agente nunca hace lo que tiene prohibido (commitear, pushear, usar `gh`) y, si dos comportamientos pedidos se contradicen, siempre pregunta. Si otro archivo de contexto también dice cuándo preguntar, gana la regla más estricta. Un `Run` no puede cambiar tu `AUTONOMY.md`: si un agente lo edita, ese intento falla.
+Cada regla que sumás a «Preguntar siempre» es una pausa del `Run`. Dejá las que te importan de verdad. Dos reglas no se aflojan desde ahí: el `Implementer` nunca hace lo que tiene prohibido (commitear, pushear, usar `gh`) y, si dos comportamientos pedidos se contradicen, siempre pregunta. Si otro archivo de contexto también dice cuándo preguntar, gana la regla más estricta. Un `Run` no puede cambiar tu `AUTONOMY.md`: si el `Implementer` lo edita, ese `Attempt` falla.
 
 ### Cuando pregunta
 
@@ -145,7 +145,7 @@ El `Implementer` devuelve `open_question` en lugar de elegir. Recorre todo el ti
 
 ### Cuando decide solo
 
-Lo que tu política le deja decidir, lo decide y lo cuenta: qué había que decidir, qué eligió, qué descartó y por qué. El `Driver` guarda cada decisión en sus commits y las copia, textuales, en la sección «Decisiones tomadas sin preguntar» del pull request, justo después del resumen. Dice «Ninguna» si no hubo, y separa las que el agente tomó al corregir el review, que no vio ningún `Reviewer`. Así las revisás sin leer el diff entero.
+Lo que tu política le deja decidir, lo decide y lo cuenta: qué había que decidir, qué eligió, qué descartó y por qué. El `Driver` guarda cada decisión en sus commits y las copia, textuales, en la sección «Decisiones tomadas sin preguntar» del pull request, justo después del resumen. Dice «Ninguna» si no hubo, y separa las que el `Implementer` tomó al corregir el review, que no vio ningún `Reviewer`. Así las revisás sin leer el diff entero.
 
 El `Reviewer` recibe tu política y esas decisiones. Marca como hallazgo una decisión que había que preguntar o una que no se contó, pero no una permitida y contada, aunque él hubiera elegido otra cosa.
 

@@ -217,7 +217,7 @@ func TestLedger_BehaviorChangesInOneLineAndOnlyFromTheDriver(t *testing.T) {
 
 // trickyDecision is an Autonomous Decision whose text carries quotes, colons,
 // line breaks and the end of an HTML comment.
-var trickyDecision = autonomousDecision{
+var trickyDecision = AutonomousDecision{
 	Decision:  `Qué devuelve "Run" sin issue: ¿un error?`,
 	Chosen:    "un error  -->  ErrNoIssue",
 	Discarded: "devolver cero\ny seguir",
@@ -227,15 +227,16 @@ var trickyDecision = autonomousDecision{
 func TestLedger_EachAutonomousDecisionInOneTrailerAndItsFourDataBack(t *testing.T) {
 	t.Parallel()
 	dir := newLedgerRepo(t)
-	simple := autonomousDecision{Decision: "el nombre", Chosen: "Foo", Discarded: "Bar", Reason: "es más corto"}
+	simple := AutonomousDecision{Decision: "el nombre", Chosen: "Foo", Discarded: "Bar", Reason: "es más corto"}
+	logged := AutonomousDecision{Decision: "el log", Chosen: "slog", Discarded: "log", Reason: "es el estándar"}
 	recordEntry(t, dir, ledgerEntry{
 		ref: 101, subject: "Ticket a", origin: StageImplementation,
-		decisions: []autonomousDecision{trickyDecision, simple},
+		decisions: []AutonomousDecision{trickyDecision, simple},
 	})
 	recordEntry(t, dir, ledgerEntry{ref: 101, subject: "integra la rama en el ticket", origin: StageIntegration})
 	recordEntry(t, dir, ledgerEntry{
 		ref: ledgerRun, subject: "review", review: true, origin: StageReview,
-		decisions: []autonomousDecision{{Decision: "el log", Chosen: "slog", Discarded: "log", Reason: "es el estándar"}},
+		decisions: []AutonomousDecision{logged},
 	})
 
 	l := readLedger(t, dir)
@@ -243,13 +244,15 @@ func TestLedger_EachAutonomousDecisionInOneTrailerAndItsFourDataBack(t *testing.
 	require.Equal(t, []RecordedDecision{
 		{
 			Ticket: 101, Origin: StageImplementation,
-			Decision:  `Qué devuelve "Run" sin issue: ¿un error?`,
-			Chosen:    "un error  -->  ErrNoIssue",
-			Discarded: "devolver cero y seguir",
-			Reason:    `el spec dice: "frena" <!-- nota -->`,
+			AutonomousDecision: AutonomousDecision{
+				Decision:  `Qué devuelve "Run" sin issue: ¿un error?`,
+				Chosen:    "un error  -->  ErrNoIssue",
+				Discarded: "devolver cero y seguir",
+				Reason:    `el spec dice: "frena" <!-- nota -->`,
+			},
 		},
-		{Ticket: 101, Origin: StageImplementation, Decision: "el nombre", Chosen: "Foo", Discarded: "Bar", Reason: "es más corto"},
-		{Ticket: ledgerRun, Origin: StageReview, Decision: "el log", Chosen: "slog", Discarded: "log", Reason: "es el estándar"},
+		{Ticket: 101, Origin: StageImplementation, AutonomousDecision: simple},
+		{Ticket: ledgerRun, Origin: StageReview, AutonomousDecision: logged},
 	}, l.Decisions, "the oldest first, each with its ticket and its origin")
 	require.False(t, l.Unrecorded)
 

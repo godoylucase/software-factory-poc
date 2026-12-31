@@ -200,12 +200,15 @@ func decisionsOf(t *testing.T, body string) string {
 func TestRunPR_TheDecisionsGoRightAfterTheSummary(t *testing.T) {
 	t.Parallel()
 	direct := prState{direct: true, issue: 42, tickets: []int{42}, done: []int{42}}
-	implemented := RecordedDecision{
-		Ticket: 101, Origin: StageImplementation,
+	implemented := RecordedDecision{Ticket: 101, Origin: StageImplementation, AutonomousDecision: AutonomousDecision{
 		Decision: `qué devuelve "Run": ¿error?`, Chosen: "un error --> ErrNoIssue", Discarded: "cero", Reason: "el spec dice: frena",
-	}
-	integrated := RecordedDecision{Ticket: 102, Origin: StageIntegration, Decision: "el orden", Chosen: "el de a", Discarded: "el de b", Reason: "a es más viejo"}
-	corrected := RecordedDecision{Ticket: 42, Origin: StageReview, Decision: "el log", Chosen: "slog", Discarded: "log", Reason: "es el estándar"}
+	}}
+	integrated := RecordedDecision{Ticket: 102, Origin: StageIntegration, AutonomousDecision: AutonomousDecision{
+		Decision: "el orden", Chosen: "el de a", Discarded: "el de b", Reason: "a es más viejo",
+	}}
+	corrected := RecordedDecision{Ticket: 42, Origin: StageReview, AutonomousDecision: AutonomousDecision{
+		Decision: "el log", Chosen: "slog", Discarded: "log", Reason: "es el estándar",
+	}}
 	tests := []struct {
 		name     string
 		state    func(prState) prState
@@ -221,7 +224,7 @@ func TestRunPR_TheDecisionsGoRightAfterTheSummary(t *testing.T) {
 		{
 			name: "with commits of a previous Driver it says so instead of Ninguna",
 			state: func(s prState) prState {
-				s.unrecorded = true
+				s.decisions.Unrecorded = true
 				return s
 			},
 			contains: []string{"**Driver** anterior"},
@@ -230,7 +233,7 @@ func TestRunPR_TheDecisionsGoRightAfterTheSummary(t *testing.T) {
 		{
 			name: "the decisions of the implementation and the integration, with their ticket, verbatim",
 			state: func(s prState) prState {
-				s.decisions = []RecordedDecision{implemented, integrated}
+				s.decisions.Decisions = []RecordedDecision{implemented, integrated}
 				return s
 			},
 			contains: []string{
@@ -245,7 +248,7 @@ func TestRunPR_TheDecisionsGoRightAfterTheSummary(t *testing.T) {
 		{
 			name: "the decisions of the correction apart, which no Reviewer saw",
 			state: func(s prState) prState {
-				s.decisions = []RecordedDecision{implemented, corrected}
+				s.decisions.Decisions = []RecordedDecision{implemented, corrected}
 				return s
 			},
 			contains: []string{
@@ -256,7 +259,7 @@ func TestRunPR_TheDecisionsGoRightAfterTheSummary(t *testing.T) {
 		{
 			name: "only decisions of the correction",
 			state: func(s prState) prState {
-				s.decisions = []RecordedDecision{corrected}
+				s.decisions.Decisions = []RecordedDecision{corrected}
 				return s
 			},
 			contains: []string{"### En la implementación y la integración\n\nNinguna.", "- **#42**: el log"},
@@ -264,7 +267,7 @@ func TestRunPR_TheDecisionsGoRightAfterTheSummary(t *testing.T) {
 		{
 			name: "decisions and commits of a previous Driver",
 			state: func(s prState) prState {
-				s.decisions, s.unrecorded = []RecordedDecision{implemented}, true
+				s.decisions = DecisionLog{Decisions: []RecordedDecision{implemented}, Unrecorded: true}
 				return s
 			},
 			contains: []string{"**Driver** anterior", "- **#101**, en la implementación"},
@@ -286,10 +289,10 @@ func TestRunPR_TheDecisionsGoRightAfterTheSummary(t *testing.T) {
 
 func TestRunPR_TheCorrectionComesAfterTheImplementation(t *testing.T) {
 	t.Parallel()
-	state := prState{direct: true, issue: 42, tickets: []int{42}, done: []int{42}, decisions: []RecordedDecision{
-		{Ticket: 42, Origin: StageReview, Decision: "corrigió", Chosen: "x", Discarded: "y", Reason: "z"},
-		{Ticket: 42, Origin: StageImplementation, Decision: "implementó", Chosen: "x", Discarded: "y", Reason: "z"},
-	}}
+	state := prState{direct: true, issue: 42, tickets: []int{42}, done: []int{42}, decisions: DecisionLog{Decisions: []RecordedDecision{
+		{Ticket: 42, Origin: StageReview, AutonomousDecision: AutonomousDecision{Decision: "corrigió", Chosen: "x", Discarded: "y", Reason: "z"}},
+		{Ticket: 42, Origin: StageImplementation, AutonomousDecision: AutonomousDecision{Decision: "implementó", Chosen: "x", Discarded: "y", Reason: "z"}},
+	}}}
 
 	section := decisionsOf(t, finalBody(state, prWriter, nil))
 

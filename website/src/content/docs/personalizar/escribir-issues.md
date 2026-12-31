@@ -58,7 +58,7 @@ Una decisión escrita como algo comprobable se revisa de verdad. «Que quede pro
 El `Implementer` y el `Reviewer` exigen que cada comportamiento que declara el issue tenga un test que falle si ese comportamiento falta. Un test que pasaría con una implementación vacía no cuenta. Para aprovecharlo:
 
 - Escribí un comportamiento por línea, observable desde afuera: «con el archivo existente, `export` sale con código 1 y muestra su ruta».
-- No dejes ambigüedades. Si el issue admite dos lecturas, el agente pregunta, o, si tu `AUTONOMY.md` lo deja decidir, elige y lo cuenta en el pull request. Si eligió algo que había que preguntar, o no lo contó, el `Reviewer` lo marca como un hallazgo de especificación.
+- No dejes ambigüedades. Si el issue admite dos lecturas, el `Implementer` pregunta, o, si tu `AUTONOMY.md` lo deja decidir, elige y lo cuenta en el pull request. Si eligió algo que había que preguntar, o no lo contó, el `Reviewer` lo marca como un hallazgo de especificación.
 - Usá `Out of Scope` para lo cercano que no querés. El `Implementer` cambia solo lo que pide su ticket.
 
 ## Lo acordado en un comentario

@@ -56,19 +56,16 @@ type ledgerEntry struct {
 	// origin is the Stage whose accepted Report the decisions come from.
 	origin Stage
 	// decisions are the Autonomous Decisions the commit records.
-	decisions []autonomousDecision
+	decisions []AutonomousDecision
 	// review says that the commit ends the review: Factory-Review: done.
 	review bool
 }
 
-// decisionTrailer is the value of an Autonomous-Decision: trailer: the four
-// data and the origin of the decision.
+// decisionTrailer is the value of an Autonomous-Decision: trailer: the origin
+// of the decision and its four data.
 type decisionTrailer struct {
-	Origin    Stage  `json:"origin"`
-	Decision  string `json:"decision"`
-	Chosen    string `json:"chosen"`
-	Discarded string `json:"discarded"`
-	Reason    string `json:"reason"`
+	Origin Stage `json:"origin"`
+	AutonomousDecision
 }
 
 // message is the message of the commit of entry for the Run of run:
@@ -103,49 +100,20 @@ func (e ledgerEntry) message(run int) (string, error) {
 // decisionValue is d from origin as the value of its trailer: a JSON object
 // in one line, which keeps the text as it was written except its line
 // breaks, each one a space.
-func decisionValue(origin Stage, d autonomousDecision) (string, error) {
+func decisionValue(origin Stage, d AutonomousDecision) (string, error) {
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
-	err := enc.Encode(decisionTrailer{
-		Origin:    origin,
-		Decision:  withoutLineBreaks(d.Decision),
-		Chosen:    withoutLineBreaks(d.Chosen),
-		Discarded: withoutLineBreaks(d.Discarded),
-		Reason:    withoutLineBreaks(d.Reason),
-	})
-	if err != nil {
+	if err := enc.Encode(decisionTrailer{Origin: origin, AutonomousDecision: d.flat()}); err != nil {
 		return "", fmt.Errorf("no se pudo serializar una Autonomous Decision: %w", err)
 	}
 	return strings.TrimSpace(b.String()), nil
 }
 
-// lineBreaks turns each line break into a space.
-var lineBreaks = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ")
-
-// withoutLineBreaks is s, trimmed, with each line break turned into a space.
-func withoutLineBreaks(s string) string {
-	return lineBreaks.Replace(strings.TrimSpace(s))
-}
-
-// recorded are the Autonomous Decisions of e as the Run Ledger keeps them:
-// what ReadLedger reads back from its commit.
-func (e ledgerEntry) recorded() []RecordedDecision {
-	out := make([]RecordedDecision, 0, len(e.decisions))
-	for _, d := range e.decisions {
-		out = append(out, RecordedDecision{
-			Ticket: e.ref, Origin: e.origin,
-			Decision: withoutLineBreaks(d.Decision), Chosen: withoutLineBreaks(d.Chosen),
-			Discarded: withoutLineBreaks(d.Discarded), Reason: withoutLineBreaks(d.Reason),
-		})
-	}
-	return out
-}
-
 // record commits everything in worktree as entry of the Run Ledger of the
-// Run, and copies its Autonomous Decisions to the Run Summary once committed:
-// each commit is recorded once, so a Resume does not copy them again. A
-// record without a diff is an empty commit.
+// Run. A record without a diff is an empty commit. Its Autonomous Decisions
+// reach the Run Summary only once the commit reaches the branch of the Run,
+// with push.
 func (r *run) record(ctx context.Context, worktree string, entry ledgerEntry) error {
 	if err := git(ctx, worktree, "add", "--all"); err != nil {
 		return fmt.Errorf("no se pudo preparar el commit: %w", err)
@@ -161,9 +129,6 @@ func (r *run) record(ctx context.Context, worktree string, entry ledgerEntry) er
 		return fmt.Errorf("no se pudo commitear: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	r.gates.committed(ctx, worktree)
-	if len(entry.decisions) > 0 {
-		r.summary.decided(entry.recorded())
-	}
 	return nil
 }
 
@@ -182,25 +147,8 @@ type Ledger struct {
 	// BehaviorChanges are the Behavior Changes of the commits, in the order
 	// of git log.
 	BehaviorChanges []string
-	// Decisions are the Autonomous Decisions of the commits, the oldest
-	// first.
-	Decisions []RecordedDecision
-	// Unrecorded says that a commit of the Driver does not carry the record
-	// of the Autonomous Decisions: it is of a previous Driver, which did not
-	// record them.
-	Unrecorded bool
-}
-
-// RecordedDecision is an Autonomous Decision of the Run Ledger: its four
-// data, as they were written except their line breaks, the ticket of its
-// commit and the Stage whose Report declared it.
-type RecordedDecision struct {
-	Ticket    int
-	Origin    Stage
-	Decision  string
-	Chosen    string
-	Discarded string
-	Reason    string
+	// DecisionLog has the Autonomous Decisions of the commits.
+	DecisionLog
 }
 
 // LedgerCommit is a commit of the Run Ledger.
@@ -306,13 +254,10 @@ func readDecisions(ref int, values string) []RecordedDecision {
 		}
 		var t decisionTrailer
 		if err := json.Unmarshal([]byte(value), &t); err != nil {
-			out = append(out, RecordedDecision{Ticket: ref, Decision: value})
+			out = append(out, RecordedDecision{Ticket: ref, AutonomousDecision: AutonomousDecision{Decision: value}})
 			continue
 		}
-		out = append(out, RecordedDecision{
-			Ticket: ref, Origin: t.Origin,
-			Decision: t.Decision, Chosen: t.Chosen, Discarded: t.Discarded, Reason: t.Reason,
-		})
+		out = append(out, RecordedDecision{Ticket: ref, Origin: t.Origin, AutonomousDecision: t.AutonomousDecision})
 	}
 	return out
 }

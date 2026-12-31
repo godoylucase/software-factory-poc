@@ -24,7 +24,7 @@ Decidimos que cada cliente ponga el límite en un archivo propio, que lo que se 
 - **Que el error más probable sea el más barato.** Una decisión permitida y contada se revisa en el PR y se cambia con otro PR. Una pregunta innecesaria cuesta un **Resume**, y una decisión que había que preguntar y nadie vio cuesta un merge equivocado. Por eso, ante la duda, se pregunta.
 - **Contestar con un «sí».** Con la recomendación y el motivo, el HumanEngineer acepta o corrige sin reconstruir el contexto, y sabe qué ajustar en la política si la pregunta sobraba.
 - **Lo escribe el Driver, no un modelo.** Copiar las decisiones del **Run Ledger** al PR no resume ni saltea ninguna, y como viven en git, un **Resume** las conserva sin estado propio, como pide el [ADR 0001](0001-deterministic-driver-and-atomic-agents.md).
-- **Un agente no se da más permisos.** Si un **Attempt** pudiera editar la política, la regla dependería de que el modelo no lo haga.
+- **Un Atomic Agent no se da más permisos.** Si un **Attempt** pudiera editar la política, la regla dependería de que el modelo no lo haga.
 - **Una segunda ronda no paga lo que cuesta.** Otro review completo cuesta cerca de un cuarto del **Run**, se pagaría en casi todos (36 de 39), no garantiza terminar y no está claro que hubiera evitado los errores conocidos. Mostrar aparte lo decidido al corregir le da al HumanEngineer lo mismo a costo cero.
 
 ## Opciones consideradas
@@ -47,5 +47,5 @@ Decidimos que cada cliente ponga el límite en un archivo propio, que lo que se 
 - **Un Run abierto antes de este cambio frena en su Resume** hasta llevar la rama base, con `AUTONOMY.md`, a la rama del **Run**. Sus commits anteriores no registran decisiones, y el PR lo dice en lugar de «Ninguna».
 - **Un Run Summary anterior se sigue leyendo**: sus decisiones figuran como desconocidas, no como cero.
 - **Un freno por `open_question` no registra decisiones:** se pierden junto con las ediciones del **Attempt**, como antes.
-- **Ningún test dice si los agentes siguen bien la política.** Eso lo mira la **Retro** de los primeros **Runs**.
+- **Ningún test dice si los Atomic Agents siguen bien la política.** Eso lo mira la **Retro** de los primeros **Runs**.
 - **No cubre qué PR se mergea sin preguntar**: la **Autonomy Policy** termina donde termina el **Run**.

@@ -152,6 +152,26 @@ func TestFindingsOutcomes_AReportThatDoesNotAccountForEveryFindingFailsBySchema(
 	}
 }
 
+func TestFindingsOutcomes_AResumeFailsBySchemaWhenItDoesNotAccountForEveryRetakenFinding(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	stopInTheCorrection(t, env, fakeAttempt{report: findingsReport})
+	rt := freshRuntime(env)
+	rt.script(driver.RoleImplementer,
+		fakeAttempt{edits: fixEdits, report: fixedWith(t, []outcome{corrected(1, "Uno.")})},
+		fakeAttempt{edits: fixEdits, report: fixReport})
+
+	require.NoError(t, driver.Run(t.Context(), env.opts))
+
+	require.Empty(t, rt.received(driver.RoleReviewer), "the Resume retakes the published Findings")
+	failed := failedReview("implementer", 1, "schema")
+	failed.Resume = 1
+	require.Contains(t, summaryOf(t, env).Attempts, failed)
+	briefs := correctionBriefs(rt, 0)
+	require.Len(t, briefs, 2)
+	require.Contains(t, section(t, briefs[1], "Falla"), "falta el Finding 2")
+}
+
 func TestFindingsOutcomes_TheBriefOfTheCorrectionNamesTheProtectedDirsOfTheRuntime(t *testing.T) {
 	t.Parallel()
 	env := newPreflightEnv(t)

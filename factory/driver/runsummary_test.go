@@ -45,9 +45,15 @@ func fullRunSummary() driver.RunSummary {
 			{Question: "¿Y sin issue?", Recommendation: "Lo mismo.", Reason: "contradiction"},
 		}}},
 		Decisions: []driver.RunDecision{
-			{Ticket: 101, Origin: driver.StageImplementation, Decision: "nombre del flag", Chosen: "--dry", Discarded: "--noop", Reason: "es el de make"},
-			{Ticket: 101, Origin: driver.StageIntegration, Decision: "orden", Chosen: "el de a", Discarded: "el de b", Reason: "a ya estaba."},
-			{Resume: 1, Ticket: 7, Origin: driver.StageReview, Decision: "mensaje", Chosen: "en español", Discarded: "en inglés", Reason: "lo pide AGENTS.md"},
+			{RecordedDecision: driver.RecordedDecision{Ticket: 101, Origin: driver.StageImplementation, AutonomousDecision: driver.AutonomousDecision{
+				Decision: "nombre del flag", Chosen: "--dry", Discarded: "--noop", Reason: "es el de make",
+			}}},
+			{RecordedDecision: driver.RecordedDecision{Ticket: 101, Origin: driver.StageIntegration, AutonomousDecision: driver.AutonomousDecision{
+				Decision: "orden", Chosen: "el de a", Discarded: "el de b", Reason: "a ya estaba.",
+			}}},
+			{Resume: 1, RecordedDecision: driver.RecordedDecision{Ticket: 7, Origin: driver.StageReview, AutonomousDecision: driver.AutonomousDecision{
+				Decision: "mensaje", Chosen: "en español", Discarded: "en inglés", Reason: "lo pide AGENTS.md",
+			}}},
 		},
 		Findings:         map[string]int{"standards": 1, "spec": 1},
 		CorrectionRounds: 1,

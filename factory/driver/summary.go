@@ -45,7 +45,8 @@ type RunSummary struct {
 	// asked.
 	Questions []RunQuestions `json:"questions"`
 	// Decisions are the Autonomous Decisions of the Run, copied from the Run
-	// Ledger as the Driver commits them, the oldest first. A Run Summary of a
+	// Ledger as the Driver pushes them to the branch of the Run, the oldest
+	// first. A Run Summary of a
 	// previous Driver, without them, reads as nil: unknown, not none. They
 	// stay unknown in its Resumes, because the ones of its first starts are.
 	Decisions []RunDecision `json:"decisions"`
@@ -133,9 +134,9 @@ type RunQuestions struct {
 // Driver wrote only the question, so both are empty, unknown, and left out of
 // the JSON.
 type RunQuestion struct {
-	Question       string `json:"question"`
-	Recommendation string `json:"recommendation,omitempty"`
-	Reason         string `json:"reason,omitempty"`
+	Question       string         `json:"question"`
+	Recommendation string         `json:"recommendation,omitempty"`
+	Reason         QuestionReason `json:"reason,omitempty"`
 }
 
 // UnmarshalJSON reads a question, the one of a previous Driver as plain text
@@ -155,10 +156,7 @@ func (q *RunQuestion) UnmarshalJSON(data []byte) error {
 func (q RunQuestion) render() string {
 	out := "**" + q.Question + "**"
 	if q.Recommendation != "" {
-		out += " Recomienda: " + q.Recommendation
-		if !strings.HasSuffix(q.Recommendation, ".") {
-			out += "."
-		}
+		out += " Recomienda: " + sentence(q.Recommendation)
 	}
 	if q.Reason != "" {
 		out += " Pregunta por: " + reasonText(q.Reason) + "."
@@ -167,38 +165,19 @@ func (q RunQuestion) render() string {
 }
 
 // RunDecision is an Autonomous Decision as the Run Summary records it: the
-// Resume of the start that committed it, its ticket (the issue in a Direct
-// Run and in the correction), the Stage whose accepted Report declared it
-// (implementation, integration or review, the correction) and its four data
-// as the Run Ledger keeps them.
+// Resume of the start that pushed it to the branch of the Run, and the
+// decision as the Run Ledger keeps it, with its ticket (the issue in a Direct
+// Run and in the correction) and the Stage whose accepted Report declared it
+// (implementation, integration or review, the correction).
 type RunDecision struct {
-	Resume    int    `json:"resume"`
-	Ticket    int    `json:"ticket"`
-	Origin    Stage  `json:"origin"`
-	Decision  string `json:"decision"`
-	Chosen    string `json:"chosen"`
-	Discarded string `json:"discarded"`
-	Reason    string `json:"reason"`
+	Resume int `json:"resume"`
+	RecordedDecision
 }
 
 // render returns d as the readable block shows it.
 func (d RunDecision) render() string {
 	return fmt.Sprintf("#%d, Resume %d, %s: **%s** Elegido: %s Descartado: %s Por qué: %s", d.Ticket, d.Resume, originText(d.Origin),
 		d.Decision, sentence(d.Chosen), sentence(d.Discarded), sentence(d.Reason))
-}
-
-// originText says where an Autonomous Decision from origin was taken.
-func originText(origin Stage) string {
-	switch origin {
-	case StageImplementation:
-		return "en la implementación"
-	case StageIntegration:
-		return "en la integración"
-	case StageReview:
-		return "al corregir el review"
-	default:
-		return "en " + string(origin)
-	}
 }
 
 // sentence is s ended by a period.
@@ -804,19 +783,16 @@ func (s *summary) ticketAsked(ticket int, questions []RunQuestion) {
 	})
 }
 
-// decided records decisions, the Autonomous Decisions of a commit of the Run
-// Ledger, in the Resume of this start. In a Run Summary whose decisions are
-// unknown they stay unknown.
+// decided records decisions, the Autonomous Decisions of the commits of the
+// Run Ledger that a push of this start took to the branch of the Run, in its
+// Resume. In a Run Summary whose decisions are unknown they stay unknown.
 func (s *summary) decided(decisions []RecordedDecision) {
 	s.record(func(rs *RunSummary) {
 		if rs.Decisions == nil {
 			return
 		}
 		for _, d := range decisions {
-			rs.Decisions = append(rs.Decisions, RunDecision{
-				Resume: rs.Resumes, Ticket: d.Ticket, Origin: d.Origin,
-				Decision: d.Decision, Chosen: d.Chosen, Discarded: d.Discarded, Reason: d.Reason,
-			})
+			rs.Decisions = append(rs.Decisions, RunDecision{Resume: rs.Resumes, RecordedDecision: d})
 		}
 	})
 }
