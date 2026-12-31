@@ -39,8 +39,22 @@ func fullRunSummary() driver.RunSummary {
 			{Stage: driver.StageImplementation, Seconds: 95},
 			{Stage: driver.StageReview, Resume: 1, Seconds: 125},
 		},
-		OpenQuestions:    1,
-		Questions:        []driver.RunQuestions{{Ticket: 102, Questions: []string{"¿Qué devuelve?", "¿Y sin issue?"}}},
+		OpenQuestions: 1,
+		Questions: []driver.RunQuestions{{Ticket: 102, Questions: []driver.RunQuestion{
+			{Question: "¿Qué devuelve?", Recommendation: "Un error.", Reason: "doubt"},
+			{Question: "¿Y sin issue?", Recommendation: "Lo mismo.", Reason: "contradiction"},
+		}}},
+		Decisions: []driver.RunDecision{
+			{RecordedDecision: driver.RecordedDecision{Ticket: 101, Origin: driver.StageImplementation, AutonomousDecision: driver.AutonomousDecision{
+				Decision: "nombre del flag", Chosen: "--dry", Discarded: "--noop", Reason: "es el de make",
+			}}},
+			{RecordedDecision: driver.RecordedDecision{Ticket: 101, Origin: driver.StageIntegration, AutonomousDecision: driver.AutonomousDecision{
+				Decision: "orden", Chosen: "el de a", Discarded: "el de b", Reason: "a ya estaba.",
+			}}},
+			{Resume: 1, RecordedDecision: driver.RecordedDecision{Ticket: 7, Origin: driver.StageReview, AutonomousDecision: driver.AutonomousDecision{
+				Decision: "mensaje", Chosen: "en español", Discarded: "en inglés", Reason: "lo pide AGENTS.md",
+			}}},
+		},
 		Findings:         map[string]int{"standards": 1, "spec": 1},
 		CorrectionRounds: 1,
 		ReviewFindings: []driver.RunFinding{
@@ -136,6 +150,45 @@ func TestParseRunSummary_TheTimesOfAPreviousDriverWithoutThemAreNull(t *testing.
 	require.Equal(t, []driver.RunAttempt{{Stage: driver.StageImplementation, Attempt: 1, Role: driver.RoleImplementer, Outcome: driver.OutcomeOK}},
 		got.Attempts, "the duration, the turns and the tools in null")
 	require.Equal(t, []driver.RunExit{{Stage: driver.StagePR, Cause: driver.ExitPRReady}}, got.Exits, "the times of the exit in null")
+}
+
+func TestParseRunSummary_ReadsTheQuestionsOfAPreviousDriverWithoutRecommendationNorReason(t *testing.T) {
+	t.Parallel()
+	// A previous Driver wrote each question as text, without what the
+	// Implementer recommends nor why it asks.
+	body := driver.SummaryMarker + "\n```json\n" +
+		`{"mode":"breakdown","issue":7,"started_at":"2026-12-01T10:00:00Z",` +
+		`"questions":[{"ticket":102,"questions":["¿Qué devuelve?","¿Y sin issue?"]}]}` + "\n```\n"
+
+	got, err := driver.ParseRunSummary(body)
+
+	require.NoError(t, err)
+	require.Equal(t, []driver.RunQuestions{{Ticket: 102, Questions: []driver.RunQuestion{
+		{Question: "¿Qué devuelve?"}, {Question: "¿Y sin issue?"},
+	}}}, got.Questions)
+	comment, err := got.Comment()
+	require.NoError(t, err)
+	require.Contains(t, comment, "- #102: **¿Qué devuelve?**\n- #102: **¿Y sin issue?**\n", "without recommendation nor reason")
+	require.NotContains(t, comment, `"recommendation"`, "the unknown data are not written")
+}
+
+func TestParseRunSummary_TheDecisionsOfAPreviousDriverWithoutThemAreUnknown(t *testing.T) {
+	t.Parallel()
+	// A previous Driver did not record the Autonomous Decisions, and wrote
+	// its questions as text.
+	body := driver.SummaryMarker + "\n```json\n" +
+		`{"mode":"breakdown","issue":7,"started_at":"2026-12-01T10:00:00Z",` +
+		`"questions":[{"ticket":102,"questions":["¿Qué devuelve?"]}]}` + "\n```\n"
+
+	got, err := driver.ParseRunSummary(body)
+
+	require.NoError(t, err)
+	require.Nil(t, got.Decisions, "unknown, not none")
+	require.Equal(t, []driver.RunQuestions{{Ticket: 102, Questions: []driver.RunQuestion{{Question: "¿Qué devuelve?"}}}}, got.Questions)
+	comment, err := got.Comment()
+	require.NoError(t, err)
+	require.Contains(t, comment, "### Autonomous Decisions\n\nSin registrar: el Run Summary es de un Driver anterior.\n\n")
+	require.Contains(t, comment, `"decisions": null`, "stays unknown")
 }
 
 func TestParseRunSummary_MarksTheRowsOfADriverThatDidNotSplitTheInput(t *testing.T) {

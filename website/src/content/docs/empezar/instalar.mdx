@@ -32,7 +32,7 @@ Tu repo tiene que estar en GitHub, con el remoto llamado `origin`.
    make -C factory deploy TO=/ruta/absoluta/a/tu-repo
    ```
 
-2. En tu repo, creá los archivos que faltan. Este comando nunca modifica uno que ya exista; si a alguno le falta una línea, te la muestra para que la pegues.
+2. En tu repo, creá los archivos que faltan: el `Makefile`, `factory.json`, `AGENTS.md`, `AUTONOMY.md`, `CODING_STANDARDS.md`, `GLOSSARY.md`, `CLAUDE.md`, `.gitignore` y un formulario de issue. Este comando nunca modifica uno que ya exista; si a alguno le falta una línea, te la muestra para que la pegues.
 
    ```bash
    make -f factory/factory.mk factory-init
@@ -70,7 +70,7 @@ Tu repo tiene que estar en GitHub, con el remoto llamado `origin`.
 
 ## Actualizar
 
-Volvé a correr el paso 1 desde la versión nueva y después `make factory-doctor`. La actualización reemplaza la carpeta `factory/` entera, así que no la edites: tus ajustes van en tus propios archivos.
+Volvé a correr el paso 1 desde la versión nueva y después `make factory-doctor`. Si te pide un archivo nuevo, como `AUTONOMY.md`, `make factory-init` lo crea: commitealo en tu rama principal. La actualización reemplaza la carpeta `factory/` entera, así que no la edites: tus ajustes van en tus propios archivos.
 
 ## Siguiente paso
 

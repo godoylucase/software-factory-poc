@@ -13,13 +13,13 @@ Cada vez que corrés `make factory ISSUE=<n>` empieza un `Run`: el recorrido com
 
 1. **Revisa que se pueda empezar.** Comprueba que tu repo esté bien configurado, que el issue tenga la etiqueta `ready-for-agent` y que tus pruebas pasen antes de tocar nada. Si algo falla, frena acá, sin gastar en modelos.
 
-2. **Escribe el código.** Un agente, el `Implementer`, trabaja sobre una copia aparte de tu repo, así tu carpeta de trabajo no cambia.
+2. **Escribe el código.** Un agente, el `Implementer`, trabaja sobre una copia aparte de tu repo, así tu carpeta de trabajo no cambia. Lo que el issue no fija, lo decide solo o te lo pregunta según tu `AUTONOMY.md`, y cada decisión que toma sin preguntar queda registrada.
 
 3. **Corre tus pruebas.** Este control se llama `Gate` y es el comando `make factory-gate`, donde vos decidís qué se verifica. Solo si queda en verde, el `Run` sigue.
 
-4. **Revisa el cambio.** Otro agente, el `Reviewer`, compara el resultado con tus estándares y con lo que pedía el issue. Si encuentra problemas, los deja comentados en el pull request y el `Implementer` los corrige en una sola ronda.
+4. **Revisa el cambio.** Otro agente, el `Reviewer`, compara el resultado con tus estándares y con lo que pedía el issue. Si encuentra problemas, los deja comentados en el pull request y el `Implementer` los corrige en una sola ronda, diciendo qué hizo con cada uno.
 
-5. **Prepara el pull request.** Un tercer agente, el `PRWriter`, escribe el resumen, la evidencia y los riesgos del merge. Después de una última pasada del `Gate`, el pull request queda listo para review.
+5. **Prepara el pull request.** Un tercer agente, el `PRWriter`, escribe el resumen, la evidencia y los riesgos del merge. El `Driver` suma, textuales, las decisiones que el `Implementer` tomó sin preguntar. Después de una última pasada del `Gate`, el pull request queda listo para review.
 
 </Steps>
 

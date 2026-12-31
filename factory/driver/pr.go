@@ -27,8 +27,9 @@ func (r *run) finishPullRequest(ctx context.Context, worktree string, pr PullReq
 	}
 	ledger, err := ReadLedger(ctx, worktree, r.cfg.baseRef(), r.issue.Number, "HEAD")
 	if err != nil {
-		return stageErr(StagePR, "no se pudieron leer los trailers Behavior-Change: %v", err)
+		return stageErr(StagePR, "no se pudo leer el Run Ledger: %v", err)
 	}
+	state.decisions = ledger.DecisionLog
 
 	var report prWriterReport
 	worktree, err = r.runAttempts(ctx, r.readOnlyRound(StagePR, RolePRWriter, start,

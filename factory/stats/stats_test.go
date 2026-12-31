@@ -258,6 +258,47 @@ func TestReport_TheWaitWithoutFinishedRuns(t *testing.T) {
 	require.Contains(t, out, "Espera al HumanEngineer: ningún Run terminó.\n\n")
 }
 
+// withDecisions is s with n Autonomous Decisions recorded.
+func withDecisions(s driver.RunSummary, n int) driver.RunSummary {
+	s.Decisions = []driver.RunDecision{}
+	for range n {
+		s.Decisions = append(s.Decisions, driver.RunDecision{RecordedDecision: driver.RecordedDecision{
+			Ticket: 1, Origin: driver.StageImplementation,
+			AutonomousDecision: driver.AutonomousDecision{Decision: "d", Chosen: "c", Discarded: "x", Reason: "r"},
+		}})
+	}
+	return s
+}
+
+func TestReport_TheAutonomousDecisionsOfEachFinishedRun(t *testing.T) {
+	t.Parallel()
+	gh := newFakeGitHub(t)
+	gh.run(10, withDecisions(summary(day, 0, "pr_ready"), 2), merged(20))
+	gh.run(11, withDecisions(summary(day, 0, "pr_ready"), 0), merged(21))
+	// A Run Summary of a previous Driver, without the decisions.
+	gh.runBody(12, oldSummary(), merged(22))
+	// A Run in progress is not finished.
+	gh.run(13, withDecisions(summary(day, 0, "gate"), 1), open(23))
+
+	out := report(t, gh, stats.Options{})
+
+	require.Contains(t, out, "Autonomous Decisions por Run terminado:\n"+
+		"- #10: 2\n"+
+		"- #11: 0\n"+
+		"- #12: desconocida, su Run Summary no las registra\n\n")
+	require.NotContains(t, out, "#13: ")
+}
+
+func TestReport_TheAutonomousDecisionsWithoutFinishedRuns(t *testing.T) {
+	t.Parallel()
+	gh := newFakeGitHub(t)
+	gh.run(10, withDecisions(summary(day, 0, "gate"), 1), open(20))
+
+	out := report(t, gh, stats.Options{})
+
+	require.Contains(t, out, "Autonomous Decisions por Run terminado: ningún Run terminó.\n\n")
+}
+
 func TestReport_ThePercentageOnlyCountsTheFinishedRuns(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)

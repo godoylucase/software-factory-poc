@@ -3,7 +3,7 @@
   "title": "Report del Implementer",
   "type": "object",
   "additionalProperties": false,
-  "required": ["status", "summary", "behavior_changes", "open_questions"],
+  "required": ["status", "summary", "behavior_changes", "autonomous_decisions", "open_questions"],
   "properties": {
     "status": {"enum": ["done", "open_question", "blocked"]},
     "summary": {"type": "string", "minLength": 1},
@@ -19,15 +19,44 @@
         }
       }
     },
+    "autonomous_decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["decision", "chosen", "discarded", "reason"],
+        "properties": {
+          "decision": {"type": "string", "minLength": 1},
+          "chosen": {"type": "string", "minLength": 1},
+          "discarded": {"type": "string", "minLength": 1},
+          "reason": {"type": "string", "minLength": 1}
+        }
+      }
+    },
     "open_questions": {
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["question", "context"],
+        "required": ["question", "context", "recommendation", "reason"],
         "properties": {
           "question": {"type": "string", "minLength": 1},
-          "context": {"type": "string"}
+          "context": {"type": "string"},
+          "recommendation": {"type": "string", "minLength": 1},
+          "reason": {"enum": ["doubt", "ask_always", "contradiction"]}
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["finding", "action", "kind"],
+        "properties": {
+          "finding": {"type": "integer", "minimum": 1},
+          "action": {"type": "string", "minLength": 1},
+          "kind": {"enum": ["correction", "autonomous_decision"]}
         }
       }
     }

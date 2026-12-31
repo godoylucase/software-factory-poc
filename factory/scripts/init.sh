@@ -22,6 +22,7 @@ files=(
   "AGENTS.md:AGENTS.md"
   "CODING_STANDARDS.md:CODING_STANDARDS.md"
   "GLOSSARY.md:GLOSSARY.md"
+  "AUTONOMY.md:AUTONOMY.md"
   "CLAUDE.md:CLAUDE.md"
   ".gitignore:gitignore"
   ".github/ISSUE_TEMPLATE/factory.yml:issue-form.yml"

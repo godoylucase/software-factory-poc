@@ -20,6 +20,7 @@ Leé [`factory/AGENTS.md`](factory/AGENTS.md): tiene las convenciones del produc
 - **Idioma**: identificadores de código, tipos, paquetes e interfaces en **inglés**. Documentación (`README.md`, glosario, ADRs, specs, issues, `website/`), prompts de los **Roles** y la conversación con el usuario en **español**.
 - **Vocabulario**: los términos de [`factory/GLOSSARY.md`](factory/GLOSSARY.md), sin los sinónimos que marca como «Evitar».
 - **Glosario y ADRs**: viven en `factory/` y no en la raíz, porque viajan con la factory. Un término nuevo va a `factory/GLOSSARY.md` y un ADR nuevo a `factory/docs/adr/`.
+- **Autonomía**: en una sesión interactiva, [`AUTONOMY.md`](AUTONOMY.md) también dice qué decidir y qué preguntar. La pregunta va por chat y lo decidido se cuenta en el PR. Lanzar un **Run**, mergear y las conversaciones para tomar decisiones siguen sus propias reglas.
 - **Research**: una investigación abierta va a `docs/research/`, con el formato de su [`README.md`](docs/research/README.md). Si termina en una decisión, la decisión va a un ADR o a `.out-of-scope/`.
 
 ## Comandos de calidad

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -258,6 +259,7 @@ func (r *run) runAttempt(ctx context.Context, round attemptRound, worktree strin
 	data.Failure = failure
 	data.BaseRef = r.cfg.baseRef()
 	data.ContextPointers = r.cfg.ContextPointers
+	data.AutonomyPolicy = autonomyFile
 	brief, err := renderBrief(def, data)
 	if err != nil {
 		return nil, stageErr(round.stage, "%v", err)
@@ -285,6 +287,9 @@ func (r *run) classify(ctx context.Context, a attempt, schema []byte) (attemptRe
 	stage, role, n := a.round.stage, a.round.role, a.n
 	if a.invoked.moved != "" {
 		return a.fail(a.sideEffect(a.invoked.moved)), nil
+	}
+	if a.invoked.policy != "" {
+		return a.fail(a.sideEffect(a.invoked.policy)), nil
 	}
 	effect, err := a.round.kind.check(ctx, a)
 	if err != nil {
@@ -408,6 +413,9 @@ type invoked struct {
 	// moved says what the agent changed of HEAD or the branch; empty if
 	// nothing.
 	moved string
+	// policy says what the agent changed of the Autonomy Policy at the root
+	// of the worktree; empty if nothing.
+	policy string
 	// turns and tools are what the runtime reported of the agent; nil if it
 	// did not.
 	turns *int
@@ -427,6 +435,10 @@ func (r *run) invoke(ctx context.Context, round attemptRound, n int, dir, worktr
 		return invoked{}, err
 	}
 	before, err := headOf(ctx, worktree)
+	if err != nil {
+		return invoked{}, attemptErr(stage, n, "%v", err)
+	}
+	policyBefore, err := readPolicy(worktree)
 	if err != nil {
 		return invoked{}, attemptErr(stage, n, "%v", err)
 	}
@@ -480,7 +492,45 @@ func (r *run) invoke(ctx context.Context, round attemptRound, n int, dir, worktr
 	if after != before {
 		inv.moved = fmt.Sprintf("el %s cambió %s (antes %s, después %s)", role.title(), after.changed(before), before, after)
 	}
+	policyAfter, err := readPolicy(worktree)
+	if err != nil {
+		return invoked{}, attemptErr(stage, n, "%v", err)
+	}
+	inv.policy = policyAfter.changed(policyBefore, role)
 	return inv, nil
+}
+
+// policyState is the Autonomy Policy at the root of a worktree at one moment:
+// whether it is there and its content.
+type policyState struct {
+	present bool
+	content string
+}
+
+// readPolicy reads the Autonomy Policy at the root of worktree.
+func readPolicy(worktree string) (policyState, error) {
+	path := filepath.Join(worktree, autonomyFile)
+	data, err := os.ReadFile(path) //nolint:gosec // the path is the root of a worktree of the Driver
+	if errors.Is(err, fs.ErrNotExist) {
+		return policyState{}, nil
+	}
+	if err != nil {
+		return policyState{}, fmt.Errorf("no se pudo leer %s: %w", path, err)
+	}
+	return policyState{present: true, content: string(data)}, nil
+}
+
+// changed says what the agent of role changed of the Autonomy Policy, from
+// before to p; empty if nothing.
+func (p policyState) changed(before policyState, role Role) string {
+	switch {
+	case p == before:
+		return ""
+	case before.present && !p.present:
+		return fmt.Sprintf("el %s borró o movió `%s`, la Autonomy Policy de la raíz, que un Run no puede cambiar", role.title(), autonomyFile)
+	default:
+		return fmt.Sprintf("el %s cambió `%s`, la Autonomy Policy de la raíz, que un Run no puede cambiar", role.title(), autonomyFile)
+	}
 }
 
 // envelope is what every Report shares.

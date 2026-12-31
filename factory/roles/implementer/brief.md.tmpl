@@ -36,3 +36,14 @@
 Rutas relativas a tu worktree, que es el directorio en el que corrés:
 {{range .ContextPointers}}
 - `{{.}}`{{end}}
+
+## Autonomy Policy
+
+`{{.AutonomyPolicy}}`: la **Autonomy Policy** del cliente, relativa a tu worktree. Dice qué decidís solo y qué le preguntás al HumanEngineer. Leela entera, y no la edites, borres ni muevas.
+{{if .Decisions}}
+## Autonomous Decisions
+
+Lo ya decidido sin preguntar en este **Run**, leído por el **Driver** del **Run Ledger**, de la más vieja a la más nueva, cada una con su ticket. Una que cambia otra lo dice, y vale la última.
+
+{{.Decisions}}
+{{end}}

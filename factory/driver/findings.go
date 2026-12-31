@@ -36,8 +36,9 @@ type publishedReview struct {
 // findingsComment is the body of the comment of the Findings of review, the
 // review of the Resume resume: the marker, the hidden block with review, the
 // state of the whole list and the Findings numbered, under the title of their
-// axis.
-func findingsComment(resume int, review publishedReview, state string) (string, error) {
+// axis, each one with what was done with it if outcomes, by its number in the
+// Brief of the correction, has it.
+func findingsComment(resume int, review publishedReview, state string, outcomes map[int]findingOutcome) (string, error) {
 	// json.Marshal escapes <, > and &, so no text of a Finding can close the
 	// HTML comment of the block.
 	data, err := json.Marshal(review)
@@ -50,7 +51,7 @@ func findingsComment(resume int, review publishedReview, state string) (string, 
 	n := 0
 	for _, axis := range []struct{ name, title string }{{axisStandards, "Standards"}, {axisSpec, "Spec"}} {
 		title := false
-		for _, f := range review.Findings {
+		for i, f := range review.Findings {
 			if f.Axis != axis.name {
 				continue
 			}
@@ -64,6 +65,11 @@ func findingsComment(resume int, review publishedReview, state string) (string, 
 				where = fmt.Sprintf("%s:%d", f.File, *f.Line)
 			}
 			fmt.Fprintf(&b, "%d. `%s`: %s\n   Sugerencia: %s\n", n, where, oneLine(f.Summary), oneLine(f.Suggestion))
+			// The Brief of the correction numbers the Findings in their order,
+			// not by axis.
+			if o, ok := outcomes[i+1]; ok {
+				fmt.Fprintf(&b, "   Qué se hizo: %s\n", o.text())
+			}
 		}
 	}
 	return b.String(), nil
@@ -92,11 +98,12 @@ func parseFindingsComment(body string) (publishedReview, bool) {
 }
 
 // publishFindings creates or updates, on pr, the comment of the Findings of
-// review, the review of the Resume resume, with state. Publishing them is
+// review, the review of the Resume resume, with state and outcomes, what was
+// done with each Finding (nil before the correction ends). Publishing them is
 // never a Gate: if it cannot, it warns in the Run Summary, and the Run goes
 // on.
-func (r *run) publishFindings(ctx context.Context, pr PullRequest, resume int, review publishedReview, state string) {
-	body, err := findingsComment(resume, review, state)
+func (r *run) publishFindings(ctx context.Context, pr PullRequest, resume int, review publishedReview, state string, outcomes map[int]findingOutcome) {
+	body, err := findingsComment(resume, review, state, outcomes)
 	if err == nil {
 		if n := utf8.RuneCountInString(body); n > maxCommentLength {
 			// Too long a comment is not cut nor split: it is one more failure.

@@ -21,6 +21,8 @@ type prState struct {
 	done []int
 	// needsInfo are the tickets in needs-info.
 	needsInfo []int
+	// decisions are the Autonomous Decisions of the Run Ledger.
+	decisions DecisionLog
 }
 
 // closes are the issues the pull request closes: each ticket done other than
@@ -176,14 +178,71 @@ func openQuestions(state prState) string {
 }
 
 // finalBody is the body of the ready pull request: what the PR Writer wrote,
-// without the headings the Driver already puts; the result of the final Gate,
-// nil if green, at the end of the Evidence; and the Closes of state.
+// without the headings the Driver already puts; right after the Summary, the
+// Autonomous Decisions of state, which the Driver writes verbatim; the
+// result of the final Gate, nil if green, at the end of the Evidence; and the
+// Closes of state.
 func finalBody(state prState, writer prWriterReport, gate *gateFailure) string {
-	return fmt.Sprintf("## Summary\n\n%s\n\n## Evidence\n\n%s\n\n%s\n\n## Merge Danger\n\n%s\n\n%s",
+	return fmt.Sprintf("## Summary\n\n%s\n\n%s\n\n## Evidence\n\n%s\n\n%s\n\n## Merge Danger\n\n%s\n\n%s",
 		withoutHeading(writer.Summary, "Summary"),
+		decisionsSection(state),
 		withoutHeading(writer.Evidence, "Evidence"), finalGateEvidence(gate),
 		withoutHeading(writer.MergeDanger, "Merge Danger"),
 		closesLines(state.closes()))
+}
+
+// decisionsHeading heads the section of the Autonomous Decisions of the body
+// of the pull request.
+const decisionsHeading = "## Decisiones tomadas sin preguntar" //nolint:misspell // «Decisiones» es español, como el cuerpo del PR
+
+// decisionsSection is the section of the Autonomous Decisions of state: the
+// ones of the implementation and the integration apart from the ones of the
+// correction of the review, which no Reviewer saw. Without decisions it says
+// Ninguna, unless the Run has commits of a previous Driver, which it says
+// instead.
+func decisionsSection(state prState) string {
+	var b strings.Builder
+	b.WriteString(decisionsHeading + "\n\n")
+	log := state.decisions
+	if log.Unrecorded {
+		b.WriteString(unrecordedWarning + "\n\n")
+	}
+	if len(log.Decisions) == 0 {
+		if !log.Unrecorded {
+			b.WriteString("Ninguna.")
+		}
+		return strings.TrimSpace(b.String())
+	}
+	var implemented, corrected []RecordedDecision
+	for _, d := range log.Decisions {
+		if d.Origin == StageReview {
+			corrected = append(corrected, d)
+		} else {
+			implemented = append(implemented, d)
+		}
+	}
+	b.WriteString("### En la implementación y la integración\n\n")
+	writeDecisions(&b, implemented)
+	b.WriteString("### Al corregir el review\n\n")
+	if len(corrected) > 0 {
+		b.WriteString("Esto no lo vio ningún **Reviewer**: se decidió después del review.\n\n")
+	}
+	writeDecisions(&b, corrected)
+	return strings.TrimSpace(b.String())
+}
+
+// writeDecisions writes each decision to b, with its ticket and its four
+// data verbatim, or Ninguna without decisions.
+func writeDecisions(b *strings.Builder, decisions []RecordedDecision) {
+	if len(decisions) == 0 {
+		b.WriteString("Ninguna.\n\n")
+		return
+	}
+	for _, d := range decisions {
+		// The correction has its own heading.
+		writeDecision(b, "-", d, d.Origin != StageReview)
+	}
+	b.WriteString("\n")
 }
 
 // finalGateEvidence is what the Evidence says about the final Gate: green or

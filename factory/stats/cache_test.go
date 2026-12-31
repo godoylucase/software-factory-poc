@@ -170,6 +170,29 @@ func TestReport_ABrokenCacheMeasuresFromGitHub(t *testing.T) {
 	}
 }
 
+func TestReport_ACacheWrittenBeforeTheDecisionsReadsThemFromTheRunSummary(t *testing.T) {
+	t.Parallel()
+	gh := newFakeGitHub(t)
+	// The Run of #10 recorded its decisions and the one of #11 is of a
+	// previous Driver; both are in a cache written before factory-stats
+	// counted the decisions, as the comments 1000 and 1001.
+	gh.run(10, withDecisions(summary(day, 0, "pr_ready"), 3), merged(20))
+	gh.runBody(11, oldSummary(), merged(21))
+	dir := t.TempDir()
+	body := `{"version":1,"runs":{` +
+		`"1000":{"updated_at":"2026-12-01T10:00:00Z","pr":20,"own_commits":[]},` +
+		`"1001":{"updated_at":"2026-12-01T10:00:00Z","pr":21,"own_commits":[]}}}`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, stats.CacheFile), []byte(body), 0o600))
+
+	out, warnings := reportWithCache(t, gh, stats.Options{CacheDir: dir})
+
+	require.Empty(t, warnings)
+	require.Equal(t, 1, gh.calls, "both Runs come from the cache")
+	require.Contains(t, out, "Autonomous Decisions por Run terminado:\n"+
+		"- #10: 3\n"+
+		"- #11: desconocida, su Run Summary no las registra\n\n")
+}
+
 func TestReport_DeletingTheCacheChangesNothing(t *testing.T) {
 	t.Parallel()
 	gh := newFakeGitHub(t)

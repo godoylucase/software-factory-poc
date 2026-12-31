@@ -56,7 +56,11 @@ func (s *summary) Reviewed(resume int, findings ...ReviewerFinding) { s.reviewed
 func (s *summary) CorrectionStarted() { s.correctionStarted() }
 
 // TicketAsked is the event of the open questions of ticket.
-func (s *summary) TicketAsked(ticket int, questions ...string) { s.ticketAsked(ticket, questions) }
+func (s *summary) TicketAsked(ticket int, questions ...RunQuestion) { s.ticketAsked(ticket, questions) }
+
+// Decided is the event of the Autonomous Decisions of a commit of the Run
+// Ledger.
+func (s *summary) Decided(decisions ...RecordedDecision) { s.decided(decisions) }
 
 // Warn is the event of a warning.
 func (s *summary) Warn(warning string) { s.warn(warning) }

@@ -1,6 +1,8 @@
 # Resume
 
-Volver a correr `make factory ISSUE=<n>` en cualquier punto es un **Resume**: el **Driver** no guarda estado propio, sino que recalcula el **Run** desde GitHub y desde el **Run Ledger** en cada arranque y saltea los **Stages** que ya dejaron su marca. El **Run Ledger** son los commits del **Driver** en la rama del **Run** en el remoto, desde la rama base: los de asunto `Refs #<x>` con `Factory-Run: <n>`. Un commit sin `Factory-Run: <n>`, como uno humano o uno de otro **Run**, no cuenta, y tampoco sus `Behavior-Change:`.
+Volver a correr `make factory ISSUE=<n>` en cualquier punto es un **Resume**: el **Driver** no guarda estado propio, sino que recalcula el **Run** desde GitHub y desde el **Run Ledger** en cada arranque y saltea los **Stages** que ya dejaron su marca. El **Run Ledger** son los commits del **Driver** en la rama del **Run** en el remoto, desde la rama base: los de asunto `Refs #<x>` con `Factory-Run: <n>`. Un commit sin `Factory-Run: <n>`, como uno humano o uno de otro **Run**, no cuenta, y tampoco sus `Behavior-Change:` ni sus `Autonomous-Decision:`.
+
+Un **Resume** conserva las [**Autonomous Decisions**](implementacion.md#las-autonomous-decisions) ya registradas: viven en los commits del **Run Ledger**, así que el PR que termina el **Run** muestra las de todas sus invocaciones. Si la rama tiene commits de un **Driver** anterior, que no las registraba, el PR lo dice.
 
 | **Stage** | Se saltea si |
 | --- | --- |
@@ -23,7 +25,7 @@ Cómo retomar según la causa del freno:
 
 - Falla `runtime` que frena sin reintentar: corregí la config del **Driver** (`factory.json` en la raíz del repo cliente: ejecutable, modelo, effort) o el adapter según el error del runtime que trae el mensaje y volvé a correr el comando.
 - **Gate** agotado, `blocked`, timeout, **Report** fuera de schema, `runtime` agotado, `conflict` agotado o efecto lateral prohibido: revisá el worktree y la auditoría que dejó el **Run**, destrabá la causa y volvé a correr el comando. Los tickets ya hechos no se repiten.
-- `open_question` en un **Direct Run** o en las correcciones del review: contestá la pregunta con un comentario en el issue, cambiá `needs-info` por `ready-for-agent` y volvé a correr el comando. La respuesta llega al [**Brief**](#preguntas-y-respuestas). Tras un freno en las correcciones, el **Resume** corrige los **Findings** ya publicados en el PR sin volver a invocar al **Reviewer**, salvo que hayas subido un commit a la rama.
+- `open_question` en un **Direct Run** o en las correcciones del review: contestá la pregunta con un comentario en el issue, cambiá `needs-info` por `ready-for-agent` y volvé a correr el comando. La respuesta llega al [**Brief**](#preguntas-y-respuestas). Tras un freno en las correcciones, el **Resume** corrige los **Findings** ya publicados en el PR sin volver a invocar al **Reviewer**, salvo que hayas subido un commit a la rama, y el comentario de esos **Findings** termina diciendo qué se hizo con cada uno.
 - Tickets en `needs-info`: contestá con un comentario las preguntas de cada sub-issue (si ya hay PR en draft, su sección «Preguntas abiertas» lista esos tickets), volveles a poner `ready-for-agent` y volvé a correr el comando. Cada respuesta va en el mismo sub-issue que la pregunta, y llega al [**Brief**](#preguntas-y-respuestas). El **Run** retoma desde los tickets que faltan.
 - Ticket sin `ready-for-agent` o bloqueado por un issue de afuera del **Run**: poné la etiqueta o cerrá el bloqueante y volvé a correr el comando.
 - Preflight frenado porque el issue del **Run** está bloqueado por un issue abierto: cerrá cada bloqueante que lista el mensaje, o sacá la dependencia en GitHub, y volvé a correr el comando. El chequeo es el mismo en cada arranque, sin caso especial para un **Resume**.
@@ -40,7 +42,7 @@ Un **Resume** funciona igual con `.factory/` borrada, salvo una publicación cor
 
 ## Preguntas y respuestas
 
-Una `open_question` se contesta con un comentario en el issue donde quedó la pregunta: el del **Run**, o el sub-issue del ticket. No hace falta editar el cuerpo. El **Brief** lleva las preguntas y las respuestas en una sección «Preguntas y respuestas», que solo aparece si hay alguna y que dice que una respuesta completa el spec y prevalece si contradice el cuerpo.
+Una `open_question` se contesta con un comentario en el issue donde quedó la pregunta: el del **Run**, o el sub-issue del ticket. No hace falta editar el cuerpo. Cada pregunta del comentario trae su contexto, la recomendación del **Implementer** y por qué pregunta (duda, «Preguntar siempre» de la **Autonomy Policy** o contradicción): un «sí» acepta la recomendación. Las mismas preguntas quedan en el [**Run Summary**](auditoria.md#run-summary). El **Brief** lleva las preguntas y las respuestas en una sección «Preguntas y respuestas», que solo aparece si hay alguna y que dice que una respuesta completa el spec y prevalece si contradice el cuerpo.
 
 **Qué comentarios entran.** El comentario del **Driver** con las preguntas empieza con el marcador `<!-- factory:open-question -->`. Desde el primero con ese marcador entran, en orden, todas las preguntas y todo comentario posterior que no empiece con un marcador de la factory. Lo comentado antes de la primera pregunta no entra, y el [**Run Summary**](auditoria.md#run-summary) tampoco. Las preguntas que publicó un **Driver** anterior, sin el marcador, no se reconocen.
 

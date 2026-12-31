@@ -175,12 +175,16 @@ func TestSummary_RecordsTheFindingsByAxisAndOneByOne(t *testing.T) {
 func TestSummary_RecordsTheQuestionsAndThePublishedTickets(t *testing.T) {
 	t.Parallel()
 	w := newSummaryWorld(t, githubWithIssue(), "breakdown", []int{}, 0)
-	w.summary.TicketAsked(102, "¿Qué devuelve?", "¿Y sin issue?")
+	questions := []driver.RunQuestion{
+		{Question: "¿Qué devuelve?", Recommendation: "Un error.", Reason: "doubt"},
+		{Question: "¿Y sin issue?", Recommendation: "Lo mismo.", Reason: "ask_always"},
+	}
+	w.summary.TicketAsked(102, questions...)
 	w.summary.TicketsPublished(101, 102)
 
 	got := w.published(t)
 
-	require.Equal(t, []driver.RunQuestions{{Ticket: 102, Questions: []string{"¿Qué devuelve?", "¿Y sin issue?"}}}, got.Questions)
+	require.Equal(t, []driver.RunQuestions{{Ticket: 102, Questions: questions}}, got.Questions)
 	require.Equal(t, []int{101, 102}, got.Tickets)
 }
 
@@ -354,6 +358,43 @@ func TestSummary_AResumeOnARunSummaryOfAPreviousDriverKeepsItsRowsInNull(t *test
 	require.NotNil(t, got.Exits[1].ExitedAt)
 }
 
+func TestSummary_AResumeOnARunSummaryWithoutDecisionsKeepsThemUnknown(t *testing.T) {
+	t.Parallel()
+	gh := githubWithIssue()
+	old := driver.SummaryMarker + "\n```json\n" +
+		`{"mode":"direct","issue":42,"started_at":"2026-11-30T10:00:00Z","resumes":0}` + "\n```\n"
+	require.NoError(t, gh.UpsertComment(t.Context(), issueNumber, driver.SummaryMarker, old))
+	w := newSummaryWorld(t, gh, "direct", []int{issueNumber}, -1)
+
+	w.summary.Decided(driver.RecordedDecision{
+		Ticket: issueNumber, Origin: driver.StageReview,
+		AutonomousDecision: driver.AutonomousDecision{Decision: "d", Chosen: "c", Discarded: "x", Reason: "r"},
+	})
+
+	require.Nil(t, w.published(t).Decisions, "the decisions of the first start are unknown, so the count is too")
+}
+
+func TestSummary_RecordsTheDecisionsInTheResumeOfThisStart(t *testing.T) {
+	t.Parallel()
+	w := newSummaryWorld(t, githubWithIssue(), "breakdown", []int{101}, 2)
+
+	implemented := driver.RecordedDecision{
+		Ticket: 101, Origin: driver.StageImplementation,
+		AutonomousDecision: driver.AutonomousDecision{Decision: "d1", Chosen: "c1", Discarded: "x1", Reason: "r1"},
+	}
+	integrated := driver.RecordedDecision{
+		Ticket: 101, Origin: driver.StageIntegration,
+		AutonomousDecision: driver.AutonomousDecision{Decision: "d2", Chosen: "c2", Discarded: "x2", Reason: "r2"},
+	}
+
+	w.summary.Decided(implemented, integrated)
+
+	require.Equal(t, []driver.RunDecision{
+		{Resume: 2, RecordedDecision: implemented},
+		{Resume: 2, RecordedDecision: integrated},
+	}, w.published(t).Decisions)
+}
+
 func TestSummary_AccumulatesThePreviousRunSummary(t *testing.T) {
 	t.Parallel()
 	gh := githubWithIssue()
@@ -429,7 +470,7 @@ func TestSummary_ConcurrentEventsLoseNone(t *testing.T) {
 			w.summary.TokensSpent(driver.RoleImplementer, "claude", "opus", 0, 1, cachedTokens(1, 1, 1, 1))
 			w.summary.Reviewed(0, driver.ReviewerFinding{Axis: "spec", File: "a.go", Summary: "s"})
 			w.summary.CorrectionStarted()
-			w.summary.TicketAsked(100+i, "¿?")
+			w.summary.TicketAsked(100+i, driver.RunQuestion{Question: "¿?", Recommendation: "Sí.", Reason: "doubt"})
 			w.summary.Warn(fmt.Sprintf("aviso %d", i))
 			w.summary.TicketsPublished(100 + i)
 			w.summary.Exited(driver.StopErr(driver.StageImplementation, driver.ExitBlocked))

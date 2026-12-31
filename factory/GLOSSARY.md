@@ -65,7 +65,7 @@ _Evitar_: Judge, auditor
 _Evitar_: Redactor, describer
 
 **Brief**:
-Entrada de un **Atomic Agent** que arma el **Driver**: el **Role**, el ticket, el issue padre, los **Acuerdos del triage**, las preguntas del **Implementer** con sus respuestas, la **Failure** a corregir y context pointers al repo.
+Entrada de un **Atomic Agent** que arma el **Driver**: el **Role**, el ticket, el issue padre, los **Acuerdos del triage**, las preguntas del **Implementer** con sus respuestas, la **Failure** a corregir y context pointers al repo. El del **Implementer** y el del **Reviewer** nombran además la ruta de la **Autonomy Policy**, y el del **Reviewer** y el de la corrección del review traen las **Autonomous Decisions** ya registradas en el **Run Ledger**.
 _Evitar_: Prompt, contexto, input
 
 **Acuerdos del triage**:
@@ -92,6 +92,13 @@ _Evitar_: Check en prosa, validation
 Cambio que declara un **Implementer** y que quien usa la librería nota distinto (firma, error o semántica); alimenta el Merge Danger del PR y el eje Spec del review.
 _Evitar_: Breaking change, side effect
 
+**Autonomy Policy**:
+Reglas de cada cliente, en su `AUTONOMY.md`, que dicen qué decide solo un **Atomic Agent** durante un **Run** y qué le pregunta al HumanEngineer. No cubre qué PR se mergea sin preguntar.
+
+**Autonomous Decision**:
+Decisión que toma un **Implementer** sin preguntar, sobre algo que el spec no fija o para apartarse de un detalle técnico suyo, según la **Autonomy Policy** del cliente. Un **Run** con decisiones de este tipo puede ser un **Autonomous Run**.
+_Evitar_: Implementation Decision, supuesto, ambigüedad resuelta
+
 **Finding**:
 Observación de un **Reviewer** sobre el eje Standards o el eje Spec, que un **Implementer** corrige.
 _Evitar_: Issue, comentario, hallazgo menor
@@ -105,11 +112,11 @@ _Evitar_: Ayuda, override, toque humano
 _Evitar_: Run exitoso, Run limpio
 
 **Run Summary**:
-Registro de un **Run** que el **Driver** publica en su issue y actualiza en cada salida, con lo que pasó en los **Attempts** y lo que gastó.
+Registro de un **Run** que el **Driver** publica en su issue y actualiza en cada salida, con lo que pasó en los **Attempts**, lo que gastó, las preguntas del **Implementer** y las **Autonomous Decisions**, copiadas del **Run Ledger**.
 _Evitar_: Métricas, reporte del Run, log
 
 **Run Ledger**:
-Registro de lo que hizo un **Run** en los commits del **Driver** sobre la rama del **Run**: el asunto `Refs #<x>` y los trailers `Factory-Run`, `Factory-Review` y `Behavior-Change`. Es de donde el **Resume** recalcula el **Run**, sin estado propio fuera de git.
+Registro de lo que hizo un **Run** en los commits del **Driver** sobre la rama del **Run**: el asunto `Refs #<x>` y los trailers `Factory-Run`, `Factory-Review`, `Behavior-Change`, `Autonomous-Decision-Count` y `Autonomous-Decision`, que llevan las **Autonomous Decisions**. Es de donde el **Resume** recalcula el **Run** y de donde el PR copia las decisiones, sin estado propio fuera de git.
 _Evitar_: Historial, estado del Run, log de commits
 
 **Dashboard**:

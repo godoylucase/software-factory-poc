@@ -12,10 +12,12 @@ Los tres agentes arrancan leyendo los mismos archivos, que el `Brief` les nombra
 | Archivo | Qué le toca |
 | --- | --- |
 | `AGENTS.md` | Siempre primero. Qué es el proyecto, convenciones, estructura y comandos de calidad. |
-| `CODING_STANDARDS.md` | La guía de estilo y las excepciones. El `Implementer` decide con él lo que el issue no fija, y el `Reviewer` lo usa como referencia del eje de estándares. |
+| `CODING_STANDARDS.md` | La guía de estilo y las excepciones. El `Implementer` escribe el código con él, y el `Reviewer` lo usa como referencia del eje de estándares. |
 | `GLOSSARY.md` | El vocabulario del dominio, para que los nombres del código y de los tests coincidan con los tuyos. |
 
-Los valores por defecto son esos tres. Podés sumar los que quieras en `factory.json`, siempre con `AGENTS.md` primero:
+Los valores por defecto son esos tres. Aparte, el `Brief` del `Implementer` y el del `Reviewer` nombran siempre `AUTONOMY.md`, aunque no esté en `context_pointers`: es tu política de autonomía, y se cuenta en [Cuándo preguntar](#cuándo-preguntar).
+
+Podés sumar los que quieras en `factory.json`, siempre con `AGENTS.md` primero:
 
 ```json
 {
@@ -37,7 +39,7 @@ Además, el `Reviewer` usa el skill `code-review`, que por su cuenta busca en el
 
 ## Qué va en cada archivo
 
-`factory-init` crea los tres. En `AGENTS.md` y `CODING_STANDARDS.md`, cada sección trae una marca `TODO(factory):` que completás vos; el glosario arranca vacío, y eso es válido. Esto es lo que va en cada uno.
+`factory-init` crea los tres, y también `AUTONOMY.md`. En `AGENTS.md` y `CODING_STANDARDS.md`, cada sección trae una marca `TODO(factory):` que completás vos; el glosario arranca vacío, y eso es válido. `AUTONOMY.md` viene listo para usar. Esto es lo que va en cada uno.
 
 ### AGENTS.md
 
@@ -48,14 +50,21 @@ Es lo primero que lee cada agente, y también lo que carga `claude` solo, porque
 - El idioma de los identificadores y de la documentación.
 - Los **comandos de calidad**, como targets de `make`. El `Implementer` corre `make factory-gate` y además lo que esta sección le pida.
 
+El template ya trae una sección «Autonomía» que manda a `AUTONOMY.md`.
+
 ### CODING_STANDARDS.md
 
-Cuatro secciones, cada una con una función:
+Tres secciones, cada una con una función:
 
 - **Guía base**: la guía de estilo publicada que seguís y qué manda si dos reglas chocan.
 - **Excepciones**: las reglas propias del proyecto, cada una con su motivo.
 - **Lo que hace cumplir la herramienta**: qué comprueban el formato, el lint y los tests. Es lo que le dice al `Reviewer` que no lo revise a mano.
-- **Cuándo preguntar**: las decisiones que un agente no toma solo.
+
+Qué decide solo el `Implementer` y qué te pregunta no va acá: va en `AUTONOMY.md`.
+
+### AUTONOMY.md
+
+Tu política de autonomía. Vive siempre en la raíz y viene con un texto listo para usar: lo ajustás si querés otro límite. Qué va adentro está en [Cuándo preguntar](#cuándo-preguntar).
 
 ### GLOSSARY.md
 
@@ -117,22 +126,38 @@ Lo que hace cumplir la herramienta va también en la sección «Lo que hace cump
 
 ## Cuándo preguntar
 
-La sección «Cuándo preguntar» de `CODING_STANDARDS.md` lista lo que un agente no decide solo. Ante una de esas decisiones, el `Implementer` devuelve `open_question` en lugar de elegir. El `Driver` pasa el issue a `needs-info`, deja la pregunta comentada y frena. Contestás, volvés a poner `ready-for-agent` y retomás (ver [Qué hacer si un Run frena](/guias/run-frenado/)).
+`AUTONOMY.md`, en la raíz de tu repo, es tu política de autonomía: dice qué decide solo el `Implementer` durante un `Run` y qué te pregunta. `factory-init` lo crea con un texto listo para usar, en tres secciones:
 
-Ejemplos que conviene listar:
+- **Decidir y contarlo**: lo que el issue no fija, si hay una recomendación clara y cambiarlo después del merge es otro PR común, sin romper a nadie ni migrar datos.
+- **Preguntar siempre**: cambiar el alcance, el contrato con quien usa el proyecto, seguridad, costos, una dependencia nueva, un punto de prueba nuevo, distinto de los que fijó el issue (ver [Escribir issues](/personalizar/escribir-issues/)), o algo irreversible.
+- **Ante la duda**: preguntar, juntando todas las preguntas en una sola vez.
 
-- Agregar una dependencia nueva.
+Ajustalo a tu repo. Ejemplos que conviene sumar a «Preguntar siempre»:
+
 - Cambiar una interfaz pública o un esquema de base de datos.
-- Probar por un punto nuevo, distinto de los que fijó el issue (ver [Escribir issues](/personalizar/escribir-issues/)).
 - Crear un paquete o una capa que no existe.
 
-Cada decisión que sumás a la lista es una pausa del `Run`. Dejá las que te importan de verdad.
+Cada regla que sumás a «Preguntar siempre» es una pausa del `Run`. Dejá las que te importan de verdad. Dos reglas no se aflojan desde ahí: el `Implementer` nunca hace lo que tiene prohibido (commitear, pushear, usar `gh`) y, si dos comportamientos pedidos se contradicen, siempre pregunta. Si otro archivo de contexto también dice cuándo preguntar, gana la regla más estricta. Un `Run` no puede cambiar tu `AUTONOMY.md`: si el `Implementer` lo edita, ese `Attempt` falla.
+
+### Cuando pregunta
+
+El `Implementer` devuelve `open_question` en lugar de elegir. Recorre todo el ticket antes, así recibís todas las preguntas juntas, y cada una trae qué recomienda y por qué pregunta: por duda, porque tu política lo pide o porque el issue se contradice. El `Driver` pasa el issue a `needs-info`, deja las preguntas comentadas y frena. Contestás (un «sí» acepta la recomendación), volvés a poner `ready-for-agent` y retomás (ver [Qué hacer si un Run frena](/guias/run-frenado/)).
+
+### Cuando decide solo
+
+Lo que tu política le deja decidir, lo decide y lo cuenta: qué había que decidir, qué eligió, qué descartó y por qué. El `Driver` guarda cada decisión en sus commits y las copia, textuales, en la sección «Decisiones tomadas sin preguntar» del pull request, justo después del resumen. Dice «Ninguna» si no hubo, y separa las que el `Implementer` tomó al corregir el review, que no vio ningún `Reviewer`. Así las revisás sin leer el diff entero.
+
+El `Reviewer` recibe tu política y esas decisiones. Marca como hallazgo una decisión que había que preguntar o una que no se contó, pero no una permitida y contada, aunque él hubiera elegido otra cosa.
+
+### Si venís de una versión anterior
+
+Antes, «Cuándo preguntar» era una sección de `CODING_STANDARDS.md`. Si tu repo la tiene, movela a `AUTONOMY.md`. Mientras tanto sigue valiendo, porque `CODING_STANDARDS.md` es un archivo de contexto, y si las dos dicen cosas distintas gana la más estricta.
 
 ## Mantenerlo al día
 
 Los agentes leen estos archivos en la copia de trabajo del `Run`. Eso tiene dos consecuencias:
 
-- Un cambio en tus estándares tiene que estar en la rama base antes de lanzar el `Run`. El preflight también comprueba que los archivos de contexto existan en la base, no solo en tu carpeta.
+- Un cambio en tus estándares tiene que estar en la rama base antes de lanzar el `Run`. El preflight también comprueba que los archivos de contexto y `AUTONOMY.md` existan en la base, no solo en tu carpeta.
 - Si cambiás los estándares mientras un `Run` está frenado, llevá la rama base a la rama del `Run` antes de retomarlo.
 
 ## Un ejemplo completo

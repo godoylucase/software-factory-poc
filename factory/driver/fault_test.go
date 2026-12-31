@@ -92,7 +92,9 @@ func TestFault_TheBriefAndTheDetailOfEachTypeAndOrigin(t *testing.T) {
 				{Axis: axisSpec, File: "b_test.go", Summary: "Sin test.", Suggestion: "Agregá\nun test."},
 			}},
 			wantBrief: "Falla `findings`: el **Reviewer** devolvió 2 **Findings** sobre los cambios del **Run**. " +
-				"Corregilos todos, sin excepción, y dejá el **Gate** del ticket en verde.\n\n" +
+				"Corregilos todos, sin excepción, y dejá el **Gate** del ticket en verde. " +
+				"En `findings` de tu **Report**, contá qué hiciste con cada uno, por su número.\n\n" +
+				"El runtime no declara carpetas protegidas.\n\n" +
 				"1. Eje standards, `a.go:7`: Falta un comentario.\n   Sugerencia: Agregalo.\n" +
 				"2. Eje spec, `b_test.go`: Sin test.\n   Sugerencia: Agregá un test.\n",
 			wantDetail: "",

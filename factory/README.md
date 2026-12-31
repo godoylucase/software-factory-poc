@@ -35,8 +35,10 @@ issue ready-for-agent
 
 1. **[Preflight](docs/referencia/preflight.md#preflight).** Antes de crear ramas o invocar un modelo, el **Driver** comprueba el entorno, el issue (la etiqueta `ready-for-agent` y una sección *Testing Decisions*) y, sobre la base del **Run**, el [Contrato del cliente](docs/referencia/contrato-del-cliente.md#contrato-del-cliente) y el **Gate** en verde. Si algo falla, frena sin tocar nada.
 2. **Implementación.** Un issue sin **Breakdown** corre como **Direct Run**: su único ticket es el propio issue. Un issue con **Breakdown** (escrito por `/to-tickets` en `.factory/issue-<n>/tickets.json`) se publica como sub-issues, que se implementan en paralelo y se integran de a uno en la rama del **Run**. Ver [Stage de implementación de un Direct Run](docs/referencia/implementacion.md#stage-de-implementación-de-un-direct-run) y [Breakdown](docs/referencia/implementacion.md#breakdown).
-3. **[Review](docs/referencia/review.md#stage-de-review).** El **Reviewer** revisa el diff contra los estándares del proyecto y contra el issue. El **Driver** publica sus **Findings** en el PR y el **Implementer** los corrige en una sola ronda.
-4. **[PR](docs/referencia/pr.md#stage-de-pr).** El **PR Writer** escribe el título y el cuerpo, el **Driver** corre el **Gate** final y, en verde, marca el PR listo para review. El merge lo hace una persona.
+3. **[Review](docs/referencia/review.md#stage-de-review).** El **Reviewer** revisa el diff contra los estándares del proyecto y contra el issue. El **Driver** publica sus **Findings** en el PR y el **Implementer** los corrige en una sola ronda, diciendo qué hizo con cada uno.
+4. **[PR](docs/referencia/pr.md#stage-de-pr).** El **PR Writer** escribe el título y el cuerpo, el **Driver** suma la sección con las **Autonomous Decisions**, corre el **Gate** final y, en verde, marca el PR listo para review. El merge lo hace una persona.
+
+Lo que el **Implementer** decide solo y lo que pregunta lo fija la [**Autonomy Policy**](docs/referencia/implementacion.md#la-autonomy-policy) del cliente, su `AUTONOMY.md`. Cada pregunta trae su recomendación, y cada decisión que toma sin preguntar queda registrada como **Autonomous Decision** en los commits del **Driver**, de donde la copian el review, el PR y el **Run Summary**.
 
 Después de cada **Attempt** de un **Atomic Agent** corre el **Gate**. Un **Attempt** que falla (**Gate** en rojo, **Report** fuera de schema, timeout, efecto lateral prohibido) se repite hasta agotar los **Attempts** del **Stage**; agotados, el **Run** frena con la causa y qué hacer. El **Driver** no guarda estado propio: lo recalcula desde GitHub y desde sus commits en la rama del **Run**, así que volver a correr el mismo comando es un [**Resume**](docs/referencia/resume.md#resume) que retoma donde quedó. Lo que pasó en cada **Attempt** queda para auditar en [`.factory/`](docs/referencia/auditoria.md#factory), y el [**Dashboard**](docs/referencia/dashboard.md#dashboard) lo muestra mientras corre.
 
@@ -56,7 +58,7 @@ Hace falta, en la máquina de quien corre el **Run**:
 Lo que el **Driver** necesita del repo, de GitHub y de esa máquina está en el [Contrato del cliente](docs/referencia/contrato-del-cliente.md). Para sumar la factory a un repo:
 
 1. **Copiarla.** Desde el repo que tiene la versión que querés llevar, `make -C factory deploy TO=<ruta absoluta del cliente>` instala o actualiza `factory/` en el cliente, sin commitear ([Instalar y actualizar](docs/referencia/instalar.md#instalar-y-actualizar)).
-2. **Crear los archivos del cliente.** En la raíz del cliente, `make -f factory/factory.mk factory-init` crea desde [`templates/`](templates/) lo que falta: `Makefile`, `factory.json`, `AGENTS.md`, `CODING_STANDARDS.md`, `GLOSSARY.md`, `CLAUDE.md`, `.gitignore` y un formulario de issue ([Crear los archivos del cliente](docs/referencia/instalar.md#crear-los-archivos-del-cliente)).
+2. **Crear los archivos del cliente.** En la raíz del cliente, `make -f factory/factory.mk factory-init` crea desde [`templates/`](templates/) lo que falta: `Makefile`, `factory.json`, `AGENTS.md`, `AUTONOMY.md` (la **Autonomy Policy**, lista para usar), `CODING_STANDARDS.md`, `GLOSSARY.md`, `CLAUDE.md`, `.gitignore` y un formulario de issue ([Crear los archivos del cliente](docs/referencia/instalar.md#crear-los-archivos-del-cliente)).
 3. **Completarlos.** Cada `TODO(factory):`, sobre todo qué corre `factory-gate` en el `Makefile` y el repo de GitHub en `factory.json` ([Config](docs/referencia/contrato-del-cliente.md#config)), más las líneas que `factory-init` pidió pegar en archivos que ya existían.
 4. **Comprobar el contrato.** `make factory-doctor` lista cada falla con su arreglo, hasta terminar con `factory-doctor: OK` ([Comprobar el contrato](docs/referencia/instalar.md#comprobar-el-contrato)).
 5. **Commitear en la rama base** y correr el primer **Run** sobre un issue con `ready-for-agent` y una sección *Testing Decisions*:
@@ -75,7 +77,7 @@ Todos se corren desde la raíz del cliente y vienen de [`factory.mk`](factory.mk
 | --- | --- |
 | `make factory ISSUE=<n>` | Corre un **Run** sobre el issue `<n>`, o lo retoma si ya empezó ([Uso](docs/referencia/uso.md#uso)). |
 | `make factory-dashboard` | Abre el **Dashboard**, una página local que sigue los **Runs** de todos los worktrees. Solo lee ([Dashboard](docs/referencia/dashboard.md#dashboard)). |
-| `make factory-stats [SINCE=<AAAA-MM-DD>]` | Cuántos **Runs** terminaron sin **Interventions** y cuántos tokens cuesta cada PR mergeado ([Estadísticas](docs/referencia/estadisticas.md#estadísticas)). |
+| `make factory-stats [SINCE=<AAAA-MM-DD>]` | Cuántos **Runs** terminaron sin **Interventions**, cuántos tokens cuesta cada PR mergeado y cuántas **Autonomous Decisions** tomó cada **Run** ([Estadísticas](docs/referencia/estadisticas.md#estadísticas)). |
 | `make factory-doctor` | Comprueba el contrato del cliente y lista cada falla con su arreglo ([Comprobar el contrato](docs/referencia/instalar.md#comprobar-el-contrato)). |
 | `make factory-init` | Crea los archivos del cliente que faltan, sin tocar los existentes ([Crear los archivos del cliente](docs/referencia/instalar.md#crear-los-archivos-del-cliente)). |
 
@@ -85,7 +87,7 @@ Para cambiar la factory en sí, los targets de calidad (`make check`, `make fmt`
 
 El mensaje dice la causa, el **Stage**, el **Attempt** y qué hacer, y queda también en `.factory/issue-<n>/driver.log`. Los casos más comunes:
 
-- **Pregunta abierta** (`needs-info`): el **Implementer** dejó la pregunta en el issue o en el sub-issue. Contestala con un comentario ahí mismo, volvé a poner `ready-for-agent` y corré `make factory ISSUE=<n>` otra vez ([qué comentarios leen los agentes](docs/referencia/resume.md#preguntas-y-respuestas)).
+- **Pregunta abierta** (`needs-info`): el **Implementer** dejó la pregunta en el issue o en el sub-issue, con su recomendación y por qué pregunta. Contestala (un «sí» acepta la recomendación) con un comentario ahí mismo, volvé a poner `ready-for-agent` y corré `make factory ISSUE=<n>` otra vez ([qué comentarios leen los agentes](docs/referencia/resume.md#preguntas-y-respuestas)).
 - **El contrato del cliente no se cumple**: `make factory-doctor`, arreglar, llevar el arreglo a la base y volver a correr.
 - **Gate agotado u otra causa**: revisar el worktree y la auditoría en `.factory/issue-<n>/`, destrabar y volver a correr. Lo ya hecho no se repite.
 
@@ -126,4 +128,4 @@ El detalle de cada parte, en el orden en que la recorre un **Run**: cómo se ins
 | [Auditoría](docs/referencia/auditoria.md) | El **Run Summary** y lo que queda en `.factory/`. |
 | [Dashboard](docs/referencia/dashboard.md) | La página local que sigue los **Runs**. |
 | [Detalle de un Run en el Dashboard](docs/referencia/dashboard-detalle.md) | Lo que muestra de cada **Run**: tickets, línea de tiempo y transcript. |
-| [Estadísticas](docs/referencia/estadisticas.md) | `make factory-stats`: **Runs** sin **Interventions** y tokens por PR. |
+| [Estadísticas](docs/referencia/estadisticas.md) | `make factory-stats`: **Runs** sin **Interventions**, tokens por PR y **Autonomous Decisions** por **Run**. |

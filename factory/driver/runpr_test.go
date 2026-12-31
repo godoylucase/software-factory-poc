@@ -178,3 +178,129 @@ func TestRunPR_FinalBody(t *testing.T) {
 		})
 	}
 }
+
+// wantDecisionsHeading heads the section of the Autonomous Decisions in the
+// body of the pull request.
+const wantDecisionsHeading = "## Decisiones tomadas sin preguntar" //nolint:misspell // «Decisiones» es español, como el cuerpo del PR
+
+// decisionsOf returns the section of the Autonomous Decisions of body, which
+// goes right after the Summary and before the Evidence.
+func decisionsOf(t *testing.T, body string) string {
+	t.Helper()
+	summary := strings.Index(body, "## Summary")
+	decisions := strings.Index(body, wantDecisionsHeading)
+	evidence := strings.Index(body, "## Evidence")
+	require.GreaterOrEqual(t, summary, 0, body)
+	require.Less(t, summary, decisions, "after the Summary:\n%s", body)
+	require.Less(t, decisions, evidence, "before the Evidence:\n%s", body)
+	require.Equal(t, 1, strings.Count(body, wantDecisionsHeading), body)
+	return body[decisions:evidence]
+}
+
+func TestRunPR_TheDecisionsGoRightAfterTheSummary(t *testing.T) {
+	t.Parallel()
+	direct := prState{direct: true, issue: 42, tickets: []int{42}, done: []int{42}}
+	implemented := RecordedDecision{Ticket: 101, Origin: StageImplementation, AutonomousDecision: AutonomousDecision{
+		Decision: `qué devuelve "Run": ¿error?`, Chosen: "un error --> ErrNoIssue", Discarded: "cero", Reason: "el spec dice: frena",
+	}}
+	integrated := RecordedDecision{Ticket: 102, Origin: StageIntegration, AutonomousDecision: AutonomousDecision{
+		Decision: "el orden", Chosen: "el de a", Discarded: "el de b", Reason: "a es más viejo",
+	}}
+	corrected := RecordedDecision{Ticket: 42, Origin: StageReview, AutonomousDecision: AutonomousDecision{
+		Decision: "el log", Chosen: "slog", Discarded: "log", Reason: "es el estándar",
+	}}
+	tests := []struct {
+		name     string
+		state    func(prState) prState
+		contains []string
+		absent   []string
+	}{
+		{
+			name:     "without decisions it says Ninguna",
+			state:    func(s prState) prState { return s },
+			contains: []string{wantDecisionsHeading + "\n\nNinguna.\n"},
+			absent:   []string{"Driver** anterior", "Reviewer"},
+		},
+		{
+			name: "with commits of a previous Driver it says so instead of Ninguna",
+			state: func(s prState) prState {
+				s.decisions.Unrecorded = true
+				return s
+			},
+			contains: []string{"**Driver** anterior"},
+			absent:   []string{"Ninguna"},
+		},
+		{
+			name: "the decisions of the implementation and the integration, with their ticket, verbatim",
+			state: func(s prState) prState {
+				s.decisions.Decisions = []RecordedDecision{implemented, integrated}
+				return s
+			},
+			contains: []string{
+				"### En la implementación y la integración",
+				"- **#101**, en la implementación: qué devuelve \"Run\": ¿error?\n" +
+					"  - Elegido: un error --> ErrNoIssue\n  - Descartado: cero\n  - Por qué: el spec dice: frena\n",
+				"- **#102**, en la integración: el orden\n",
+				"### Al corregir el review\n\nNinguna.",
+			},
+			absent: []string{"no lo vio ningún"},
+		},
+		{
+			name: "the decisions of the correction apart, which no Reviewer saw",
+			state: func(s prState) prState {
+				s.decisions.Decisions = []RecordedDecision{implemented, corrected}
+				return s
+			},
+			contains: []string{
+				"### Al corregir el review\n\nEsto no lo vio ningún **Reviewer**",
+				"- **#42**: el log\n  - Elegido: slog\n",
+			},
+		},
+		{
+			name: "only decisions of the correction",
+			state: func(s prState) prState {
+				s.decisions.Decisions = []RecordedDecision{corrected}
+				return s
+			},
+			contains: []string{"### En la implementación y la integración\n\nNinguna.", "- **#42**: el log"},
+		},
+		{
+			name: "decisions and commits of a previous Driver",
+			state: func(s prState) prState {
+				s.decisions = DecisionLog{Decisions: []RecordedDecision{implemented}, Unrecorded: true}
+				return s
+			},
+			contains: []string{"**Driver** anterior", "- **#101**, en la implementación"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			section := decisionsOf(t, finalBody(tt.state(direct), prWriter, nil))
+			for _, s := range tt.contains {
+				require.Contains(t, section, s)
+			}
+			for _, s := range tt.absent {
+				require.NotContains(t, section, s)
+			}
+		})
+	}
+}
+
+func TestRunPR_TheCorrectionComesAfterTheImplementation(t *testing.T) {
+	t.Parallel()
+	state := prState{direct: true, issue: 42, tickets: []int{42}, done: []int{42}, decisions: DecisionLog{Decisions: []RecordedDecision{
+		{Ticket: 42, Origin: StageReview, AutonomousDecision: AutonomousDecision{Decision: "corrigió", Chosen: "x", Discarded: "y", Reason: "z"}},
+		{Ticket: 42, Origin: StageImplementation, AutonomousDecision: AutonomousDecision{Decision: "implementó", Chosen: "x", Discarded: "y", Reason: "z"}},
+	}}}
+
+	section := decisionsOf(t, finalBody(state, prWriter, nil))
+
+	implementation := strings.Index(section, "### En la implementación y la integración")
+	implemented := strings.Index(section, "implementó")
+	correction := strings.Index(section, "### Al corregir el review")
+	corrected := strings.Index(section, "corrigió")
+	require.Less(t, implementation, implemented, section)
+	require.Less(t, implemented, correction, section)
+	require.Less(t, correction, corrected, section)
+}

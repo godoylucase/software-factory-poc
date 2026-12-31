@@ -25,6 +25,9 @@ El [ADR 0002](0002-factory-boundary.md) dejó la factory funcionando sola dentro
    | La regla de `/to-tickets` (`docs/to-tickets.md`) | `AGENTS.md`, que enlaza esa regla, y `CLAUDE.md`, que importa `AGENTS.md` |
    | Prompts de los **Roles** y **Driver** | Los context pointers (por defecto `CODING_STANDARDS.md` y `GLOSSARY.md`) |
    | `VERSION` | `.factory/` ignorada por git y las etiquetas `ready-for-agent` y `needs-info` en GitHub |
+   | El template de `AUTONOMY.md` y las reglas fijas que ningún cliente afloja | `AUTONOMY.md` en la raíz, la **Autonomy Policy** |
+
+   **Actualizada por el [ADR 0008](0008-autonomy-policy.md):** la última fila, con la **Autonomy Policy**, es un requisito propio, aparte de los context pointers.
 
 3. **El Gate del ticket es `make factory-gate`** y el cliente decide qué corre adentro. `gate.targets` desaparece de la config.
 4. **La rama base (`github.base_branch`) y los context pointers (`context_pointers`) son configurables**, con `main` y `AGENTS.md`, `CODING_STANDARDS.md`, `GLOSSARY.md` por defecto. Siguen fijos y documentados el remoto `origin`, las dos etiquetas, la sección *Testing Decisions*, `.factory/` y el título del PR en Conventional Commits.

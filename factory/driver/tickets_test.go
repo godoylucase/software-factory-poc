@@ -22,7 +22,7 @@ func ticketDone(id string) fakeAttempt {
 		edits: map[string]string{id + ".go": "package " + id + "\n"},
 		report: fmt.Sprintf(`{"status": "done", "summary": "Hace el ticket %s.", `+
 			`"behavior_changes": [{"description": "Cambio de %s"}, {"description": "Otro cambio de %s"}], `+
-			`"open_questions": []}`, id, id, id),
+			`"autonomous_decisions": [], "open_questions": []}`, id, id, id),
 	}
 }
 
@@ -57,7 +57,9 @@ func ticketGateRed(ticket, n int) driver.RunAttempt {
 // question is the record of the open question of openQuestionReport for
 // ticket.
 func question(ticket int) driver.RunQuestions {
-	return driver.RunQuestions{Ticket: ticket, Questions: []string{"¿Qué devuelve Run sin issue?"}}
+	return driver.RunQuestions{Ticket: ticket, Questions: []driver.RunQuestion{
+		{Question: "¿Qué devuelve Run sin issue?", Recommendation: "Un error que nombre el issue.", Reason: "doubt"},
+	}}
 }
 
 // integrationCommits returns the commits of the integration branch in the
@@ -361,7 +363,7 @@ func TestBreakdown_AnOpenQuestionIsAskedOnTheSubIssue(t *testing.T) {
 	issue, ierr := env.github.Issue(t.Context(), issueNumber)
 	require.NoError(t, ierr)
 	require.Equal(t, []string{"ready-for-agent"}, issue.Labels, "the issue of the Run keeps ready-for-agent")
-	require.Contains(t, runSummaries(env)[0], "### Preguntas abiertas\n\n- #101: ¿Qué devuelve Run sin issue?", "readable block")
+	require.Contains(t, runSummaries(env)[0], "### Preguntas abiertas\n\n- #101: **¿Qué devuelve Run sin issue?**", "readable block")
 }
 
 func TestBreakdown_ReviewAndPROnTheIntegrationBranch(t *testing.T) {

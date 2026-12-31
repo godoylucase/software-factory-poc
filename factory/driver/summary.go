@@ -40,9 +40,16 @@ type RunSummary struct {
 	// open_question and with blocked.
 	OpenQuestions int `json:"open_questions"`
 	Blocked       int `json:"blocked"`
-	// Questions are the open questions of the Implementer of each ticket of
-	// a Run with a Breakdown, in the order they were asked.
+	// Questions are the open questions of the Implementer, by ticket (the
+	// issue in a Direct Run and in the correction), in the order they were
+	// asked.
 	Questions []RunQuestions `json:"questions"`
+	// Decisions are the Autonomous Decisions of the Run, copied from the Run
+	// Ledger as the Driver pushes them to the branch of the Run, the oldest
+	// first. A Run Summary of a
+	// previous Driver, without them, reads as nil: unknown, not none. They
+	// stay unknown in its Resumes, because the ones of its first starts are.
+	Decisions []RunDecision `json:"decisions"`
 	// Findings counts the Findings of the Reviewer by axis.
 	Findings map[string]int `json:"findings"`
 	// ReviewFindings are the Findings of the Reviewer of every Resume, in
@@ -118,8 +125,67 @@ type RunStage struct {
 // RunQuestions are the open questions the Implementer of a ticket asked in
 // one Attempt.
 type RunQuestions struct {
-	Ticket    int      `json:"ticket"`
-	Questions []string `json:"questions"`
+	Ticket    int           `json:"ticket"`
+	Questions []RunQuestion `json:"questions"`
+}
+
+// RunQuestion is an open question of the Implementer, with what it
+// recommends and why it asks: doubt, ask_always or contradiction. A previous
+// Driver wrote only the question, so both are empty, unknown, and left out of
+// the JSON.
+type RunQuestion struct {
+	Question       string         `json:"question"`
+	Recommendation string         `json:"recommendation,omitempty"`
+	Reason         QuestionReason `json:"reason,omitempty"`
+}
+
+// UnmarshalJSON reads a question, the one of a previous Driver as plain text
+// included.
+func (q *RunQuestion) UnmarshalJSON(data []byte) error {
+	var text string
+	if err := json.Unmarshal(data, &text); err == nil {
+		*q = RunQuestion{Question: text}
+		return nil
+	}
+	type plain RunQuestion
+	return json.Unmarshal(data, (*plain)(q))
+}
+
+// render returns q as the readable block shows it, without what a previous
+// Driver did not record.
+func (q RunQuestion) render() string {
+	out := "**" + q.Question + "**"
+	if q.Recommendation != "" {
+		out += " Recomienda: " + sentence(q.Recommendation)
+	}
+	if q.Reason != "" {
+		out += " Pregunta por: " + reasonText(q.Reason) + "."
+	}
+	return out
+}
+
+// RunDecision is an Autonomous Decision as the Run Summary records it: the
+// Resume of the start that pushed it to the branch of the Run, and the
+// decision as the Run Ledger keeps it, with its ticket (the issue in a Direct
+// Run and in the correction) and the Stage whose accepted Report declared it
+// (implementation, integration or review, the correction).
+type RunDecision struct {
+	Resume int `json:"resume"`
+	RecordedDecision
+}
+
+// render returns d as the readable block shows it.
+func (d RunDecision) render() string {
+	return fmt.Sprintf("#%d, Resume %d, %s: **%s** Elegido: %s Descartado: %s Por qué: %s", d.Ticket, d.Resume, originText(d.Origin),
+		d.Decision, sentence(d.Chosen), sentence(d.Discarded), sentence(d.Reason))
+}
+
+// sentence is s ended by a period.
+func sentence(s string) string {
+	if strings.HasSuffix(s, ".") {
+		return s
+	}
+	return s + "."
 }
 
 // RunAttempt is one Attempt of a Stage.
@@ -215,6 +281,7 @@ func newRunSummary(mode string, issue int, tickets []int, started time.Time) Run
 		Gates:          []RunGate{},
 		Stages:         []RunStage{},
 		Questions:      []RunQuestions{},
+		Decisions:      []RunDecision{},
 		Findings:       newFindingsCount(),
 		ReviewFindings: []RunFinding{},
 		Tokens:         []RunTokens{},
@@ -227,8 +294,8 @@ func newRunSummary(mode string, issue int, tickets []int, started time.Time) Run
 // ParseRunSummary reads the Run Summary embedded in body, the Run Summary
 // comment of an issue. A body without the JSON block, with the JSON
 // unreadable, without a valid mode or without started_at is an error. The
-// lists it lacks read as empty, but gates and stages, which read as nil
-// (unknown), and the Findings it lacks as none on each axis; without
+// lists it lacks read as empty, but gates, stages and decisions, which read as
+// nil (unknown), and the Findings it lacks as none on each axis; without
 // review_findings, or with it in null, ReviewFindingsUnknown is set. The
 // fields of an Attempt or of an exit that a previous Driver did not record
 // read as nil.
@@ -339,11 +406,14 @@ func (s RunSummary) render() (string, error) {
 	fmt.Fprintf(&b, "Reports con `open_question`: %d. Reports con `blocked`: %d.\n\n", s.OpenQuestions, s.Blocked)
 	if len(s.Questions) > 0 {
 		b.WriteString("### Preguntas abiertas\n\n")
-		for _, q := range s.Questions {
-			fmt.Fprintf(&b, "- #%d: %s\n", q.Ticket, strings.Join(q.Questions, " "))
+		for _, qs := range s.Questions {
+			for _, q := range qs.Questions {
+				fmt.Fprintf(&b, "- #%d: %s\n", qs.Ticket, q.render())
+			}
 		}
 		b.WriteString("\n")
 	}
+	s.renderDecisions(&b)
 	fmt.Fprintf(&b, "Findings: %d de Standards y %d de Spec. Rondas de corrección: %d.\n\n",
 		s.Findings[axisStandards], s.Findings[axisSpec], s.CorrectionRounds)
 
@@ -412,6 +482,28 @@ func (s RunSummary) renderStages(b *strings.Builder) {
 	b.WriteString("\n")
 }
 
+// renderDecisions writes in b the section of the Autonomous Decisions: each
+// one, Ninguna without them, or that they are unknown in a Run Summary of a
+// previous Driver.
+func (s RunSummary) renderDecisions(b *strings.Builder) {
+	b.WriteString("### Autonomous Decisions\n\n")
+	switch {
+	case s.Decisions == nil:
+		b.WriteString(unrecordedSection)
+	case len(s.Decisions) == 0:
+		b.WriteString("Ninguna.\n\n")
+	default:
+		for _, d := range s.Decisions {
+			fmt.Fprintf(b, "- %s\n", d.render())
+		}
+		b.WriteString("\n")
+	}
+}
+
+// unrecordedSection is what a section of a list that a previous Driver did
+// not record says.
+const unrecordedSection = "Sin registrar: el Run Summary es de un Driver anterior.\n\n"
+
 // renderSection writes in b the heading of the section title, whose list has
 // rows and is unknown (nil) in a Run Summary of a previous Driver. When the
 // list is unknown or empty it also writes so, and it returns whether the
@@ -420,7 +512,7 @@ func renderSection(b *strings.Builder, title string, unknown bool, rows int) boo
 	fmt.Fprintf(b, "### %s\n\n", title)
 	switch {
 	case unknown:
-		b.WriteString("Sin registrar: el Run Summary es de un Driver anterior.\n\n")
+		b.WriteString(unrecordedSection)
 		return false
 	case rows == 0:
 		b.WriteString("Todavía ninguno.\n\n")
@@ -683,10 +775,25 @@ func (s *summary) correctionStarted() {
 	s.record(func(rs *RunSummary) { rs.CorrectionRounds++ })
 }
 
-// ticketAsked records the open questions the Implementer of ticket asked.
-func (s *summary) ticketAsked(ticket int, questions []string) {
+// ticketAsked records the open questions the Implementer of ticket (the issue
+// in a Direct Run and in the correction) asked.
+func (s *summary) ticketAsked(ticket int, questions []RunQuestion) {
 	s.record(func(rs *RunSummary) {
 		rs.Questions = append(rs.Questions, RunQuestions{Ticket: ticket, Questions: questions})
+	})
+}
+
+// decided records decisions, the Autonomous Decisions of the commits of the
+// Run Ledger that a push of this start took to the branch of the Run, in its
+// Resume. In a Run Summary whose decisions are unknown they stay unknown.
+func (s *summary) decided(decisions []RecordedDecision) {
+	s.record(func(rs *RunSummary) {
+		if rs.Decisions == nil {
+			return
+		}
+		for _, d := range decisions {
+			rs.Decisions = append(rs.Decisions, RunDecision{Resume: rs.Resumes, RecordedDecision: d})
+		}
 	})
 }
 

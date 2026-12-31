@@ -24,6 +24,7 @@ El [Contrato del cliente](../../factory/docs/referencia/contrato-del-cliente.md#
 | Config del **Driver** | [`factory.json`](../../factory.json) en la raíz. |
 | Target `factory-gate` | En el `Makefile` de la raíz: `factory-gate: check test-integration`. Todo el código está en `factory/`, así que la raíz delega cada target en `factory/Makefile`. |
 | Context pointers | `context_pointers` de `factory.json` lista `AGENTS.md`, `factory/CODING_STANDARDS.md` y `factory/GLOSSARY.md`. La guía de estilo y el glosario son los de la factory, sin copia en la raíz. `AGENTS.md` manda a `factory/AGENTS.md` a quien toque `factory/`. |
+| `AUTONOMY.md` | En la raíz, con la **Autonomy Policy** de este repo: qué decide solo un **Atomic Agent** cuando un **Run** cambia la factory y qué pregunta. El `AGENTS.md` de la raíz la manda a seguir también en las sesiones interactivas. |
 | `CLAUDE.md` | En la raíz, con `@AGENTS.md`. |
 | `.factory/` ignorada | En el `.gitignore` de la raíz. |
 | Ningún `TODO(factory):` pendiente | Los archivos que creó `factory-init` ya no tienen la marca. Esta guía la nombra citada como código, que no cuenta como pendiente. |

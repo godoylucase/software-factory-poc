@@ -29,12 +29,29 @@ const findingsReport = `{
   ]
 }`
 
-// fixReport is a valid done Report of the Implementer of the correction round.
+// fixReport is a valid done Report of the Implementer of the correction round
+// of two Findings, as findingsReport has.
 const fixReport = `{
   "status": "done",
   "summary": "Corrige los Findings.",
   "behavior_changes": [{"description": "Run reintenta una vez más"}],
-  "open_questions": []
+  "autonomous_decisions": [],
+  "open_questions": [],
+  "findings": [
+    {"finding": 1, "action": "Agrega el comentario del paquete.", "kind": "correction"},
+    {"finding": 2, "action": "Agrega el test del reintento.", "kind": "correction"}
+  ]
+}`
+
+// fixOneReport is a valid done Report of the Implementer of the correction
+// round of a single Finding.
+const fixOneReport = `{
+  "status": "done",
+  "summary": "Corrige el Finding.",
+  "behavior_changes": [],
+  "autonomous_decisions": [],
+  "open_questions": [],
+  "findings": [{"finding": 1, "action": "Agrega el caso.", "kind": "correction"}]
 }`
 
 // retryableSubagentsWithoutReport is an error of the runtime of the Reviewer
@@ -614,7 +631,7 @@ func TestBrief_PromptOfTheReviewer(t *testing.T) {
 	require.Contains(t, role, "issue como spec")
 	require.Contains(t, role, "un test que falle si ese comportamiento falta", "every behavior of the spec has a test")
 	require.Contains(t, role, "test que pasaría con una implementación vacía no cuenta", "every behavior of the spec has a test")
-	require.Contains(t, role, "ambigüedad del spec")
+	require.NotContains(t, role, "ambigüedad del spec", "the rule of the Spec axis is the one of the Autonomy Policy")
 	require.Contains(t, role, "No editás código")
 	for _, forbidden := range []string{"git commit", "git checkout", "git push", "gh", "etiquetas"} {
 		require.Contains(t, role, forbidden, "lists the forbidden side effect %s", forbidden)

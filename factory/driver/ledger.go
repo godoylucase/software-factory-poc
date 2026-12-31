@@ -1,10 +1,13 @@
 package driver
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -24,6 +27,13 @@ const (
 	trailerReview = "Factory-Review"
 	// trailerBehaviorChange carries each Behavior Change of the Implementer.
 	trailerBehaviorChange = "Behavior-Change"
+	// trailerDecision carries each Autonomous Decision of the Implementer, as
+	// a JSON object in one line.
+	trailerDecision = "Autonomous-Decision"
+	// trailerDecisionCount carries how many Autonomous Decisions the commit
+	// records, 0 included: a commit of the Driver without it is of a previous
+	// Driver, which did not record them.
+	trailerDecisionCount = "Autonomous-Decision-Count"
 )
 
 // reviewDone is the value of the Factory-Review trailer.
@@ -43,15 +53,27 @@ type ledgerEntry struct {
 	body    string
 	// changes are the Behavior Changes the commit declares.
 	changes []behaviorChange
+	// origin is the Stage whose accepted Report the decisions come from.
+	origin Stage
+	// decisions are the Autonomous Decisions the commit records.
+	decisions []AutonomousDecision
 	// review says that the commit ends the review: Factory-Review: done.
 	review bool
 }
 
+// decisionTrailer is the value of an Autonomous-Decision: trailer: the origin
+// of the decision and its four data.
+type decisionTrailer struct {
+	Origin Stage `json:"origin"`
+	AutonomousDecision
+}
+
 // message is the message of the commit of entry for the Run of run:
 // Refs #<ref>: <subject>, the body, Factory-Run: <run>, a Behavior-Change:
-// trailer for each Behavior Change, in one line, and Factory-Review: done
-// when entry ends the review.
-func (e ledgerEntry) message(run int) string {
+// trailer for each Behavior Change, in one line, Autonomous-Decision-Count
+// and an Autonomous-Decision: trailer for each decision, and Factory-Review:
+// done when entry ends the review.
+func (e ledgerEntry) message(run int) (string, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Refs #%d: %s\n\n", e.ref, oneLine(e.subject))
 	if body := strings.TrimSpace(e.body); body != "" {
@@ -61,21 +83,48 @@ func (e ledgerEntry) message(run int) string {
 	for _, bc := range e.changes {
 		fmt.Fprintf(&b, "%s: %s\n", trailerBehaviorChange, oneLine(bc.Description))
 	}
+	fmt.Fprintf(&b, "%s: %d\n", trailerDecisionCount, len(e.decisions))
+	for _, d := range e.decisions {
+		value, err := decisionValue(e.origin, d)
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(&b, "%s: %s\n", trailerDecision, value)
+	}
 	if e.review {
 		fmt.Fprintf(&b, "%s: %s\n", trailerReview, reviewDone)
 	}
-	return b.String()
+	return b.String(), nil
+}
+
+// decisionValue is d from origin as the value of its trailer: a JSON object
+// in one line, which keeps the text as it was written except its line
+// breaks, each one a space.
+func decisionValue(origin Stage, d AutonomousDecision) (string, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(decisionTrailer{Origin: origin, AutonomousDecision: d.flat()}); err != nil {
+		return "", fmt.Errorf("no se pudo serializar una Autonomous Decision: %w", err)
+	}
+	return strings.TrimSpace(b.String()), nil
 }
 
 // record commits everything in worktree as entry of the Run Ledger of the
-// Run. A record without a diff is an empty commit.
+// Run. A record without a diff is an empty commit. Its Autonomous Decisions
+// reach the Run Summary only once the commit reaches the branch of the Run,
+// with push.
 func (r *run) record(ctx context.Context, worktree string, entry ledgerEntry) error {
 	if err := git(ctx, worktree, "add", "--all"); err != nil {
 		return fmt.Errorf("no se pudo preparar el commit: %w", err)
 	}
 	cmd := exec.CommandContext(ctx, "git", "commit", "--quiet", "--allow-empty", "--file", "-")
 	cmd.Dir = worktree
-	cmd.Stdin = strings.NewReader(entry.message(r.issue.Number))
+	message, err := entry.message(r.issue.Number)
+	if err != nil {
+		return err
+	}
+	cmd.Stdin = strings.NewReader(message)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("no se pudo commitear: %w: %s", err, strings.TrimSpace(string(out)))
 	}
@@ -98,6 +147,8 @@ type Ledger struct {
 	// BehaviorChanges are the Behavior Changes of the commits, in the order
 	// of git log.
 	BehaviorChanges []string
+	// DecisionLog has the Autonomous Decisions of the commits.
+	DecisionLog
 }
 
 // LedgerCommit is a commit of the Run Ledger.
@@ -108,13 +159,28 @@ type LedgerCommit struct {
 }
 
 // ledgerFormat is one record per commit of git log: its short hash, its
-// Factory-Run, Factory-Review and Behavior-Change trailers and its subject,
-// separated by the unit separator and ended by the record separator.
+// Factory-Run, Factory-Review, Behavior-Change, Autonomous-Decision-Count
+// and Autonomous-Decision trailers and its subject, separated by the unit
+// separator and ended by the record separator.
 const ledgerFormat = "--format=%h%x1f" +
 	"%(trailers:key=" + TrailerRun + ",valueonly,separator=%x2C)%x1f" +
 	"%(trailers:key=" + trailerReview + ",valueonly,separator=%x2C)%x1f" +
 	"%(trailers:key=" + trailerBehaviorChange + ",valueonly,separator=%x1d)%x1f" +
+	"%(trailers:key=" + trailerDecisionCount + ",valueonly,separator=%x2C)%x1f" +
+	"%(trailers:key=" + trailerDecision + ",valueonly,separator=%x1d)%x1f" +
 	"%s%x1e"
+
+// The fields of a record of ledgerFormat.
+const (
+	fieldSHA = iota
+	fieldRun
+	fieldReview
+	fieldBehaviorChanges
+	fieldDecisionCount
+	fieldDecisions
+	fieldSubject
+	ledgerFields
+)
 
 // ReadLedger reads the Run Ledger of the Run of issue in the repo at dir:
 // the commits of base..head whose Factory-Run is issue and whose subject is
@@ -134,12 +200,14 @@ func ReadLedger(ctx context.Context, dir, base string, issue int, head string) (
 		return Ledger{}, fmt.Errorf("no se pudieron leer los commits de %s: %w", head, err)
 	}
 	run := strconv.Itoa(issue)
+	// newest are the decisions of each commit, the newest commit first.
+	var newest [][]RecordedDecision
 	for record := range strings.SplitSeq(out, "\x1e") {
-		parts := strings.SplitN(strings.TrimSpace(record), "\x1f", 5)
-		if len(parts) != 5 || parts[1] != run {
+		parts := strings.SplitN(strings.TrimSpace(record), "\x1f", ledgerFields)
+		if len(parts) != ledgerFields || parts[fieldRun] != run {
 			continue
 		}
-		subject := parts[4]
+		subject := parts[fieldSubject]
 		m := refsSubject.FindStringSubmatch(subject)
 		if m == nil {
 			continue
@@ -151,19 +219,45 @@ func ReadLedger(ctx context.Context, dir, base string, issue int, head string) (
 		if l.Commits == nil {
 			l.Commits = map[int][]LedgerCommit{}
 		}
-		l.Commits[ref] = append(l.Commits[ref], LedgerCommit{SHA: parts[0], Subject: subject})
+		l.Commits[ref] = append(l.Commits[ref], LedgerCommit{SHA: parts[fieldSHA], Subject: subject})
 		switch {
 		case ref != issue:
-		case parts[2] == reviewDone:
+		case parts[fieldReview] == reviewDone:
 			l.Reviewed = true
-		case parts[2] == "":
+		case parts[fieldReview] == "":
 			l.Implemented = true
 		}
-		for bc := range strings.SplitSeq(parts[3], "\x1d") {
+		for bc := range strings.SplitSeq(parts[fieldBehaviorChanges], "\x1d") {
 			if bc = strings.TrimSpace(bc); bc != "" {
 				l.BehaviorChanges = append(l.BehaviorChanges, bc)
 			}
 		}
+		if parts[fieldDecisionCount] == "" {
+			l.Unrecorded = true
+		}
+		newest = append(newest, readDecisions(ref, parts[fieldDecisions]))
+	}
+	for _, decisions := range slices.Backward(newest) {
+		l.Decisions = append(l.Decisions, decisions...)
 	}
 	return l, nil
+}
+
+// readDecisions reads the Autonomous-Decision: trailers of a commit of ref,
+// joined by the group separator. A value that is not the JSON the Ledger
+// writes keeps its whole text as what had to be decided.
+func readDecisions(ref int, values string) []RecordedDecision {
+	var out []RecordedDecision
+	for value := range strings.SplitSeq(values, "\x1d") {
+		if value = strings.TrimSpace(value); value == "" {
+			continue
+		}
+		var t decisionTrailer
+		if err := json.Unmarshal([]byte(value), &t); err != nil {
+			out = append(out, RecordedDecision{Ticket: ref, AutonomousDecision: AutonomousDecision{Decision: value}})
+			continue
+		}
+		out = append(out, RecordedDecision{Ticket: ref, Origin: t.Origin, AutonomousDecision: t.AutonomousDecision})
+	}
+	return out
 }

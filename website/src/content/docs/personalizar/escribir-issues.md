@@ -27,7 +27,7 @@ El formulario `Spec para la software factory`, que instala `factory-init` en `.g
 
 ### Testing Decisions: dónde se prueba
 
-El `Implementer` trabaja con TDD: escribe un test que falla, lo hace pasar y repite. Los puntos de prueba que nombrás acá (en la jerga, los *seams*) son los únicos donde puede escribir tests. Si necesita otro, no lo abre por su cuenta: devuelve una pregunta y el `Run` frena hasta que contestes.
+El `Implementer` trabaja con TDD: escribe un test que falla, lo hace pasar y repite. Los puntos de prueba que nombrás acá (en la jerga, los *seams*) son los únicos donde puede escribir tests. Si necesita otro, con el `AUTONOMY.md` que crea `factory-init` no lo abre por su cuenta: devuelve una pregunta y el `Run` frena hasta que contestes (ver [Cuándo preguntar](/personalizar/arquitectura-y-estandares/#cuándo-preguntar)).
 
 ```markdown
 ## Testing Decisions
@@ -58,7 +58,7 @@ Una decisión escrita como algo comprobable se revisa de verdad. «Que quede pro
 El `Implementer` y el `Reviewer` exigen que cada comportamiento que declara el issue tenga un test que falle si ese comportamiento falta. Un test que pasaría con una implementación vacía no cuenta. Para aprovecharlo:
 
 - Escribí un comportamiento por línea, observable desde afuera: «con el archivo existente, `export` sale con código 1 y muestra su ruta».
-- No dejes ambigüedades. Si el issue admite dos lecturas, el agente no elige: o lo registra como pregunta, o el `Reviewer` lo marca como un hallazgo de especificación.
+- No dejes ambigüedades. Si el issue admite dos lecturas, el `Implementer` pregunta, o, si tu `AUTONOMY.md` lo deja decidir, elige y lo cuenta en el pull request. Si eligió algo que había que preguntar, o no lo contó, el `Reviewer` lo marca como un hallazgo de especificación.
 - Usá `Out of Scope` para lo cercano que no querés. El `Implementer` cambia solo lo que pide su ticket.
 
 ## Lo acordado en un comentario

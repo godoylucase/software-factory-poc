@@ -1,7 +1,8 @@
 // Package stats measures many Runs together: which part of the finished Runs
 // were Autonomous Runs, which Interventions the others needed, how many
-// tokens each merged pull request cost and how long the finished Runs waited
-// for the HumanEngineer. It only reads GitHub and git: it
+// tokens each merged pull request cost, how long the finished Runs waited
+// for the HumanEngineer and how many Autonomous Decisions each one took. It
+// only reads GitHub and git: it
 // never writes in GitHub nor in a ref of git. Its only write is its cache,
 // in Options.CacheDir, which can be deleted at any time.
 package stats
@@ -136,6 +137,9 @@ type run struct {
 	// it is unknown, and waitUnknown says why.
 	wait        *time.Duration
 	waitUnknown string
+	// decisions is how many Autonomous Decisions a finished Run recorded;
+	// nil if its Run Summary did not record them.
+	decisions *int
 }
 
 // Report prints in w the autonomy and the cost of the Runs of gh: the Runs are the issues
@@ -256,6 +260,9 @@ func finish(r *run, s driver.RunSummary, pr *PullRequest, own []intervention, wa
 	}
 	r.state = stateFinished
 	r.wait, r.waitUnknown = humanWait(s)
+	if s.Decisions != nil {
+		r.decisions = new(len(s.Decisions))
+	}
 	r.interventions = resumes(s)
 	r.interventions = append(r.interventions, own...)
 	r.warnings = warnings
@@ -356,6 +363,28 @@ func renderWait(b *strings.Builder, runs []run) {
 		total, known, strings.Join(lines, ""))
 }
 
+// renderDecisions prints in b how many Autonomous Decisions each finished Run
+// of runs recorded, or that they are unknown if its Run Summary did not
+// record them.
+func renderDecisions(b *strings.Builder, runs []run) {
+	var lines []string
+	for _, r := range runs {
+		if r.state != stateFinished {
+			continue
+		}
+		if r.decisions == nil {
+			lines = append(lines, fmt.Sprintf("- #%d: desconocida, su Run Summary no las registra\n", r.issue))
+			continue
+		}
+		lines = append(lines, fmt.Sprintf("- #%d: %d\n", r.issue, *r.decisions))
+	}
+	if len(lines) == 0 {
+		b.WriteString("Autonomous Decisions por Run terminado: ningún Run terminó.\n\n")
+		return
+	}
+	fmt.Fprintf(b, "Autonomous Decisions por Run terminado:\n%s\n", strings.Join(lines, ""))
+}
+
 // resumes are the Interventions of the Resumes of s: one per Resume, of the
 // kind of the cause of the exit before it. An open question and the Resume
 // that answers it are one.
@@ -372,8 +401,9 @@ func resumes(s driver.RunSummary) []intervention {
 }
 
 // render prints the measurement of runs, in order: the autonomy, the
-// Interventions by kind, the cost per merged pull request, the Runs that are
-// not autonomous and the warnings.
+// Interventions by kind, the cost per merged pull request, the wait for the
+// HumanEngineer, the Autonomous Decisions of each finished Run, the Runs that
+// are not autonomous and the warnings.
 func render(w io.Writer, runs []run) error {
 	var b strings.Builder
 	var finished, autonomous, inProgress, noData int
@@ -422,6 +452,7 @@ func render(w io.Writer, runs []run) error {
 
 	renderCost(&b, runs)
 	renderWait(&b, runs)
+	renderDecisions(&b, runs)
 
 	var lines, noDataLines, noCost, unverified []string
 	for _, r := range runs {

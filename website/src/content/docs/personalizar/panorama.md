@@ -13,6 +13,7 @@ Esta sección cubre cómo se adapta la factory a un repo. Si todavía no la inst
 | --- | --- | --- | --- |
 | Un cambio avance solo si pasan tus checks | El target `factory-gate` de tu `Makefile` | El `Driver`, después de cada intento | [Definir el Gate](/personalizar/factory-gate/) |
 | El código siga tu arquitectura y tu estilo | `AGENTS.md`, `CODING_STANDARDS.md` y `context_pointers` | `Implementer`, `Reviewer` y `PRWriter` | [Arquitectura y estándares](/personalizar/arquitectura-y-estandares/) |
+| El `Implementer` decida solo lo que vos dejás, y te pregunte el resto | `AUTONOMY.md` | `Implementer` y `Reviewer` | [Cuándo preguntar](/personalizar/arquitectura-y-estandares/#cuándo-preguntar) |
 | Los agentes usen el vocabulario de tu dominio | `GLOSSARY.md` | Los tres agentes | [Arquitectura y estándares](/personalizar/arquitectura-y-estandares/) |
 | Un issue se implemente y se pruebe como querés | Las secciones del issue | `Implementer` y `Reviewer` | [Escribir issues](/personalizar/escribir-issues/) |
 | Cambiar el costo, la velocidad o la paciencia | `factory.json` | El `Driver` | [Ajustar la config](/personalizar/ajustar-config/) |
@@ -22,7 +23,7 @@ Esta sección cubre cómo se adapta la factory a un repo. Si todavía no la inst
 
 Cada agente arranca sin memoria, en una copia limpia de tu repo. Lo que sabe de tu proyecto sale de tres cosas:
 
-1. **El `Brief`**, el mensaje con el que el `Driver` lo invoca: el ticket, el issue, las preguntas del `Implementer` con tus respuestas, el intento y la lista de archivos de contexto.
+1. **El `Brief`**, el mensaje con el que el `Driver` lo invoca: el ticket, el issue, las preguntas del `Implementer` con tus respuestas, el intento y la lista de archivos de contexto. Al `Implementer` y al `Reviewer` les nombra además `AUTONOMY.md`, y al `Reviewer` y a la corrección del review les trae las decisiones que el `Implementer` ya tomó sin preguntar.
 2. **Los archivos de contexto** (`context_pointers`). El `Brief` los nombra en orden, con `AGENTS.md` siempre primero, y el prompt de cada agente le manda leerlos antes de trabajar.
 3. **`CLAUDE.md`**, que importa `AGENTS.md` con la línea `@AGENTS.md`, para que `claude` lo cargue solo.
 
@@ -47,6 +48,8 @@ La factory no tiene ganchos ni archivos para reemplazar su comportamiento. Esto 
 - Los prompts de los tres agentes y el formato de lo que devuelven.
 - Los permisos de cada agente.
 - Que el `Reviewer` haga una sola ronda y que todos sus hallazgos se corrijan.
+- Que el `Implementer` nunca haga lo que tiene prohibido y que pregunte siempre si dos comportamientos pedidos se contradicen, diga lo que diga tu `AUTONOMY.md`.
+- Que las decisiones que el `Implementer` toma sin preguntar queden en el pull request.
 - El orden de las etapas y el formato del cuerpo del pull request.
 - El formato del título del pull request, que siempre es Conventional Commits.
 - Los nombres de las etiquetas `ready-for-agent` y `needs-info`, y el remoto `origin`.
@@ -62,7 +65,7 @@ No edites `factory/` en tu repo: cada actualización la reemplaza entera. Si nec
 Después de personalizar, tres comprobaciones, de la más barata a la más completa:
 
 1. `make factory-gate` en tu rama principal tiene que terminar en verde. El preflight lo corre antes de empezar y frena si da rojo.
-2. `make factory-doctor` tiene que terminar con `factory-doctor: OK`. Verifica que existan los archivos de contexto, que el `Makefile` defina `factory-gate` y que no quede ningún `TODO(factory):`.
+2. `make factory-doctor` tiene que terminar con `factory-doctor: OK`. Verifica que existan los archivos de contexto y `AUTONOMY.md`, que el `Makefile` defina `factory-gate` y que no quede ningún `TODO(factory):`.
 3. Corré un issue chico y mirá qué recibió el agente. Cada intento guarda su `Brief` en `.factory/issue-<n>/attempts/resume-0/`. En un `Direct Run`, el del `Implementer` es `implementation-1/brief.md`; el del `Reviewer`, `review-reviewer-1/brief.md`. Ahí ves la lista de archivos de contexto que le llegó.
 
 Para saber si el agente los leyó, mirá `events.jsonl` en la misma carpeta, que registra cada herramienta que usó.

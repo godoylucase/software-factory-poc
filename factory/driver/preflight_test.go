@@ -976,6 +976,36 @@ func TestPreflight_StopsIfTheBaseLacksARequirementTheCheckoutHas(t *testing.T) {
 	requireStoppedBeforeTheGate(t, env, remoteBefore)
 }
 
+func TestPreflight_StopsIfTheBaseLacksTheAutonomyPolicyTheCheckoutHas(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.repo.removeOnBranch(t, "main", "AUTONOMY.md")
+	// The checkout has it, uncommitted: the Atomic Agents would not see it.
+	require.NoError(t, os.WriteFile(filepath.Join(env.repo.dir, "AUTONOMY.md"), []byte(clientFiles["AUTONOMY.md"]), 0o600))
+	remoteBefore := branches(t, env.repo.remote)
+
+	err := driver.Run(t.Context(), env.opts)
+
+	require.ErrorContains(t, err, "preflight")
+	require.ErrorContains(t, err, "origin/main")
+	require.ErrorContains(t, err, "falta `AUTONOMY.md`, la Autonomy Policy")
+	require.ErrorContains(t, err, "factory-init` y commitealo en la rama base")
+	requireStoppedBeforeTheGate(t, env, remoteBefore)
+}
+
+func TestPreflight_ChecksTheAutonomyPolicyOnTheBranchOfARunAlreadyStarted(t *testing.T) {
+	t.Parallel()
+	env := newPreflightEnv(t)
+	env.repo.removeOnBranch(t, runBranch, "AUTONOMY.md")
+	remoteBefore := branches(t, env.repo.remote)
+
+	err := driver.Run(t.Context(), env.opts)
+
+	require.ErrorContains(t, err, "origin/"+runBranch)
+	require.ErrorContains(t, err, "falta `AUTONOMY.md`, la Autonomy Policy")
+	requireStoppedBeforeTheGate(t, env, remoteBefore)
+}
+
 func TestPreflight_ListsEveryMissingRequirementWithItsFixInTheLog(t *testing.T) {
 	t.Parallel()
 	env := newPreflightEnv(t)

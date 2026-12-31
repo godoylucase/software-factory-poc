@@ -3,7 +3,10 @@ package driver
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
+
+	"github.com/godoylucase/software-factory-poc/factory/workspace"
 )
 
 // implement runs the Stage of implementation: it invokes the Implementer,
@@ -24,16 +27,20 @@ func (r *run) implement(ctx context.Context, worktree string) (PullRequest, stri
 
 // implementerRound is a round of the Implementer in stage on ticket (nil in
 // a Direct Run): the implementation itself, or the correction of the
-// Findings in the review, which are its initial Falla (nil without one). Its
-// worktree is recreated from start, and its Attempts decode the Report into
-// report.
+// Findings in the review, which are its initial Failure (nil without one) and
+// which its done Report accounts for one by one. Its worktree is recreated
+// from start, and its Attempts decode the Report into report.
 func (r *run) implementerRound(stage Stage, start string, ticket *Issue, initial *fault, report *implementerReport) attemptRound {
+	kind := &implementerAttempt{r: r, stage: stage, ticket: ticket, start: start, rep: report}
+	if initial != nil && initial.kind == faultFindings {
+		kind.findings = len(initial.findings)
+	}
 	return attemptRound{
 		stage:   stage,
 		role:    RoleImplementer,
 		ticket:  ticket,
 		initial: initial,
-		kind:    &implementerAttempt{r: r, stage: stage, ticket: ticket, start: start, rep: report},
+		kind:    kind,
 	}
 }
 
@@ -50,6 +57,9 @@ type implementerAttempt struct {
 	start string
 	// rep receives the Report of the Attempt.
 	rep *implementerReport
+	// findings is how many Findings the correction of the review corrects,
+	// which a done Report accounts for one by one; 0 in the other rounds.
+	findings int
 }
 
 func (k *implementerAttempt) report() any { return k.rep }
@@ -59,11 +69,17 @@ func (k *implementerAttempt) check(context.Context, attempt) (*fault, error) {
 	return nil, nil
 }
 
-// settle asks on GitHub with open_question; otherwise the Gate of the ticket
-// has to be green.
+// settle asks on GitHub with open_question; otherwise, in the correction of
+// the review, the Report has to account for every Finding, or the Attempt
+// fails by schema, and the Gate of the ticket has to be green.
 func (k *implementerAttempt) settle(ctx context.Context, a attempt) (attemptResult, error) {
 	if k.rep.Status == statusOpenQuestion {
 		return k.ask(ctx, a)
+	}
+	if k.findings > 0 {
+		if err := k.rep.checkFindings(k.findings); err != nil {
+			return a.fail(fault{kind: faultSchema, err: err, reportPath: filepath.Join(a.dir, workspace.ReportFile)}), nil
+		}
 	}
 	return k.runGate(ctx, a)
 }
@@ -114,29 +130,37 @@ func (r *run) publishImplementation(ctx context.Context, worktree string, report
 }
 
 // implementationEntry is the entry of the Run Ledger of the commit of the
-// Implementer of ticket (the issue in a Direct Run): its title, the summary
-// and the Behavior Changes of report.
+// Implementer of ticket (the issue in a Direct Run): its title, the summary,
+// the Behavior Changes and the Autonomous Decisions of report, the accepted
+// one.
 func implementationEntry(ticket Issue, report implementerReport) ledgerEntry {
 	return ledgerEntry{
-		ref:     ticket.Number,
-		subject: ticket.Title,
-		body:    report.Summary,
-		changes: report.BehaviorChanges,
+		ref:       ticket.Number,
+		subject:   ticket.Title,
+		body:      report.Summary,
+		changes:   report.BehaviorChanges,
+		origin:    StageImplementation,
+		decisions: report.AutonomousDecisions,
 	}
 }
 
-// askQuestions comments intro and the open questions of report on the issue
-// number, with questionMarker, and moves it from ready-for-agent to
-// needs-info.
+// askQuestions records the open questions of report in the Run Summary,
+// comments them on the issue number after intro, with questionMarker, each
+// with what the Implementer recommends and why it asks, and moves the issue
+// from ready-for-agent to needs-info.
 func (r *run) askQuestions(ctx context.Context, stage Stage, attempt, number int, intro string, report implementerReport) error {
+	asked := make([]RunQuestion, 0, len(report.OpenQuestions))
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\n%s\n\n", questionMarker, intro)
 	for _, q := range report.OpenQuestions {
+		asked = append(asked, q.asked())
 		fmt.Fprintf(&b, "- **%s**\n", oneLine(q.Question))
 		if c := strings.TrimSpace(q.Context); c != "" {
 			fmt.Fprintf(&b, "\n  %s\n", oneLine(c))
 		}
+		fmt.Fprintf(&b, "\n  Recomendación: %s\n\n  Por qué pregunta: %s.\n", oneLine(q.Recommendation), reasonText(q.Reason))
 	}
+	r.summary.ticketAsked(number, asked)
 	if err := r.github.Comment(ctx, number, b.String()); err != nil {
 		return attemptErr(stage, attempt, "el Implementer devolvió `open_question` y no se pudo comentar la pregunta en el issue #%d: %v", number, err)
 	}

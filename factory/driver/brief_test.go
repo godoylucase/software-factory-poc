@@ -46,7 +46,7 @@ func section(t *testing.T, brief, name string) string {
 	// The prompt of the Role has level-2 headings of its own, so a section
 	// ends at the next fixed section.
 	next := len(rest)
-	for _, fixed := range []string{"Attempt", "Ticket", "Issue padre", agreementsSection, answersSection, "Punto fijo", gateSection, reviewModeSection, "Behavior Changes", "Falla", "Context pointers"} {
+	for _, fixed := range []string{"Attempt", "Ticket", "Issue padre", agreementsSection, answersSection, "Punto fijo", gateSection, reviewModeSection, "Behavior Changes", "Falla", "Context pointers", autonomySection} {
 		if i := strings.Index(rest, "\n## "+fixed+"\n"); i >= 0 && i < next && fixed != name {
 			next = i
 		}
@@ -62,11 +62,11 @@ func TestBrief_HasTheFixedSectionsInOrder(t *testing.T) {
 	var fixed []string
 	for _, s := range sections(brief) {
 		switch s {
-		case "Role", "Attempt", "Ticket", "Issue padre", "Falla", "Context pointers":
+		case "Role", "Attempt", "Ticket", "Issue padre", "Falla", "Context pointers", autonomySection:
 			fixed = append(fixed, s)
 		}
 	}
-	require.Equal(t, []string{"Role", "Attempt", "Ticket", "Issue padre", "Falla", "Context pointers"}, fixed)
+	require.Equal(t, []string{"Role", "Attempt", "Ticket", "Issue padre", "Falla", "Context pointers", autonomySection}, fixed)
 	require.Contains(t, section(t, brief, "Attempt"), "1 de 3", "Attempt and the Attempts of the config")
 	require.Contains(t, section(t, brief, "Ticket"), "#42: Algo")
 	require.Contains(t, section(t, brief, "Ticket"), "- Tests externos.", "the body of the ticket, read by the Driver")
