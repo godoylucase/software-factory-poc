@@ -17,15 +17,17 @@ Al retomar, la copia de trabajo de la factory se crea de nuevo desde GitHub. Si 
 
 ## El agente te hizo una pregunta
 
-Pasa cuando falta una decisión que no está en el issue ni en tu repo.
+Pasa cuando falta una decisión que no está en el issue ni en tu repo y que tu [`AUTONOMY.md`](/personalizar/arquitectura-y-estandares/#cuándo-preguntar) no le deja tomar solo. Las preguntas llegan juntas, y cada una trae qué recomienda el agente y por qué pregunta: por duda, porque tu política lo pide o porque el issue se contradice. Si una pregunta te sobraba, ajustá tu política.
 
-1. Contestá con un comentario en el issue donde está la pregunta.
+1. Contestá con un comentario en el issue donde está la pregunta. Un «sí» acepta la recomendación.
 2. Cambiá la etiqueta `needs-info` por `ready-for-agent`.
 3. Corré el comando otra vez.
 
 ## La configuración del repo está incompleta
 
-La factory lo detecta antes de empezar. Corré `make factory-doctor`, arreglá lo que liste, llevá el arreglo a tu rama principal y retomá.
+La factory lo detecta antes de empezar. Corré `make factory-doctor`, arreglá lo que liste, llevá el arreglo a tu rama principal y retomá. Si actualizaste la factory y falta `AUTONOMY.md`, `make factory-init` lo crea.
+
+Un `Run` que quedó abierto desde antes de actualizar frena igual al retomarlo, porque su rama no tiene el archivo: llevá tu rama principal a la rama del `Run` y retomá.
 
 ## Las pruebas siguen en rojo
 

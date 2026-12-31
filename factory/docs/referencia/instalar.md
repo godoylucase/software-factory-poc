@@ -74,7 +74,7 @@ Si `factory.json` es inválido, no comprueba los context pointers salvo `AGENTS.
 
 Después del `deploy`, `make factory-doctor` dice qué requisito nuevo del contrato le falta al cliente, con su arreglo. Casi siempre alcanza con `make factory-init`, que crea los archivos nuevos sin tocar los que ya existen, y un commit en la rama base.
 
-- **`AUTONOMY.md`.** La versión que suma la **Autonomy Policy** la exige en la raíz. `factory-init` la crea desde el template, lista para usar; se commitea en la rama base. Si el `CODING_STANDARDS.md` del cliente tiene una sección «Cuándo preguntar», conviene moverla a `AUTONOMY.md`, que es donde la factory la busca ahora. Nada lo chequea ni lo avisa: mientras tanto, esa sección sigue valiendo como un context pointer más, y si dos reglas dicen cuándo preguntar gana la más estricta.
+- **`AUTONOMY.md`.** Desde la `0.4.0`, que suma la **Autonomy Policy** ([ADR 0008](../adr/0008-autonomy-policy.md)), el contrato la exige en la raíz. `factory-init` la crea desde el template, lista para usar; se commitea en la rama base. Si el `CODING_STANDARDS.md` del cliente tiene una sección «Cuándo preguntar», conviene moverla a `AUTONOMY.md`, que es donde la factory la busca ahora. Nada lo chequea ni lo avisa: mientras tanto, esa sección sigue valiendo como un context pointer más, y si dos reglas dicen cuándo preguntar gana la más estricta.
 
 Un **Run** que quedó abierto antes de actualizar frena en el preflight de su **Resume** mientras su rama no tenga el requisito nuevo, porque el preflight mira la rama del **Run** y no la base (ver [Preflight](preflight.md#preflight)). Se arregla llevando la rama base a la rama del **Run**, con un merge, y volviendo a correr `make factory ISSUE=<n>`.
 

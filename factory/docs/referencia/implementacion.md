@@ -25,7 +25,7 @@ El PR las muestra en su propia sección ([Stage de PR](pr.md#stage-de-pr)).
 
 ## La Autonomy Policy
 
-El **Brief** del **Implementer**, en la implementación, en la integración y en la corrección de los **Findings**, tiene una sección «Autonomy Policy» con la ruta del `AUTONOMY.md` de la raíz del cliente ([Contrato del cliente](contrato-del-cliente.md)). Va como ruta, igual que los context pointers: el **Brief** no copia el archivo. El del **Reviewer** también la trae ([Review](review.md)); el del **PR Writer** no.
+El **Brief** del **Implementer**, en la implementación, en la integración y en la corrección de los **Findings**, tiene una sección «Autonomy Policy» con la ruta del `AUTONOMY.md` de la raíz del cliente ([Contrato del cliente](contrato-del-cliente.md)). Va como ruta, igual que los context pointers: el **Brief** no copia el archivo. El del **Reviewer** también la trae ([Review](review.md)); el del **PR Writer** no. Por qué es así está en el [ADR «La Autonomy Policy»](../adr/0008-autonomy-policy.md).
 
 El prompt del **Implementer** manda a la política para lo que el spec no fija: qué decide solo y qué pregunta, como un seam de test nuevo o apartarse de un detalle técnico del spec. Si otro context pointer también dice cuándo preguntar, gana la regla más estricta, y antes de frenar con `open_question` junta todas las preguntas en un solo **Report**.
 
