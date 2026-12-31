@@ -615,7 +615,7 @@ func TestBrief_PromptOfTheReviewer(t *testing.T) {
 	require.Contains(t, role, "issue como spec")
 	require.Contains(t, role, "un test que falle si ese comportamiento falta", "every behavior of the spec has a test")
 	require.Contains(t, role, "test que pasaría con una implementación vacía no cuenta", "every behavior of the spec has a test")
-	require.Contains(t, role, "ambigüedad del spec")
+	require.NotContains(t, role, "ambigüedad del spec", "the rule of the Spec axis is the one of the Autonomy Policy")
 	require.Contains(t, role, "No editás código")
 	for _, forbidden := range []string{"git commit", "git checkout", "git push", "gh", "etiquetas"} {
 		require.Contains(t, role, forbidden, "lists the forbidden side effect %s", forbidden)

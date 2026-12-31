@@ -58,6 +58,45 @@ type briefData struct {
 	// AutonomyPolicy is the path of the Autonomy Policy of the client,
 	// relative to the worktree; the Brief of the PR Writer does not name it.
 	AutonomyPolicy string
+	// Decisions are the Autonomous Decisions of the Run Ledger, as
+	// decisionsBrief writes them; only the Reviewer and the Implementer of
+	// the correction get them, so empty leaves the section out.
+	Decisions string
+}
+
+// decisionsBrief is the section of the Autonomous Decisions of the Brief:
+// every decision of l, numbered, the oldest first, each one with its ticket,
+// its origin and its four data verbatim. Without decisions it says Ninguna,
+// and it warns when l has commits of a previous Driver.
+func decisionsBrief(l Ledger) string {
+	var b strings.Builder
+	if l.Unrecorded {
+		b.WriteString("El **Run** tiene commits de un **Driver** anterior, que no registraba las **Autonomous Decisions**: " +
+			"lo de esos commits no figura acá.\n\n")
+	}
+	if len(l.Decisions) == 0 {
+		b.WriteString("Ninguna.")
+		return b.String()
+	}
+	for i, d := range l.Decisions {
+		fmt.Fprintf(&b, "%d. **#%d**, %s: %s\n   - Elegido: %s\n   - Descartado: %s\n   - Por qué: %s\n",
+			i+1, d.Ticket, decisionOrigin(d.Origin), d.Decision, d.Chosen, d.Discarded, d.Reason)
+	}
+	return strings.TrimSuffix(b.String(), "\n")
+}
+
+// decisionOrigin says where a decision from origin was taken.
+func decisionOrigin(origin Stage) string {
+	switch origin {
+	case StageImplementation:
+		return "en la implementación"
+	case StageIntegration:
+		return "en la integración"
+	case StageReview:
+		return "al corregir el review"
+	default:
+		return "de origen desconocido"
+	}
 }
 
 func renderBrief(def roles.Definition, data briefData) (string, error) {

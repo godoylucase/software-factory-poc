@@ -65,7 +65,7 @@ _Evitar_: Judge, auditor
 _Evitar_: Redactor, describer
 
 **Brief**:
-Entrada de un **Atomic Agent** que arma el **Driver**: el **Role**, el ticket, el issue padre, los **Acuerdos del triage**, las preguntas del **Implementer** con sus respuestas, la **Failure** a corregir y context pointers al repo.
+Entrada de un **Atomic Agent** que arma el **Driver**: el **Role**, el ticket, el issue padre, los **Acuerdos del triage**, las preguntas del **Implementer** con sus respuestas, la **Failure** a corregir y context pointers al repo. El del **Implementer** y el del **Reviewer** nombran además la ruta de la **Autonomy Policy**, y el del **Reviewer** y el de la corrección del review traen las **Autonomous Decisions** ya registradas en el **Run Ledger**.
 _Evitar_: Prompt, contexto, input
 
 **Acuerdos del triage**:
