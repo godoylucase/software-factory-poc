@@ -4,11 +4,19 @@ Después del preflight, el **Driver**:
 
 1. Crea o actualiza el **Run Summary** en el issue.
 2. Crea la rama `factory/issue-<n>` desde la base del preflight y su worktree en `.factory/issue-<n>/worktrees/run`.
-3. Arma el **Brief** del **Implementer** con su prompt, plantilla y schema de [`roles/implementer/`](../../roles/implementer) (embebidos en el binario) y lo invoca por el runtime.
+3. Arma el **Brief** del **Implementer** con su prompt, plantilla y schema de [`roles/implementer/`](../../roles/implementer) (embebidos en el binario) y lo invoca por el runtime. El **Brief** nombra la [**Autonomy Policy**](#la-autonomy-policy) en su propia sección.
 4. Valida el **Report** contra el schema por su cuenta. Si es `done`, corre el **Gate** del ticket en el worktree.
 5. Con el **Gate** verde, commitea todo el worktree con `Refs #<n>`, el trailer `Factory-Run: <n>` y un `Behavior-Change:` por cada **Behavior Change** (un `done` sin diff queda como commit vacío), pushea la rama y abre el PR en draft con `Closes #<n>`.
 
 Un **Report** fuera de schema, una falla del runtime, un `status` distinto de `done` o un **Gate** en rojo frenan el **Run** sin commitear.
+
+## La Autonomy Policy
+
+El **Brief** del **Implementer**, en la implementación, en la integración y en la corrección de los **Findings**, tiene una sección «Autonomy Policy» con la ruta del `AUTONOMY.md` de la raíz del cliente ([Contrato del cliente](contrato-del-cliente.md)). Va como ruta, igual que los context pointers: el **Brief** no copia el archivo. El del **Reviewer** también la trae ([Review](review.md)); el del **PR Writer** no.
+
+El prompt del **Implementer** manda a la política para lo que el spec no fija: qué decide solo y qué pregunta, como un seam de test nuevo o apartarse de un detalle técnico del spec. Si otro context pointer también dice cuándo preguntar, gana la regla más estricta, y antes de frenar con `open_question` junta todas las preguntas en un solo **Report**. La política no afloja las reglas fijas del prompt: los efectos laterales prohibidos y no elegir entre dos comportamientos que se contradicen, que es siempre un `open_question`.
+
+Un **Run** no cambia su propia política. El **Driver** lee el `AUTONOMY.md` de la raíz del worktree antes y después de cada **Attempt**, de cualquier **Role**. Si cambió, se borró o se movió, el **Attempt** falla por `side_effect` y el siguiente arranca de un worktree recreado, con el archivo original. Compara el worktree antes y después del **Attempt**, no contra la base, así que no falla un archivo del mismo nombre en otra carpeta, ni un **Resume** cuya rama trajo un `AUTONOMY.md` distinto desde la base. Vale solo para la raíz del cliente: el template de la factory se puede editar.
 
 ## Falla `runtime`
 

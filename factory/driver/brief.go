@@ -55,6 +55,9 @@ type briefData struct {
 	// ContextPointers are the paths of the repo the Brief points at, in the
 	// order of the config.
 	ContextPointers []string
+	// AutonomyPolicy is the path of the Autonomy Policy of the client,
+	// relative to the worktree; the Brief of the PR Writer does not name it.
+	AutonomyPolicy string
 }
 
 func renderBrief(def roles.Definition, data briefData) (string, error) {
