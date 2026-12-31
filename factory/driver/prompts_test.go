@@ -29,9 +29,9 @@ func rolePrompts(t *testing.T) map[driver.Role]string {
 }
 
 // reportSection returns the Report section of the prompt of a Role.
-func reportSection(t *testing.T, role string) string {
+func reportSection(t *testing.T, prompt string) string {
 	t.Helper()
-	_, report, ok := strings.Cut(role, "\n## Report\n")
+	_, report, ok := strings.Cut(prompt, "\n## Report\n")
 	require.True(t, ok, "the prompt has the Report section")
 	report, _, _ = strings.Cut(report, "\n## ")
 	return report
@@ -40,14 +40,14 @@ func reportSection(t *testing.T, role string) string {
 func TestPrompts_TheImplementerReturnsDoneWhenOnlyAVerificationIsStillRunning(t *testing.T) {
 	t.Parallel()
 
-	role := rolePrompts(t)[driver.RoleImplementer]
+	prompt := rolePrompts(t)[driver.RoleImplementer]
 
 	rule := "Si el ticket está implementado y lo único pendiente es un comando de verificación que sigue corriendo, devolvé `done` y decí en el `summary` qué resultado no viste"
-	require.Contains(t, role, rule)
-	require.Contains(t, role, "Eso no es `blocked`: el **Driver** corre el **Gate** por su cuenta")
-	require.Contains(t, role, "Un **Gate** que terminó en rojo no es `done`")
-	status := reportSection(t, role)
-	require.Contains(t, status, "`done` si el ticket está implementado y el **Gate** da verde o sigue corriendo sin haber terminado en rojo",
+	require.Contains(t, prompt, rule)
+	require.Contains(t, prompt, "Eso no es `blocked`: el **Driver** corre el **Gate** por su cuenta")
+	require.Contains(t, prompt, "Un **Gate** que terminó en rojo no es `done`")
+	report := reportSection(t, prompt)
+	require.Contains(t, report, "`done` si el ticket está implementado y el **Gate** da verde o sigue corriendo sin haber terminado en rojo",
 		"the definition of status agrees with the rule")
 }
 
