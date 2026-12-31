@@ -148,6 +148,7 @@ func TestHandler_TranscriptReadsOnlyItsEventsWithoutGit(t *testing.T) {
 	status, page, _ := get(attemptPath + "?" + query)
 	require.Equal(t, http.StatusOK, status)
 	require.Contains(t, tab(t, page, "brief"), "el Brief")
+	require.Equal(t, []string{"status: done"}, fields(tab(t, page, "report")), "the page shows the Report of its only read")
 	for name, done := range read {
 		require.True(t, done(), "the page of the Attempt reads %s", name)
 	}
