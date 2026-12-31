@@ -114,14 +114,17 @@ func (r *run) publishImplementation(ctx context.Context, worktree string, report
 }
 
 // implementationEntry is the entry of the Run Ledger of the commit of the
-// Implementer of ticket (the issue in a Direct Run): its title, the summary
-// and the Behavior Changes of report.
+// Implementer of ticket (the issue in a Direct Run): its title, the summary,
+// the Behavior Changes and the Autonomous Decisions of report, the accepted
+// one.
 func implementationEntry(ticket Issue, report implementerReport) ledgerEntry {
 	return ledgerEntry{
-		ref:     ticket.Number,
-		subject: ticket.Title,
-		body:    report.Summary,
-		changes: report.BehaviorChanges,
+		ref:       ticket.Number,
+		subject:   ticket.Title,
+		body:      report.Summary,
+		changes:   report.BehaviorChanges,
+		origin:    StageImplementation,
+		decisions: report.AutonomousDecisions,
 	}
 }
 

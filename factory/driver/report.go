@@ -17,15 +17,26 @@ const (
 
 // implementerReport is the Report of the Implementer, once validated.
 type implementerReport struct {
-	Status          string           `json:"status"`
-	Summary         string           `json:"summary"`
-	BlockedReason   string           `json:"blocked_reason"`
-	BehaviorChanges []behaviorChange `json:"behavior_changes"`
-	OpenQuestions   []openQuestion   `json:"open_questions"`
+	Status              string               `json:"status"`
+	Summary             string               `json:"summary"`
+	BlockedReason       string               `json:"blocked_reason"`
+	BehaviorChanges     []behaviorChange     `json:"behavior_changes"`
+	AutonomousDecisions []autonomousDecision `json:"autonomous_decisions"`
+	OpenQuestions       []openQuestion       `json:"open_questions"`
 }
 
 type behaviorChange struct {
 	Description string `json:"description"`
+}
+
+// autonomousDecision is an Autonomous Decision of the Implementer, with its
+// four data: what had to be decided, what it chose, what it discarded and
+// why.
+type autonomousDecision struct {
+	Decision  string `json:"decision"`
+	Chosen    string `json:"chosen"`
+	Discarded string `json:"discarded"`
+	Reason    string `json:"reason"`
 }
 
 type openQuestion struct {

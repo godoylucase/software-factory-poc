@@ -57,11 +57,11 @@ var otherEdits = map[string]string{"other.go": "package other\n"}
 
 const blockedReport = `{
   "status": "blocked", "summary": "No puedo avanzar.", "blocked_reason": "make check no encuentra golangci-lint",
-  "behavior_changes": [], "open_questions": []
+  "behavior_changes": [], "autonomous_decisions": [], "open_questions": []
 }`
 
 const openQuestionReport = `{
-  "status": "open_question", "summary": "Falta un dato.", "behavior_changes": [],
+  "status": "open_question", "summary": "Falta un dato.", "behavior_changes": [], "autonomous_decisions": [],
   "open_questions": [{"question": "¿Qué devuelve Run sin issue?", "context": "El spec no lo dice."}]
 }`
 

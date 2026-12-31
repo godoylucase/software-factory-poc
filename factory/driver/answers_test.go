@@ -26,7 +26,7 @@ const questionMarker = "<!-- factory:open-question -->"
 
 // questionAsking is the Attempt of the Implementer that asks question.
 func questionAsking(question string) fakeAttempt {
-	return fakeAttempt{report: `{"status": "open_question", "summary": "Falta un dato.", "behavior_changes": [],
+	return fakeAttempt{report: `{"status": "open_question", "summary": "Falta un dato.", "behavior_changes": [], "autonomous_decisions": [],
   "open_questions": [{"question": "` + question + `", "context": "El spec no lo dice."}]}`}
 }
 

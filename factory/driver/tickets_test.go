@@ -22,7 +22,7 @@ func ticketDone(id string) fakeAttempt {
 		edits: map[string]string{id + ".go": "package " + id + "\n"},
 		report: fmt.Sprintf(`{"status": "done", "summary": "Hace el ticket %s.", `+
 			`"behavior_changes": [{"description": "Cambio de %s"}, {"description": "Otro cambio de %s"}], `+
-			`"open_questions": []}`, id, id, id),
+			`"autonomous_decisions": [], "open_questions": []}`, id, id, id),
 	}
 }
 

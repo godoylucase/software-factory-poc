@@ -6,9 +6,22 @@ Después del preflight, el **Driver**:
 2. Crea la rama `factory/issue-<n>` desde la base del preflight y su worktree en `.factory/issue-<n>/worktrees/run`.
 3. Arma el **Brief** del **Implementer** con su prompt, plantilla y schema de [`roles/implementer/`](../../roles/implementer) (embebidos en el binario) y lo invoca por el runtime. El **Brief** nombra la [**Autonomy Policy**](#la-autonomy-policy) en su propia sección.
 4. Valida el **Report** contra el schema por su cuenta. Si es `done`, corre el **Gate** del ticket en el worktree.
-5. Con el **Gate** verde, commitea todo el worktree con `Refs #<n>`, el trailer `Factory-Run: <n>` y un `Behavior-Change:` por cada **Behavior Change** (un `done` sin diff queda como commit vacío), pushea la rama y abre el PR en draft con `Closes #<n>`.
+5. Con el **Gate** verde, commitea todo el worktree con `Refs #<n>`, el trailer `Factory-Run: <n>`, un `Behavior-Change:` por cada **Behavior Change** y el registro de las [**Autonomous Decisions**](#las-autonomous-decisions) (un `done` sin diff queda como commit vacío), pushea la rama y abre el PR en draft con `Closes #<n>`.
 
 Un **Report** fuera de schema, una falla del runtime, un `status` distinto de `done` o un **Gate** en rojo frenan el **Run** sin commitear.
+
+## Las Autonomous Decisions
+
+El **Report** del **Implementer** trae `autonomous_decisions`, una lista obligatoria, vacía si no hubo: cada decisión que tomó sin preguntar porque la **Autonomy Policy** lo deja, con sus cuatro datos obligatorios (`decision`, qué había que decidir; `chosen`, qué eligió; `discarded`, qué descartó; y `reason`, por qué). Si la decisión cambia algo que quien usa el código nota, también va en `behavior_changes`. Una decisión que cambia otra es una entrada nueva que dice cuál reemplaza: se muestran las dos.
+
+El **Driver** las guarda en el **Run Ledger**, en el mismo commit que el trabajo del **Implementer**:
+
+- `Autonomous-Decision-Count: <k>`, la cantidad, en todo commit del **Driver**, aunque sea 0. Un commit del **Driver** sin este trailer es de un **Driver** anterior, que no registraba las decisiones.
+- Un `Autonomous-Decision:` por decisión, en una línea: un objeto JSON con los cuatro datos y el **Stage** del que salió (`implementation`, `integration` o `review`). Los cuatro datos vuelven por separado, tal como se escribieron salvo los saltos de línea, que pasan a ser un espacio: comillas, dos puntos o `-->` no los cortan.
+
+Solo se registra el **Report** aceptado, una vez. El **Attempt** siguiente a uno fallido recibe el **Report** anterior y vuelve a declarar las decisiones que siguen en el worktree: las del fallido no se guardan. En la integración, el merge que resuelve el **Implementer** se commitea sin decisiones, porque su **Attempt** todavía no está aceptado si el **Gate** da rojo; las del **Report** aceptado van en el commit siguiente, que es un commit vacío si no cambió nada después del merge. Un freno por `open_question` no registra decisiones.
+
+El PR las muestra en su propia sección ([Stage de PR](pr.md#stage-de-pr)).
 
 ## La Autonomy Policy
 
@@ -85,11 +98,11 @@ Si un ticket devuelve `open_question`, el **Driver** comenta las preguntas en su
 
 Con el ticket hecho y su **Gate** en verde, el **Driver**:
 
-1. Commitea el worktree del ticket con `Refs #<t>`, `Factory-Run: <n>` y un `Behavior-Change:` por cada **Behavior Change**.
+1. Commitea el worktree del ticket con `Refs #<t>`, `Factory-Run: <n>`, un `Behavior-Change:` por cada **Behavior Change** y el registro de las [**Autonomous Decisions**](#las-autonomous-decisions).
 2. Mergea la punta de la rama del **Run** en la rama del ticket (`--no-ff`), salvo que la rama del ticket ya la tenga.
 3. Si el merge no tiene conflictos, lo commitea (`Refs #<t>`, `Factory-Run: <n>`) y corre el **Gate** del ticket. En rojo, invoca al **Implementer** con la falla `gate`: `make factory-gate`, las últimas líneas del log, los SHAs de los dos lados y el **Report** de la implementación.
-4. Si el merge tiene conflictos, lo deja a medias en el worktree e invoca al **Implementer** con la falla `conflict`: los archivos en conflicto, los SHAs de los dos lados y el **Report** de la implementación. El **Implementer** resuelve cada archivo y lo marca con `git add`, sin commitear. Un **Attempt** falla por `conflict` si queda una ruta sin resolver o un archivo con marcadores de conflicto, y por `side_effect` si aborta el merge; el siguiente **Attempt** arranca del merge recreado, con sus conflictos. Resuelto el merge, el **Driver** lo commitea con el resumen y los **Behavior Changes** del **Implementer** y corre el **Gate**.
-5. Si el **Implementer** cambió algo más para dejar el **Gate** en verde, lo commitea aparte con `Refs #<t>` y `Factory-Run: <n>`.
+4. Si el merge tiene conflictos, lo deja a medias en el worktree e invoca al **Implementer** con la falla `conflict`: los archivos en conflicto, los SHAs de los dos lados y el **Report** de la implementación. El **Implementer** resuelve cada archivo y lo marca con `git add`, sin commitear. Un **Attempt** falla por `conflict` si queda una ruta sin resolver o un archivo con marcadores de conflicto, y por `side_effect` si aborta el merge; el siguiente **Attempt** arranca del merge recreado, con sus conflictos. Resuelto el merge, el **Driver** lo commitea con el resumen y los **Behavior Changes** del **Implementer**, sin sus decisiones, y corre el **Gate**.
+5. Si el **Implementer** cambió algo más para dejar el **Gate** en verde, lo commitea aparte con `Refs #<t>`, `Factory-Run: <n>` y las **Autonomous Decisions** del **Report** aceptado. Si no cambió nada más pero declaró decisiones, las guarda en un commit vacío.
 6. Comprueba que la rama del ticket avanza por fast-forward desde la punta de la rama del **Run** y la pushea como la rama del **Run**, sin `--force`: el remoto solo la acepta como fast-forward.
 7. Borra el worktree y la rama local del ticket, abre el PR en draft si todavía no existe (después del primer ticket integrado) y regenera su cuerpo.
 

@@ -48,7 +48,7 @@ const conflictedShared = "<<<<<<< HEAD\npackage shared // de a\n=======\npackage
 
 // integrationDone is the Report of an Attempt of the Implementer in the
 // integration.
-const integrationDone = `{"status": "done", "summary": "Resuelve la integración.", "behavior_changes": [], "open_questions": []}`
+const integrationDone = `{"status": "done", "summary": "Resuelve la integración.", "behavior_changes": [], "autonomous_decisions": [], "open_questions": []}`
 
 // resolves is the Attempt of the Implementer in the integration that writes
 // shared.go with content and marks it resolved.

@@ -200,18 +200,20 @@ func (r *run) readOnlyRound(stage Stage, role Role, start string, data briefData
 
 // reviewEntry is the entry of the Run Ledger of the commit that ends the
 // round of review, which corrects count Findings, with the Behavior Changes
-// of the corrections.
+// and the Autonomous Decisions of the corrections.
 func (r *run) reviewEntry(count int, fix implementerReport) ledgerEntry {
 	body := "El Reviewer no devolvió Findings."
 	if count > 0 {
 		body = fmt.Sprintf("Corrige los %d Findings del Reviewer. %s", count, strings.TrimSpace(fix.Summary))
 	}
 	return ledgerEntry{
-		ref:     r.issue.Number,
-		subject: "review de " + r.issue.Title,
-		body:    body,
-		changes: fix.BehaviorChanges,
-		review:  true,
+		ref:       r.issue.Number,
+		subject:   "review de " + r.issue.Title,
+		body:      body,
+		changes:   fix.BehaviorChanges,
+		origin:    StageReview,
+		decisions: fix.AutonomousDecisions,
+		review:    true,
 	}
 }
 

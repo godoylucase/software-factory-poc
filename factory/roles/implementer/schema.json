@@ -3,7 +3,7 @@
   "title": "Report del Implementer",
   "type": "object",
   "additionalProperties": false,
-  "required": ["status", "summary", "behavior_changes", "open_questions"],
+  "required": ["status", "summary", "behavior_changes", "autonomous_decisions", "open_questions"],
   "properties": {
     "status": {"enum": ["done", "open_question", "blocked"]},
     "summary": {"type": "string", "minLength": 1},
@@ -16,6 +16,20 @@
         "required": ["description"],
         "properties": {
           "description": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "autonomous_decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["decision", "chosen", "discarded", "reason"],
+        "properties": {
+          "decision": {"type": "string", "minLength": 1},
+          "chosen": {"type": "string", "minLength": 1},
+          "discarded": {"type": "string", "minLength": 1},
+          "reason": {"type": "string", "minLength": 1}
         }
       }
     },

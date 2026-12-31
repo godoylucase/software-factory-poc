@@ -26,6 +26,7 @@ const doneReport = `{
     {"description": "Run devuelve un error nuevo"},
     {"description": "Config acepta un campo más"}
   ],
+  "autonomous_decisions": [],
   "open_questions": []
 }`
 

@@ -1,6 +1,8 @@
 # Resume
 
-Volver a correr `make factory ISSUE=<n>` en cualquier punto es un **Resume**: el **Driver** no guarda estado propio, sino que recalcula el **Run** desde GitHub y desde el **Run Ledger** en cada arranque y saltea los **Stages** que ya dejaron su marca. El **Run Ledger** son los commits del **Driver** en la rama del **Run** en el remoto, desde la rama base: los de asunto `Refs #<x>` con `Factory-Run: <n>`. Un commit sin `Factory-Run: <n>`, como uno humano o uno de otro **Run**, no cuenta, y tampoco sus `Behavior-Change:`.
+Volver a correr `make factory ISSUE=<n>` en cualquier punto es un **Resume**: el **Driver** no guarda estado propio, sino que recalcula el **Run** desde GitHub y desde el **Run Ledger** en cada arranque y saltea los **Stages** que ya dejaron su marca. El **Run Ledger** son los commits del **Driver** en la rama del **Run** en el remoto, desde la rama base: los de asunto `Refs #<x>` con `Factory-Run: <n>`. Un commit sin `Factory-Run: <n>`, como uno humano o uno de otro **Run**, no cuenta, y tampoco sus `Behavior-Change:` ni sus `Autonomous-Decision:`.
+
+Un **Resume** conserva las [**Autonomous Decisions**](implementacion.md#las-autonomous-decisions) ya registradas: viven en los commits del **Run Ledger**, así que el PR que termina el **Run** muestra las de todas sus invocaciones. Si la rama tiene commits de un **Driver** anterior, que no las registraba, el PR lo dice.
 
 | **Stage** | Se saltea si |
 | --- | --- |

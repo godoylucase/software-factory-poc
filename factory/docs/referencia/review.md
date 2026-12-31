@@ -8,7 +8,7 @@ Después de la implementación, con el PR en draft, el **Driver**:
 
    El **Reviewer** no puede correr `make` ([runtime](runtime.md)), y su prompt se lo prohíbe también a sus subagentes: el **Gate** lo corre el **Driver**. Si en esta misma invocación el **Driver** corrió el **Gate** del ticket en verde sobre el commit que se revisa, el **Brief** lo dice en la sección «Gate». Si no lo sabe, como en un **Resume** que arranca en el review y puede traer commits ajenos, la sección no está y el **Reviewer** no afirma nada sobre el **Gate**. Una sospecha que solo se confirmaría corriendo un test va como **Finding** si el código la sostiene, y dice que el test no se corrió.
 4. Si hay **Findings**, los publica en el PR (ver abajo) y después invoca al **Implementer** con todos ellos en la **Failure** `findings`, con sus propios **Attempts** (`attempts.review`) y el **Gate** del ticket, que se agotan y frenan igual que en la implementación.
-5. Commitea con `Refs #<n>`, `Factory-Run: <n>`, `Factory-Review: done` y un `Behavior-Change:` por cada **Behavior Change** de las correcciones (vacío si no hubo **Findings**) y pushea.
+5. Commitea con `Refs #<n>`, `Factory-Run: <n>`, `Factory-Review: done` un `Behavior-Change:` por cada **Behavior Change** de las correcciones y el registro de sus [**Autonomous Decisions**](implementacion.md#las-autonomous-decisions) (vacío si no hubo **Findings**) y pushea. El PR muestra esas decisiones aparte: no las vio ningún **Reviewer**.
 
 Hay una sola ronda: después de corregir no se vuelve a revisar. Si el **Implementer** de la ronda devuelve `open_question`, la pregunta va al issue, `ready-for-agent` pasa a `needs-info`, el PR queda en draft y no se commitea ninguna corrección de esa ronda.
 

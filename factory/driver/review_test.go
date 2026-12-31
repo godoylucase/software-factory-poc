@@ -34,6 +34,7 @@ const fixReport = `{
   "status": "done",
   "summary": "Corrige los Findings.",
   "behavior_changes": [{"description": "Run reintenta una vez más"}],
+  "autonomous_decisions": [],
   "open_questions": []
 }`
 

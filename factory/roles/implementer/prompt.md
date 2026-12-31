@@ -43,4 +43,8 @@ Tu respuesta final es solo el **Report**: un objeto JSON que cumple el schema de
 - `status`: `done` si el ticket está implementado y el **Gate** da verde; `open_question` si falta un dato del spec o la política o un estándar piden preguntar; `blocked` si algo ajeno al spec te impide avanzar, con el motivo en `blocked_reason`.
 - `summary`: qué hiciste, en una o dos oraciones. En `summary` nombrá solo los comandos cuyo resultado viste.
 - `behavior_changes`: cada cambio que quien usa el código nota distinto (firma, error o semántica), con su `description`. Vacío si no hay.
+- `autonomous_decisions`: cada **Autonomous Decision**, lo que decidiste sin preguntar porque la política te deja: algo que el spec no fija o apartarte de un detalle técnico suyo. Cada una con sus cuatro datos: `decision` (qué había que decidir), `chosen` (qué elegiste), `discarded` (qué descartaste) y `reason` (por qué). Vacío si no hubo. El **Driver** las copia textuales en el PR.
+  - Si la decisión cambia algo que quien usa el código nota, también va en `behavior_changes`.
+  - Solo se registra el **Report** aceptado: con la falla de un **Attempt** anterior, volvé a declarar las decisiones que siguen en el worktree.
+  - Una decisión que cambia otra ya registrada es una entrada nueva que dice cuál reemplaza.
 - `open_questions`: cada pregunta, con `question` y `context`. Vacío salvo con `open_question`.

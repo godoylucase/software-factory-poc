@@ -213,6 +213,66 @@ func TestLedger_BehaviorChangesInOneLineAndOnlyFromTheDriver(t *testing.T) {
 	require.Equal(t, []string{"el review corrige", "Run devuelve un error nuevo", "Stage cambia"}, l.BehaviorChanges)
 }
 
+// trickyDecision is an Autonomous Decision whose text carries quotes, colons,
+// line breaks and the end of an HTML comment.
+var trickyDecision = autonomousDecision{
+	Decision:  `Qué devuelve "Run" sin issue: ¿un error?`,
+	Chosen:    "un error  -->  ErrNoIssue",
+	Discarded: "devolver cero\ny seguir",
+	Reason:    `el spec dice: "frena" <!-- nota -->`,
+}
+
+func TestLedger_EachAutonomousDecisionInOneTrailerAndItsFourDataBack(t *testing.T) {
+	t.Parallel()
+	dir := newLedgerRepo(t)
+	simple := autonomousDecision{Decision: "el nombre", Chosen: "Foo", Discarded: "Bar", Reason: "es más corto"}
+	recordEntry(t, dir, ledgerEntry{
+		ref: 101, subject: "Ticket a", origin: StageImplementation,
+		decisions: []autonomousDecision{trickyDecision, simple},
+	})
+	recordEntry(t, dir, ledgerEntry{ref: 101, subject: "integra la rama en el ticket", origin: StageIntegration})
+	recordEntry(t, dir, ledgerEntry{
+		ref: ledgerRun, subject: "review", review: true, origin: StageReview,
+		decisions: []autonomousDecision{{Decision: "el log", Chosen: "slog", Discarded: "log", Reason: "es el estándar"}},
+	})
+
+	l := readLedger(t, dir)
+
+	require.Equal(t, []RecordedDecision{
+		{
+			Ticket: 101, Origin: StageImplementation,
+			Decision:  `Qué devuelve "Run" sin issue: ¿un error?`,
+			Chosen:    "un error  -->  ErrNoIssue",
+			Discarded: "devolver cero y seguir",
+			Reason:    `el spec dice: "frena" <!-- nota -->`,
+		},
+		{Ticket: 101, Origin: StageImplementation, Decision: "el nombre", Chosen: "Foo", Discarded: "Bar", Reason: "es más corto"},
+		{Ticket: ledgerRun, Origin: StageReview, Decision: "el log", Chosen: "slog", Discarded: "log", Reason: "es el estándar"},
+	}, l.Decisions, "the oldest first, each with its ticket and its origin")
+	require.False(t, l.Unrecorded)
+
+	trailers := ledgerGit(t, dir, "log", "-1", "--format=%(trailers:key="+trailerDecision+",valueonly)", "HEAD~2")
+	require.Len(t, strings.Split(trailers, "\n"), 2, "one line per decision:\n%s", trailers)
+	require.Equal(t, "2", ledgerGit(t, dir, "log", "-1", "--format=%(trailers:key="+trailerDecisionCount+",valueonly)", "HEAD~2"))
+	require.Equal(t, "0", ledgerGit(t, dir, "log", "-1", "--format=%(trailers:key="+trailerDecisionCount+",valueonly)", "HEAD~1"),
+		"a commit without decisions carries the record, empty")
+}
+
+func TestLedger_ACommitOfAPreviousDriverIsUnrecorded(t *testing.T) {
+	t.Parallel()
+	dir := newLedgerRepo(t)
+	humanCommit(t, dir, "Refs #101: de otro Run\n\nFactory-Run: 7")
+	recordEntry(t, dir, ledgerEntry{ref: 101, subject: "Ticket a"})
+
+	require.False(t, readLedger(t, dir).Unrecorded, "a commit of another Run does not count")
+
+	humanCommit(t, dir, "Refs #42: de un Driver anterior\n\nFactory-Run: 42")
+
+	l := readLedger(t, dir)
+	require.True(t, l.Unrecorded, "a commit of the Driver without the record")
+	require.Empty(t, l.Decisions)
+}
+
 func TestLedger_HeadOnTheBaseIsEmpty(t *testing.T) {
 	t.Parallel()
 	dir := newLedgerRepo(t)

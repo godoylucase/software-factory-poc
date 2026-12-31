@@ -135,7 +135,8 @@ func (r *run) mergeOf(in *integration) *mergeState {
 // of the integration and with first as the Falla of the first Attempt, until
 // the merge has no conflicts left and the Gate of the ticket is green. It
 // commits the merge, once resolved, and then what the Implementer changed
-// after it.
+// after it with the Autonomous Decisions of the accepted Report: an empty
+// commit if it changed nothing after the merge and declares decisions.
 func (r *run) fixIntegration(ctx context.Context, in *integration, first *fault) error {
 	var fix implementerReport
 	round := attemptRound{
@@ -157,10 +158,14 @@ func (r *run) fixIntegration(ctx context.Context, in *integration, first *fault)
 	if err != nil {
 		return stageErr(StageIntegration, "%v", err)
 	}
-	if status == "" {
+	if status == "" && len(fix.AutonomousDecisions) == 0 {
 		return nil
 	}
-	if err := r.record(ctx, in.worktree, r.integrationFixEntry(in, fix)); err != nil {
+	entry := r.integrationFixEntry(in, fix)
+	if status == "" {
+		entry = r.integrationDecisionsEntry(in, fix)
+	}
+	if err := r.record(ctx, in.worktree, entry); err != nil {
 		return stageErr(StageIntegration, "%v", err)
 	}
 	return in.readHead(ctx)
@@ -361,12 +366,16 @@ func isMarker(line, m string) bool {
 
 // mergeEntry is the entry of the Run Ledger of the merge of the integration
 // branch into the branch of the ticket and, when the Implementer resolved
-// its conflicts, the summary and the Behavior Changes of fix.
+// its conflicts, the summary and the Behavior Changes of fix. It records no
+// Autonomous Decision: the Attempt that resolves the merge is not accepted
+// until the Gate is green, so fixIntegration records the decisions of the
+// accepted Report after it.
 func (r *run) mergeEntry(in *integration, fix *implementerReport) ledgerEntry {
 	e := ledgerEntry{
 		ref:     in.ticket.Number,
 		subject: fmt.Sprintf("integra %s en el ticket", r.branch()),
 		body:    fmt.Sprintf("Mergea la punta %s de %s en %s.", in.tip, r.branch(), workspace.TicketBranch(in.ticket.Number)),
+		origin:  StageIntegration,
 	}
 	if fix != nil {
 		e.body += "\n\n" + strings.TrimSpace(fix.Summary)
@@ -376,12 +385,28 @@ func (r *run) mergeEntry(in *integration, fix *implementerReport) ledgerEntry {
 }
 
 // integrationFixEntry is the entry of the Run Ledger of what the Implementer
-// changed after the merge to turn the Gate of the ticket green.
+// changed after the merge to turn the Gate of the ticket green, with the
+// Autonomous Decisions of fix, the accepted Report.
 func (r *run) integrationFixEntry(in *integration, fix implementerReport) ledgerEntry {
 	return ledgerEntry{
-		ref:     in.ticket.Number,
-		subject: fmt.Sprintf("corrige el ticket después de integrar %s", r.branch()),
-		body:    fix.Summary,
-		changes: fix.BehaviorChanges,
+		ref:       in.ticket.Number,
+		subject:   fmt.Sprintf("corrige el ticket después de integrar %s", r.branch()),
+		body:      fix.Summary,
+		changes:   fix.BehaviorChanges,
+		origin:    StageIntegration,
+		decisions: fix.AutonomousDecisions,
+	}
+}
+
+// integrationDecisionsEntry is the entry of the Run Ledger of the Autonomous
+// Decisions of fix, the accepted Report of the integration, when the
+// Implementer changed nothing after the merge: an empty commit.
+func (r *run) integrationDecisionsEntry(in *integration, fix implementerReport) ledgerEntry {
+	return ledgerEntry{
+		ref:       in.ticket.Number,
+		subject:   fmt.Sprintf("registra lo decidido en la integración de %s", r.branch()),
+		body:      fix.Summary,
+		origin:    StageIntegration,
+		decisions: fix.AutonomousDecisions,
 	}
 }
