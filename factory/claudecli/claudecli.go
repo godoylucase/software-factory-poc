@@ -68,11 +68,15 @@ var skills = []string{"Skill", "Agent"}
 // Gate for the others.
 var runMake = []string{"Bash(make)", "Bash(make *)"}
 
+// stageGit is git add, with which an Atomic Agent that edits marks a merge
+// conflict resolved. Its prompt says when to use it.
+var stageGit = []string{"Bash(git add *)"}
+
 // editing are the permissions of an Atomic Agent that edits the worktree: it
-// runs make and reads git.
+// runs make, reads git and stages files.
 var editing = permissions{
 	mode:       "acceptEdits",
-	allowed:    slices.Concat(skills, runMake, readOnlyGit),
+	allowed:    slices.Concat(skills, runMake, readOnlyGit, stageGit),
 	disallowed: slices.Concat(forbidden, singlePass),
 }
 

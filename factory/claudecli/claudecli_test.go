@@ -91,8 +91,8 @@ func invocation(t *testing.T, role driver.Role) driver.Invocation {
 }
 
 // TestRuntime_Invoke_TranslatesAnInvocationThatEdits checks that an
-// Invocation with Edits lets claude edit the worktree, whatever its Role:
-// the Driver decides which Role edits.
+// Invocation with Edits lets claude edit the worktree and stage files with
+// git add, whatever its Role: the Driver decides which Role edits.
 func TestRuntime_Invoke_TranslatesAnInvocationThatEdits(t *testing.T) {
 	t.Parallel()
 
@@ -123,7 +123,7 @@ func TestRuntime_Invoke_TranslatesAnInvocationThatEdits(t *testing.T) {
 				"--allowedTools", "Skill", "Agent", "Bash(make)", "Bash(make *)",
 				"Bash(git status)", "Bash(git status *)", "Bash(git diff)", "Bash(git diff *)",
 				"Bash(git log)", "Bash(git log *)", "Bash(git show)", "Bash(git show *)",
-				"Bash(git merge-base *)",
+				"Bash(git merge-base *)", "Bash(git add *)",
 				"--disallowedTools", "Bash(git commit *)", "Bash(git checkout *)", "Bash(git switch *)",
 				"Bash(git reset *)", "Bash(git stash *)", "Bash(git merge *)", "Bash(git rebase *)",
 				"Bash(git push *)", "Bash(gh *)", "ScheduleWakeup",
@@ -137,8 +137,9 @@ func TestRuntime_Invoke_TranslatesAnInvocationThatEdits(t *testing.T) {
 }
 
 // TestRuntime_Invoke_AnInvocationThatDoesNotEditCannotEditFilesNorRunMake
-// checks that an Invocation without Edits keeps claude from editing files and
-// from running make, whatever its Role: the Driver runs the Gate.
+// checks that an Invocation without Edits keeps claude from editing files,
+// from staging them with git add and from running make, whatever its Role: the
+// Driver runs the Gate.
 func TestRuntime_Invoke_AnInvocationThatDoesNotEditCannotEditFilesNorRunMake(t *testing.T) {
 	t.Parallel()
 
